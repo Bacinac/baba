@@ -9,6 +9,8 @@ from typing import Literal
 EventKind = Literal[
     "doorbell_press",
     "left_with_vehicle",
+    "lens_cleared",
+    "lens_obstructed",
     "object_parked",
     "object_unparked",
     "scene_state_change",
