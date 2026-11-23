@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { goto, beforeNavigate } from "$app/navigation";
   import { page } from "$app/state";
-  import { Dialogs, Frame, NewVersion, Toasts, i18n, theme, type Section } from "#lib/kit/index.js";
+  import { Dialogs, Frame, Toasts, i18n, theme, type Section } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { auth } from "#lib/auth.svelte.js";
   import TopBar from "#lib/TopBar.svelte";
@@ -124,4 +124,3 @@
      without needing to render its own dialog tree. -->
 <Dialogs />
 <Toasts />
-<NewVersion watch={version} />

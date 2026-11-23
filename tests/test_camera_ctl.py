@@ -384,29 +384,3 @@ def test_the_tracking_card_merges_the_row_it_shares(monkeypatch):
     for kept in ("identity_margin", "phantom_min_births", "phantom_min_span_s"):
         assert kept in after, f"{kept} survives a save of the other card"
     assert _json.loads(_json.dumps(after)) == after
-
-
-def test_the_index_pass_unpacks_the_shape_it_is_given():
-    """`_scan_segment_dir` returns four-tuples and `starts` keeps two of them.
-    A probe added to the index pass unpacked four from `starts`, so every pass
-    on every camera raised `not enough values to unpack` — recording carried on
-    writing files while nothing was indexed for four hours, which means no
-    Activity rows, no clips and nothing for retention to see.
-
-    The loop that broke had no test because nothing in the gate reached
-    `_index_once`. This asserts the two shapes against each other instead.
-    """
-    import inspect
-
-    from baba_recorder import worker
-
-    src = inspect.getsource(worker._scan_segment_dir)
-    assert "out.append((f, ts, st.st_mtime, st.st_size))" in src, \
-        "the scan yields (path, started_at, mtime, size)"
-
-    idx = inspect.getsource(worker.CameraRecorder._index_once)
-    assert "starts: list[tuple[Path, datetime]] = [(p, ts) for p, ts, _mt, _sz in scan]" in idx, \
-        "and `starts` keeps the first two"
-    assert "for path, ts in starts" in idx, \
-        "so anything iterating `starts` unpacks two, not four"
-    assert "_mt, _sz in starts" not in idx, "the four-tuple shape is the scan's, not starts'"

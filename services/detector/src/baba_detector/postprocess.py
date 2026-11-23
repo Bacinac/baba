@@ -236,20 +236,10 @@ class RFDetrPostprocessor(Postprocessor):
         y1 = np.clip((cy - h / 2.0) * H, 0, H)
         y2 = np.clip((cy + h / 2.0) * H, 0, H)
 
-        # Same oversized-hallucination gate as the HF path (wide-aspect phantom
-        # queries spanning the canvas): drop >40% area or a full tall strip.
-        w_box = x2 - x1
-        h_box = y2 - y1
-        w_frac = w_box / max(1, W)
-        h_frac = h_box / max(1, H)
-        area_frac = (w_box * h_box) / max(1, W * H)
-        keep_size = ~((area_frac > 0.40) | ((w_frac > 0.85) & (h_frac > 0.75)))
-        if not np.all(keep_size):
-            x1, y1, x2, y2 = x1[keep_size], y1[keep_size], x2[keep_size], y2[keep_size]
-            class_ids = class_ids[keep_size]
-            scores = scores[keep_size]
-        if x1.size == 0:
-            return []
+        # No oversized-box gate here, unlike the letterbox path: its phantoms
+        # were queries spanning the grey pad, and a stretch has no pad. On our
+        # archive (23.11.2026) it cut only real close subjects: a person at
+        # the patio camera (0.89) and a car in the west carport for a minute.
 
         detections: list[Detection] = []
         for xa, ya, xb, yb, cid, sc in zip(

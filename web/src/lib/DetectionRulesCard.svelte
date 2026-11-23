@@ -138,7 +138,7 @@
   {:else}
     <div class="space-y-5">
       <div
-        class="grid grid-cols-[10rem_1fr_3.5rem_1fr_4.5rem_5rem_auto] items-center gap-3 px-3 text-2xs font-medium uppercase tracking-wide text-baba-text-faint"
+        class="flex flex-wrap gap-x-4 gap-y-1 md:grid md:grid-cols-[10rem_1fr_3.5rem_1fr_4.5rem_7.5rem_auto] items-center md:gap-3 px-3 text-2xs [&>span:empty]:max-md:hidden font-medium uppercase tracking-wide text-baba-text-faint"
         aria-hidden="true"
       >
         <span></span>
@@ -162,7 +162,7 @@
           </div>
           <div class="space-y-2">
             {#each section.items as r (r.class_name)}
-              <div class="grid grid-cols-[10rem_1fr_3.5rem_1fr_4.5rem_5rem_auto] items-center gap-3 rounded border border-baba-border bg-baba-bg/40 px-3 py-2">
+              <div class="grid grid-cols-[1fr_auto_auto] md:grid-cols-[10rem_1fr_3.5rem_1fr_4.5rem_7.5rem_auto] items-center gap-x-3 gap-y-1 md:gap-3 rounded border border-baba-border bg-baba-bg/40 px-3 py-2">
                 <div class="text-m font-medium" class:opacity-50={!r.enabled}>
                   {classLabel(r.class_name)}
                 </div>
@@ -178,9 +178,9 @@
                     );
                   }}
                   onchange={() => save(r, { min_confidence: r.min_confidence })}
-                  class="w-full"
+                  class="w-full max-md:row-start-2 max-md:col-span-2"
                 />
-                <div class="text-right font-mono text-s text-baba-text-faint">
+                <div class="text-right font-mono text-s text-baba-text-faint max-md:row-start-2 max-md:col-start-3">
                   {formatNumber(r.min_confidence, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
                 <input
@@ -196,19 +196,19 @@
                     );
                   }}
                   onchange={() => save(r, { min_box_pct: r.min_box_pct ?? 0 })}
-                  class="w-full accent-sky-500"
+                  class="w-full accent-sky-500 max-md:row-start-3 max-md:col-span-2"
                 />
                 <div
-                  class="text-right font-mono text-s text-baba-text-faint"
+                  class="text-right font-mono text-s text-baba-text-faint max-md:row-start-3 max-md:col-start-3"
                   title={t("detection_rules_min_size")}
                 >
                   {formatNumber(r.min_box_pct ?? 0, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
                 </div>
-                <label class="inline-flex items-center gap-2 text-s">
+                <label class="inline-flex items-center gap-2 text-s max-md:row-start-1 max-md:col-start-2">
                   <Toggle size="small" checked={r.enabled} onclick={() => save(r, { enabled: !r.enabled })} />
                   {t("detection_rules_enabled")}
                 </label>
-                <Button tone="danger" size="small" onclick={() => removeRule(r)} disabled={savingClass === r.class_name} title={t("detection_rules_remove")} label={t("detection_rules_remove")}>✕</Button>
+                <span class="max-md:row-start-1 max-md:col-start-3"><Button tone="danger" size="small" square onclick={() => removeRule(r)} disabled={savingClass === r.class_name} title={t("detection_rules_remove")} label={t("detection_rules_remove")}>✕</Button></span>
               </div>
             {/each}
           </div>

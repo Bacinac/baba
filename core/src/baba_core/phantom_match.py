@@ -33,11 +33,10 @@ Foot-matching alone would re-break the patio: a real person who sits down, is
 briefly occluded, and is reacquired by the tracker is BORN at the chair (not
 walking in), banks no mover, and looks identical to furniture — foot in a
 fixed spot, zero movers. Position and motion cannot separate "chair where
-people really sit" from "lamp that is never a person". Confidence can: the
-lamp maxes at ~0.55, a real person held by BoxHold sits at 0.85-0.91. So the
-registry never suppresses a detection at or above `REAL_SUBJECT_CONF`,
-whatever spot its foot lands in — a confident person is a person, wherever it
-stands. This is the same principle that rules out motion gating.
+people really sit" from "lamp that is never a person". Confidence mostly can
+(see REAL_SUBJECT_CONF for what it separates today), so the registry never
+suppresses a detection at or above `REAL_SUBJECT_CONF`, whatever spot its foot
+lands in — a confident person is a person, wherever it stands. This is the same principle that rules out motion gating.
 """
 
 from __future__ import annotations
@@ -58,8 +57,11 @@ DEFAULT_MIN_SPAN_S = 86400.0
 
 # A detection at or above this confidence is treated as a real subject and is
 # never suppressed by the registry, no matter which spot its foot lands in.
-# West lamp phantoms cap at ~0.55; BoxHold holds a real seated person at
-# 0.85+. 0.70 sits in the gap with margin on both sides.
+# With the fine-tuned RF-DETR there is no clean gap any more: its false persons
+# reach 0.66 and a fifth of real persons score under 0.70. It stays at 0.70
+# because under that model no spot has earned suppression at all (most births
+# at a mover-less spot: 17 of the 20 needed), so lowering it would protect no
+# one and would let the 0.6x false persons through wherever a spot does form.
 REAL_SUBJECT_CONF = 0.70
 
 

@@ -1217,6 +1217,40 @@ export interface SystemInfo {
   postgres_sslmode: string;
 }
 
+// GET /system/health — the host's watchdog and DR backup, as their reports say.
+export interface WatchdogContainer {
+  name: string;
+  restarts: number;
+  first_restart: string;
+  last_restart: string;
+  gave_up: boolean;
+}
+
+export interface WatchdogHealth {
+  state: "ok" | "restarting" | "gave_up" | "stale" | "off";
+  at: string | null;
+  window_s: number | null;
+  max_restarts: number | null;
+  containers: WatchdogContainer[];
+}
+
+export interface BackupHealth {
+  state: "ok" | "failed" | "overdue" | "none";
+  at: string | null;
+  error: string | null;
+  last_ok_at: string | null;
+  last_ok_archive: string | null;
+  last_ok_bytes: number | null;
+  next_at: string | null;
+}
+
+export interface SystemHealth {
+  at: string;
+  ok: boolean;
+  watchdog: WatchdogHealth;
+  backup: BackupHealth;
+}
+
 export interface ServiceTiming {
   count: number;
   p50: number;

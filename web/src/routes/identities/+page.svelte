@@ -579,17 +579,17 @@
         {/if}
       </div>
     </a>
-    <button
-      type="button"
-      onclick={(e) => onDeleteCard(e, id)}
-      disabled={deleting.has(id.global_id)}
-      title={t("identities_delete_card_tooltip")}
-      aria-label={t("identities_delete_card_tooltip")}
-      class="absolute right-2 top-2 grid h-6 w-6 place-items-center rounded-full
-             border border-red-500/40 bg-black/70 text-s text-red-300
-             opacity-0 transition-opacity hover:bg-red-500/40 hover:text-white
-             group-hover:opacity-100 focus:opacity-100 disabled:cursor-not-allowed"
-    >×</button>
+    <span class="absolute right-2 top-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+      <Button
+        tone="danger"
+        size="small"
+        square
+        onclick={(e) => onDeleteCard(e, id)}
+        disabled={deleting.has(id.global_id)}
+        title={t("identities_delete_card_tooltip")}
+        label={t("identities_delete_card_tooltip")}
+      >✕</Button>
+    </span>
   </li>
 {/snippet}
 

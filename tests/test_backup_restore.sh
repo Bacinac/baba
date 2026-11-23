@@ -69,6 +69,8 @@ fingerprint() {
 fingerprint > "$WORK/before"
 bash "$ROOT/scripts/backup.sh" > "$WORK/backup.log" 2>&1
 ARCHIVE=$(find "$WORK/archives" -name 'baba-backup-*.tar.gz' -print)
+grep -q '"ok":true' "$WORK/state/api/backup.json"
+grep -q "\"last_ok_archive\":\"$(basename "$ARCHIVE")\"" "$WORK/state/api/backup.json"
 mkdir "$WORK/corrupt"
 tar -xzf "$ARCHIVE" -C "$WORK/corrupt"
 bytes=$(stat -c%s "$WORK/corrupt/db.dump")
@@ -144,4 +146,21 @@ cmp "$WORK/state/api/secret-key" "$WORK/restored-state/api/secret-key"
 [[ "$(stat -c%a "$WORK/restored-state/api/secret-key")" == 600 ]]
 [[ "$(docker inspect -f '{{.State.Running}}' "$PROJECT-sentinel")" == true ]]
 [[ "$(docker inspect -f '{{.State.StartedAt}}' "$PG_CONTAINER")" == "$postgres_started" ]]
-echo 'backup/restore: corrupt archive, project/schema boundaries, stop failure, SQL rollback and populated round trip passed'
+export BABA_STATE_HOST="$WORK/state"
+if BABA_PG_CONTAINER="$PROJECT-missing" bash "$ROOT/scripts/backup.sh" > "$WORK/failed-backup.log" 2>&1; then
+    echo 'backup without its database was accepted' >&2; exit 1
+fi
+grep -q '"ok":false' "$WORK/state/api/backup.json"
+grep -q 'not running' "$WORK/state/api/backup.json"
+grep -q "\"last_ok_archive\":\"$(basename "$ARCHIVE")\"" "$WORK/state/api/backup.json"
+mkdir -p "$WORK/archives/pre-deploy"
+printf 'pre-deploy fixture\n' > "$WORK/archives/pre-deploy/baba-backup-19990101T000000Z.tar.gz"
+touch -d '2000-01-01' "$WORK/archives/pre-deploy/baba-backup-19990101T000000Z.tar.gz"
+BABA_BACKUP_KEEP=1 bash "$ROOT/scripts/backup.sh" > "$WORK/second-backup.log" 2>&1
+[[ "$(find "$WORK/archives" -maxdepth 1 -name 'baba-backup-*.tar.gz' | wc -l)" == 1 ]]
+[[ ! -e "$ARCHIVE" ]]
+[[ -e "$WORK/archives/pre-deploy/baba-backup-19990101T000000Z.tar.gz" ]]
+if tar -tzf "$(find "$WORK/archives" -maxdepth 1 -name 'baba-backup-*.tar.gz')" | grep -q 'backup.json'; then
+    echo 'the archive carries its own report' >&2; exit 1
+fi
+echo 'backup/restore: corrupt archive, project/schema boundaries, stop failure, SQL rollback, populated round trip, failure report and retention passed'

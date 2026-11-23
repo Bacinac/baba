@@ -18,6 +18,7 @@ about a camera that no longer exists.
 from __future__ import annotations
 
 import logging
+import time
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
@@ -60,7 +61,14 @@ async def _creds(request: Request, camera_id: UUID):
     return row["slug"], creds
 
 
-def _light_error(slug: str, exc: Exception) -> HTTPException:
+def _reason(exc: Exception) -> str:
+    """A timeout carries no text of its own; its kind is the only thing that says
+    whether the camera never took the connection or took it and then went quiet."""
+    text = str(exc)
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
+def _light_error(slug: str, exc: Exception, started: float) -> HTTPException:
     """404 when this camera HAS no light, 502 when it did not answer.
 
     The two must not be one code. A consumer that cannot tell them apart either
@@ -71,19 +79,24 @@ def _light_error(slug: str, exc: Exception) -> HTTPException:
     if has_no_light(exc):
         log.info("camera %s has no floodlight this system can reach: %s", slug, exc)
         return HTTPException(404, "camera has no floodlight")
-    log.warning("camera %s: the light did not answer: %s", slug, exc)
-    return HTTPException(502, f"camera did not answer: {exc}")
+    reason = _reason(exc)
+    log.warning(
+        "camera %s: the light did not answer after %.1f s: %s",
+        slug, time.monotonic() - started, reason,
+    )
+    return HTTPException(502, f"camera did not answer: {reason}")
 
 
 @camera_light_router.get("/cameras/{camera_id}/light")
 async def read_camera_light(camera_id: UUID, request: Request) -> dict:
     slug, creds = await _creds(request, camera_id)
+    started = time.monotonic()
     try:
         led = await get_light(creds)
     except Exception as e:
         # Never answer "off" for a camera that did not answer at all: a caller
         # would turn it on again forever and call that working.
-        raise _light_error(slug, e) from e
+        raise _light_error(slug, e, started) from e
     # Learned here rather than chosen by us. A lamp reads as armed for most of
     # the day, so by the time anything switches it off — the write that destroys
     # the only record of how it was armed — this has already seen it.
@@ -110,15 +123,17 @@ async def write_camera_light(
     DIDA sends on a state change, and again whenever its automation restarts."""
     slug, creds = await _creds(request, camera_id)
     pool = request.app.state.pool
+    armed_mode = await armed_mode_of(pool, camera_id)
+    started = time.monotonic()
     try:
         led, was = await set_light(
             creds,
             on=body.on,
             bright=body.bright,
-            armed_mode=await armed_mode_of(pool, camera_id),
+            armed_mode=armed_mode,
         )
     except Exception as e:
-        raise _light_error(slug, e) from e
+        raise _light_error(slug, e, started) from e
     await note_armed_mode(pool, camera_id, was)
     log.info("camera %s light %s", slug, "on" if body.on else "off")
     return {"on": bool(led.get("mode")), "bright": led.get("bright")}

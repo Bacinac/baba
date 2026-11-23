@@ -1,10 +1,12 @@
 """Reading a vehicle's plate off the recorded segment, after the fact.
 
-This lives in the state evaluator because it is the only service that already
+This lives in the state evaluator's package because that is the image that
 decodes NATIVE recorded frames, and native resolution is the whole game:
 `cameras.downscale_max_edge` caps west at 1920 from a native 4096, and the plate
 that reads perfectly at 96-183 px in the segment arrives at the SHM ring as
-45-86 px, which measured twenty-four different strings for one plate.
+45-86 px, which measured twenty-four different strings for one plate. It runs
+as its own process (plate_service), so a read that outlives its native deadline
+takes only the reader down, not scene evaluation.
 
 It runs as a sweep rather than on a track-finalized message, and that is not
 just the simpler wiring. A track ends the moment the car leaves frame, but the
@@ -75,6 +77,21 @@ _VEHICLE_CLASS_IDS = (2, 3, 5, 7)
 # Never spend more than this many decoded frames on one track, however long it
 # parked for. A car that sits for an hour is not more readable for it.
 _MAX_FRAMES = 120
+
+# What one native call may spend before it hands the remaining targets back.
+# A call that outlives its deadline takes the whole process down (see
+# baba_core.native), and a segment is not a safe unit: seeking 120 targets
+# through one 4096x1152 segment took longer than two minutes, and on 22.11
+# that killed this work six times in a row at 03:00-03:10. So the bound is
+# counted in frames decoded and frames read, which is what the time is made
+# of, and the deadline only catches a call that stopped making progress.
+_CHUNK_DECODES = 400
+_CHUNK_FRAMES = 40
+_CHUNK_DEADLINE_S = 90.0
+# A seek restarts the decoder at the preceding keyframe. Measured on west:
+# 480 seeks cost ten minutes where reading the same two minutes straight
+# through cost one, i.e. a seek decodes about 2.5 s of footage.
+_SEEK_COST_S = 2.5
 
 # A plate box narrower than this is the unusable band. Measured: 46 px produced
 # twenty-four strings for one plate, 96 px read it exactly. The floor sits
@@ -214,6 +231,22 @@ _ALPR_ZONE_KIND = "alpr"
 
 class _NotOurs(Exception):
     """The episode took a name while its car was being read."""
+
+
+class _Chunk:
+    """The frames one native call has spent, and whether it stopped short."""
+
+    def __init__(self, fps: float) -> None:
+        self.seek_cost = max(1, round(fps * _SEEK_COST_S))
+        self.decoded = 0
+        self.frames = 0
+        self.cut = False
+
+    def full(self) -> bool:
+        if self.frames and (self.decoded >= _CHUNK_DECODES
+                            or self.frames >= _CHUNK_FRAMES):
+            self.cut = True
+        return self.cut
 
 
 class PlateReader:
@@ -700,10 +733,20 @@ class PlateReader:
             _LOOKBACK,
         )
         for r in rows:
+            # Concluded before the attempt, as the other sweeps mark theirs: a
+            # read that takes the process down must not be handed the same
+            # track again on restart. That is what made 22.11 a crash loop
+            # rather than one lost read. An ordinary failure is still retried.
+            await self._mark_done(r["id"], None, None, None)
             try:
                 await self._read_track(r)
             except Exception:
                 log.exception("plate read failed for track %s", r["id"])
+                await self._pool.execute(
+                    "UPDATE tracks SET plate_text = NULL WHERE id = $1 "
+                    "AND plate_text = ''",
+                    r["id"],
+                )
 
     async def _group(self, track: Any) -> list[Any]:
         """This track plus the other cameras' views of the same arrival.
@@ -898,12 +941,11 @@ class PlateReader:
                 await self._mark_done(member["id"], None, None, None)
             return
         text, score, seen = text_score
-        # The sentinel goes LAST: it is what stops the sweep from ever
-        # returning to this track, so everything that must survive — the track
-        # stamp, the read row — happens first, and a failure between them
-        # leaves the track eligible for a retry instead of leaving the read
-        # unrecorded forever. The unique index on plate_reads.track_id makes
-        # that retry idempotent.
+        # The text goes LAST, after everything that must survive — the track
+        # stamp, the read row — so a failure between them raises into the
+        # sweep, which puts the track back for a retry instead of leaving the
+        # read unrecorded forever. The unique index on plate_reads.track_id
+        # makes that retry idempotent.
         gid = await self._match_identity(member["id"], text)
         if self._assembled(text, seen, gid, member["slug"]):
             if may_conclude:
@@ -940,25 +982,23 @@ class PlateReader:
         )
         readings: list[PlateSighting] = []
         for seg in segments:
-            if budget <= 0:
-                break
             seg_end = seg["ended_at"] or hi
-            here = [at for at in targets if seg["started_at"] <= at < seg_end]
-            if not here:
-                continue
-            used, found = await run_native(
-                self._scan_segment,
-                self._media_root / seg["path"],
-                seg["started_at"],
-                here,
-                samples,
-                budget,
-                cam["downscale_max_edge"],
-                boxes,
-                sequential,
-            )
-            budget -= used
-            readings.extend(found)
+            here = sorted(at for at in targets if seg["started_at"] <= at < seg_end)
+            while here and budget > 0:
+                used, found, here = await run_native(
+                    self._scan_segment,
+                    self._media_root / seg["path"],
+                    seg["started_at"],
+                    here,
+                    samples,
+                    budget,
+                    cam["downscale_max_edge"],
+                    boxes,
+                    sequential,
+                    timeout_s=_CHUNK_DEADLINE_S,
+                )
+                budget -= used
+                readings.extend(found)
         return readings
 
     def _consensus(
@@ -1055,12 +1095,13 @@ class PlateReader:
         downscale_max_edge: int | None,
         boxes: list[tuple[float, float, float, float]] | None = None,
         sequential: bool = False,
-    ) -> tuple[int, list[PlateSighting]]:
+    ) -> tuple[int, list[PlateSighting], list[datetime]]:
         """Decode the requested moments of this segment and read what is there.
 
         Blocking; the caller runs it off the event loop. Returns how much of the
-        frame budget was spent and every plate seen, each carrying where it sat
-        and where the tracked car sat at that moment.
+        frame budget was spent, every plate seen (each carrying where it sat and
+        where the tracked car sat at that moment), and the targets this call
+        left for the next one once it had spent its chunk.
 
         Two ways through the file, and which one is cheaper depends entirely on
         how dense the targets are. SEEKING wins when they are a couple of
@@ -1074,24 +1115,27 @@ class PlateReader:
         takes about one.
         """
         if not path.exists():
-            return 0, []
+            return 0, [], []
         cap = cv2.VideoCapture(str(path))
         if not cap.isOpened():
-            return 0, []
+            return 0, [], []
         try:
             fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
             width = cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0.0
             height = cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0.0
             if fps <= 0 or width <= 0 or height <= 0:
-                return 0, []
+                return 0, [], []
             # The tracker's bboxes are drawn on the downscaled frame; the
             # segment is native. One ratio converts between them.
             scale = _native_scale(width, height, downscale_max_edge)
             hits: list[PlateSighting] = []
             used = 0
+            chunk = _Chunk(fps)
+            last = seg_started_at
             for at, frame in self._frames(cap, seg_started_at, targets, fps,
-                                          budget, sequential):
+                                          budget, sequential, chunk):
                 used += 1
+                last = at
                 # Where the car is right now, in the segment's own pixels —
                 # the yardstick every reading in this frame is held against.
                 owner = _owner_box(samples, at, scale)
@@ -1144,7 +1188,8 @@ class PlateReader:
                             )
                         )
                 hits.extend(one_per_plate(frame_hits))
-            return used, hits
+            rest = [t for t in targets if t > last] if chunk.cut else []
+            return used, hits, rest
         finally:
             cap.release()
 
@@ -1156,20 +1201,24 @@ class PlateReader:
         fps: float,
         budget: int,
         sequential: bool,
+        chunk: _Chunk,
     ) -> Any:
-        """Yield (moment, frame) for each target, however is cheaper here."""
+        """Yield (moment, frame) for each target, however is cheaper here,
+        until the budget or this call's chunk is spent."""
         if not sequential:
             for at in targets:
-                if budget <= 0:
+                if budget <= 0 or chunk.full():
                     break
                 frame_no = round((at - seg_started_at).total_seconds() * fps)
                 if frame_no < 0:
                     continue
                 cap.set(cv2.CAP_PROP_POS_FRAMES, frame_no)
+                chunk.decoded += chunk.seek_cost
                 ok, frame = cap.read()
                 if not ok:
                     continue
                 budget -= 1
+                chunk.frames += 1
                 yield at, frame
             return
         # Straight through, taking the frame nearest each target as it comes
@@ -1180,9 +1229,13 @@ class PlateReader:
             return
         frame_no = max(0, round((wanted[0] - seg_started_at).total_seconds() * fps))
         cap.set(cv2.CAP_PROP_POS_FRAMES, frame_no)
+        chunk.decoded += chunk.seek_cost
         i = 0
         while i < len(wanted) and budget > 0:
+            if chunk.full():
+                return
             ok, frame = cap.read()
+            chunk.decoded += 1
             if not ok:
                 return
             at = seg_started_at + timedelta(seconds=frame_no / fps)
@@ -1194,6 +1247,7 @@ class PlateReader:
             while i < len(wanted) and wanted[i] <= at:
                 i += 1
             budget -= 1
+            chunk.frames += 1
             yield at, frame
 
     async def _mark_done(

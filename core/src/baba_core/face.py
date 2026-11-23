@@ -378,6 +378,8 @@ class SCRFDDetector:
     _STRIDES = (8, 16, 32)
     # 2 anchors per location for all SCRFD variants with KPS heads.
     _NUM_ANCHORS = 2
+    # What a dynamic-H/W export is fed.
+    _DYNAMIC_INPUT_SIZE = 320
 
     def __init__(
         self,
@@ -387,18 +389,21 @@ class SCRFDDetector:
     ) -> None:
         from baba_core.onnx_session import make_session
 
+        dynamic_size = input_size if input_size is not None else self._DYNAMIC_INPUT_SIZE
         self._session, self._provider = make_session(
             model_path,
             intra_op_threads=4,
             name=name,
+            input_hw=(dynamic_size, dynamic_size),
         )
         inp = self._session.get_inputs()[0]
         self._input_name = inp.name
         self._output_names = [o.name for o in self._session.get_outputs()]
         # SCRFD ONNX exports come in two flavours:
-        #   - dynamic: input shape is ('batch', 3, ?, ?) — caller picks size
+        #   - dynamic: input shape is ('batch', 3, ?, ?) — we pick the size,
+        #     and OpenVINO compiles it static at that size (make_session)
         #   - fixed: input shape is (1, 3, 640, 640) — must feed exactly that
-        # Detect at load time and use whatever the graph requires. Fixed-shape
+        # Read the session's input and use whatever it requires. Fixed-shape
         # 34G in particular hard-bakes 640; feeding 320 throws
         # INVALID_ARGUMENT at first run.
         shape = list(inp.shape) if inp.shape else []
@@ -408,7 +413,7 @@ class SCRFDDetector:
             self._input_size = max(fixed_h, fixed_w)
             input_kind = "fixed"
         else:
-            self._input_size = input_size if input_size is not None else 320
+            self._input_size = dynamic_size
             input_kind = "dynamic"
         self._center_cache: dict[tuple[int, int, int], np.ndarray] = {}
         log.info(

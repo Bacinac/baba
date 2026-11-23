@@ -343,3 +343,17 @@ def test_something_on_the_lens_is_told_once_and_so_is_its_clearing(pg, tmp_path)
         assert await w.pool.fetchval("SELECT count(*) FROM events") == 2
 
     run(pg, tmp_path, body)
+
+
+def test_only_a_detection_matched_on_its_own_frame_votes_on_the_class(pg, tmp_path):
+    async def body(w):
+        await w.tick(track(1, IN, cls=DOG, last_matched_ns=T0 + 1 * S), at_s=1)
+        await w.tick(track(1, IN, cls=DOG, last_matched_ns=T0 + 2 * S), at_s=2)
+        for at in range(3, 6):
+            await w.tick(track(1, IN, cls=DOG, last_matched_ns=T0 + 2 * S), at_s=at)
+        for at in range(6, 12):
+            await w.tick(track(1, IN, motion="parked", held=True, last_matched_ns=T0 + at * S), at_s=at)
+        assert w.rec(1).class_counts == {16: 2}
+        assert w.rec(1).n_observations == 11
+
+    run(pg, tmp_path, body)

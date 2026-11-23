@@ -162,9 +162,9 @@ def make_plate_stack(
 ) -> PlateStack | None:
     """Load both models, or return None when they are not present.
 
-    Returns None rather than raising because plate reading is optional: a
-    deployment that has not named the models should read no plates, not fail
-    to start. The caller logs the absence once.
+    Returns None rather than raising and leaves the verdict to the caller: a
+    deployment that has named neither model reads no plates, while the plate
+    reader treats named models that did not load as a failure and exits.
 
     The weights are cached under `<models_dir>/cache`, not `<models_dir>`
     itself: services mount the models directory read-only and only the cache
@@ -173,9 +173,8 @@ def make_plate_stack(
     XDG_CACHE_HOME, so pointing that at a mounted path silently achieves
     nothing.
 
-    A cache that cannot be created disables plate reading and says so, rather
-    than taking the service down: whatever else this process is doing is not
-    optional, and plate reading is.
+    A cache that cannot be created returns None like every other load
+    failure, after saying why.
     """
     if not detector_key and not ocr_key:
         log.info("plate reading off — BABA_PLATE_DETECTOR and BABA_PLATE_OCR are not set")

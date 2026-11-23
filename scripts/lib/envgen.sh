@@ -133,7 +133,7 @@ BABA_FACE_DETECTOR_MODEL=/models/face_yunet.onnx
 BABA_FACE_EMBEDDER_MODEL=/models/face_auraface.onnx
 
 # =========================================================================
-# Plate reading (state evaluator) — BYOM, off while empty
+# Plate reading (plate-reader) — BYOM, off while empty
 # =========================================================================
 # Not BABA's to ship: the detector derives from YOLOv9 (GPL-3.0) and the OCR
 # weights carry no licence statement (LICENSES.md). Naming both fetches them

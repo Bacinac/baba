@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 from baba_api import routes_ai, routes_auth, routes_recordings, rules_dispatcher
 from baba_api import tracks_retention_sweeper as retention
+from baba_api.auth import AuthUser
 from baba_api.models import SegmentAtPointIn
 from baba_api.routes_rules import RuleFilter, RulePatch
 from baba_core.face_settings import acknowledge_face_selection, read_face_selection
@@ -589,6 +590,7 @@ def test_clip_rechecks_codec_after_the_encoding_window_is_capped(tmp_path, monke
             cut.out.write_bytes(b"media")
         monkeypatch.setattr(routes_recordings._ClipCut, "run", run)
         monkeypatch.setattr(routes_recordings, "_serve_with_range", lambda *args: None)
-        await routes_recordings.get_camera_clip(uuid4(), req, start=start, end=start + 1000, range_header=None)
+        await routes_recordings.get_camera_clip(uuid4(), req, start=start, end=start + 1000, range_header=None,
+                                                  user=AuthUser(id=uuid4(), username="op", role="operator"))
         assert cuts == [(240, codecs[0] == "hevc", 1)]
     asyncio.run(main())

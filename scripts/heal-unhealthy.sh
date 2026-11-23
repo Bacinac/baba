@@ -21,7 +21,12 @@
 #     still-unhealthy container and logs loudly — a hard, visible failure that
 #     needs a human, instead of an infinite restart loop.
 #
-# Invoked every ~60s by baba-healwatch.timer. Logs to journald (tag baba-healwatch).
+# Invoked every ~60s by baba-healwatch.timer. Logs to journald (tag baba-healwatch)
+# and writes what it did to $BABA_STATE_HOST/api/healwatch.json on every tick:
+# the api reads that file for the System page and the `baba.health` bus snapshot,
+# so a container the breaker gave up on is seen by someone, not only by journald.
+# The file's own timestamp is the watchdog's heartbeat — a stale file means the
+# watchdog itself stopped.
 
 set -euo pipefail
 
@@ -30,10 +35,18 @@ WINDOW_S=1800        # circuit-breaker observation window (30 min)
 MAX_RESTARTS=3       # give up after this many restarts within WINDOW_S
 STATE_DIR=/run/baba-healwatch
 
+# BABA_CHECKOUT_DIR: the systemd unit runs a root-owned copy outside the
+# checkout, which still has to find .env and the state tier (see backup.sh).
+CHECKOUT_DIR="${BABA_CHECKOUT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+envval() { [[ -f "$CHECKOUT_DIR/.env" ]] && sed -n "s/^$1=//p" "$CHECKOUT_DIR/.env" | tail -1; return 0; }
+STATE_HOST="$(envval BABA_STATE_HOST)"; STATE_HOST="${STATE_HOST:-$CHECKOUT_DIR/state}"
+REPORT="$STATE_HOST/api/healwatch.json"
+
 mkdir -p "$STATE_DIR"
 now=$(date +%s)
 
 log() { logger -t baba-healwatch "$*"; }
+iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
 # --- shared /dev/shm volume mode guard -------------------------------------
 # The frame-ring volume must stay world-writable (1777) or the non-root
@@ -54,7 +67,8 @@ if [ -n "$shm_mp" ] && mountpoint -q "$shm_mp" 2>/dev/null; then
 fi
 # ---------------------------------------------------------------------------
 
-docker ps --filter 'name=baba-' --format '{{.Names}}' 2>/dev/null | while read -r name; do
+gave_up=" "
+while read -r name; do
     [ -n "$name" ] || continue
     status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$name" 2>/dev/null || echo none)
     [ "$status" = "unhealthy" ] || continue
@@ -63,7 +77,8 @@ docker ps --filter 'name=baba-' --format '{{.Names}}' 2>/dev/null | while read -
     # Load prior restart timestamps, keep only those inside the window.
     kept=""
     if [ -f "$state_file" ]; then
-        for ts in $(cat "$state_file" 2>/dev/null); do
+        read -ra stamps < "$state_file" || true
+        for ts in "${stamps[@]}"; do
             [ $(( now - ts )) -lt "$WINDOW_S" ] && kept="$kept $ts"
         done
     fi
@@ -76,6 +91,7 @@ docker ps --filter 'name=baba-' --format '{{.Names}}' 2>/dev/null | while read -
     if [ "$count" -ge "$MAX_RESTARTS" ]; then
         # Circuit breaker: don't loop forever on an unrecoverable container.
         log "CIRCUIT-BREAKER: $name unhealthy after $count restarts in ${WINDOW_S}s — giving up, needs manual intervention"
+        gave_up="$gave_up$name "
         continue
     fi
     if [ "$last" -ne 0 ] && [ $(( now - last )) -lt "$DEBOUNCE_S" ]; then
@@ -94,4 +110,37 @@ docker ps --filter 'name=baba-' --format '{{.Names}}' 2>/dev/null | while read -
     else
         log "FAILED to restart $name"
     fi
+done < <(docker ps --filter 'name=baba-' --format '{{.Names}}' 2>/dev/null)
+
+# --- report ----------------------------------------------------------------
+# Every container with a restart inside the window, healthy again or not, so the
+# System page shows a service that keeps falling over before the breaker trips.
+entries=""
+for state_file in "$STATE_DIR"/*; do
+    [ -f "$state_file" ] || continue
+    name=$(basename "$state_file")
+    kept=""
+    read -ra stamps < "$state_file" || true
+    for ts in "${stamps[@]}"; do
+        [ $(( now - ts )) -lt "$WINDOW_S" ] && kept="$kept $ts"
+    done
+    # shellcheck disable=SC2086
+    set -- $kept
+    if [ $# -eq 0 ]; then
+        rm -f "$state_file"
+        continue
+    fi
+    is_given_up=false
+    case "$gave_up" in *" $name "*) is_given_up=true ;; esac
+    entries="$entries${entries:+,}{\"name\":\"$name\",\"restarts\":$#,\"first_restart\":\"$(iso "$1")\",\"last_restart\":\"$(iso "${!#}")\",\"gave_up\":$is_given_up}"
 done
+
+if [ -d "$(dirname "$REPORT")" ]; then
+    tmp="$REPORT.tmp"
+    printf '{"at":"%s","window_s":%d,"max_restarts":%d,"containers":[%s]}\n' \
+        "$(iso "$now")" "$WINDOW_S" "$MAX_RESTARTS" "$entries" > "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$REPORT"
+else
+    log "cannot report: $(dirname "$REPORT") does not exist (BABA_STATE_HOST=$STATE_HOST)"
+fi

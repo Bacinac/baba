@@ -14,6 +14,7 @@ from home_core.llm import AiNotConfigured
 
 from baba_api.ai import ai_settings, pick_model, settings_of
 from baba_api.auth import AuthUser, current_user
+from baba_api.rate_limit import PROVIDER
 from baba_api.routes_identities._base import (
     identities_router,
 )
@@ -99,7 +100,7 @@ def _parse_describe_response(raw: str) -> dict[str, Any] | None:
     return obj
 
 
-@identities_router.post("/identities/{global_id}/ai-describe")
+@identities_router.post("/identities/{global_id}/ai-describe", dependencies=[Depends(PROVIDER)])
 async def ai_describe_identity(
     global_id: UUID,
     request: Request,

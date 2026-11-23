@@ -184,8 +184,9 @@ class Feed:
     def wire(self, *boxes, cam=CAM) -> bytes:
         self.seq += 1
         dets = [
-            DetectionWire(x1=x, y1=y, x2=x + 100, y2=y + 250, class_id=c, class_name=n, confidence=0.9)
-            for x, y, c, n in boxes
+            DetectionWire(x1=b[0], y1=b[1], x2=b[0] + 100, y2=b[1] + 250, class_id=b[2], class_name=b[3],
+                          confidence=0.9, birth_eligible=b[4] if len(b) > 4 else True)
+            for b in boxes
         ]
         msg = DetectionsMessage(
             camera_id=cam, sequence=self.seq, timestamp_ns=T0 + self.seq * STEP_NS,
@@ -353,3 +354,23 @@ def test_osnet_runs_off_the_loop_so_other_cameras_keep_flowing(world, monkeypatc
 
     drive(world, script)
     assert [m.camera_id for m in world.tracks] == ["yard", CAM]
+
+
+def car(x, y=500, *, birth=True):
+    return (x, y, 2, "car", birth)
+
+
+def test_a_car_seen_once_ramps_the_camera_and_one_below_birth_does_not(world):
+    async def script(feed):
+        for _ in range(3):
+            await feed.send()
+        await feed.send(car(600, birth=False))
+        await feed.send()
+        await feed.send(car(1400))
+        await feed.send()
+
+    drive(world, script)
+    out = by_seq(world)
+    assert [s for s, (_, a) in out.items() if a.active] == [6, 7]
+    assert out[6][1].n_incoming == 1
+    assert all(m.tracks == [] for m, _ in out.values())

@@ -349,7 +349,7 @@
                         style="background-color: {cam.color}"
                         aria-hidden="true"
                       ></span>
-                      <a href={`/settings/cameras/${cam.camera_id}`} class="hover:underline">
+                      <a href={`/settings/cameras/${cam.camera_id}`} class="tap hover:underline">
                         {cam.name}
                       </a>
                       <span class="text-s text-baba-text-faint">{cam.slug}</span>

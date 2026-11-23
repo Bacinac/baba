@@ -18,6 +18,8 @@ models/*.engine
 models/*.xml
 models/*.bin
 models/cache/
+# detector fine-tune working data (frames, labels, checkpoints): tools/detector_finetune
+models/_ft_eval/
 
 media/
 !media/.gitkeep

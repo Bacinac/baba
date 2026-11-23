@@ -8,7 +8,7 @@
   } from "#lib/api/index.js";
   import { page } from "$app/state";
   import { t, type MessageKey } from "#lib/i18n/index.js";
-  import { Hint, Picks, Toggle, Tag, formatNumber } from "#lib/kit/index.js";
+  import { Button, Hint, Picks, Toggle, Tag, formatNumber } from "#lib/kit/index.js";
   import { formatDuration } from "#lib/format.js";
   import { dt } from "#lib/datetime.svelte.js";
   import { playback } from "#lib/playback.svelte.js";
@@ -566,26 +566,21 @@
 
   <!-- Pick a specific day to browse older footage; scrub the timeline for the
        exact time. Overrides the range presets when set. -->
-  <div class="flex items-center rounded border bg-baba-panel-2 {customDate ? 'border-baba-accent' : 'border-baba-border'}">
-    <button
-      type="button"
-      onclick={() => shiftDay(-1)}
-      class="px-1.5 py-1 text-s text-baba-text-muted hover:bg-baba-panel"
-      aria-label={t("activity_prev_day")}
-    >◀</button>
+  <div class="flex items-center gap-1">
+    <Button size="small" square label={t("activity_prev_day")} onclick={() => shiftDay(-1)}>‹</Button>
     <input
       type="date"
       max={todayYmd()}
       bind:value={customDate}
-      class="w-[7.5rem] border-0 bg-transparent p-0 text-s text-baba-text [color-scheme:dark] focus:outline-none"
+      class="w-[9rem] px-2 py-1 text-s dark:[color-scheme:dark] {customDate ? 'border-baba-accent' : ''}"
     />
-    <button
-      type="button"
+    <Button
+      size="small"
+      square
+      label={t("activity_next_day")}
       onclick={() => shiftDay(1)}
       disabled={!customDate || customDate >= todayYmd()}
-      class="px-1.5 py-1 text-s text-baba-text-muted hover:bg-baba-panel disabled:opacity-30"
-      aria-label={t("activity_next_day")}
-    >▶</button>
+    >›</Button>
   </div>
 
   <label class="flex items-center gap-2 text-s text-baba-text-muted">

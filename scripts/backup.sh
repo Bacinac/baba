@@ -16,6 +16,10 @@
 # reference photo (embeddings survived in Postgres, the JPEGs did not).
 #
 # Output: $BABA_BACKUP_HOST/baba-backup-<UTC>.tar.gz  (+ retention pruning).
+# Every attempt, failed ones too, is reported to $BABA_STATE_HOST/api/backup.json,
+# which the api shows on the System page and publishes on `baba.health`: a
+# scheduled backup that starts failing must not go unnoticed until the day a
+# restore needs it.
 # Schedule it with the systemd timer install.sh offers, or cron. Restore with
 # scripts/restore.sh.
 set -euo pipefail
@@ -45,8 +49,59 @@ PG_CONTAINER="${BABA_PG_CONTAINER:-baba-postgres}"
 BACKUP_HOST="${BABA_BACKUP_HOST:-$(envval BABA_BACKUP_HOST)}"; BACKUP_HOST="${BACKUP_HOST:-$SCRIPT_DIR/backups}"
 KEEP="${BABA_BACKUP_KEEP:-$(envval BABA_BACKUP_KEEP)}"; KEEP="${KEEP:-14}"
 
+REPORT="$STATE_HOST/api/backup.json"
+# The same default hostunits.sh schedules with. The next due run goes into the
+# report, so a timer that stopped firing reads as overdue instead of as a
+# backup that is merely old.
+SCHEDULE="${BABA_BACKUP_SCHEDULE:-$(envval BABA_BACKUP_SCHEDULE)}"; SCHEDULE="${SCHEDULE:-daily}"
+next_due() {
+    [[ "$SCHEDULE" != off ]] || return 0
+    local when
+    when=$(systemd-analyze calendar "$SCHEDULE" 2>/dev/null | sed -n 's/^ *Next elapse: *//p' | head -1) || true
+    [[ -n "$when" ]] && date -u -d "$when" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true
+}
+reported=0
+STAGE=""
+
+json_str() { local v=${1//\\/\\\\}; v=${v//\"/\\\"}; printf '"%s"' "$v"; }
+# The last success survives a failed attempt, so the page can say since when
+# there has been no good copy.
+report() {  # ok(true|false) error archive size_bytes
+    [[ -d "$(dirname "$REPORT")" ]] || return 0
+    local now last_ok_at last_ok_archive last_ok_bytes next_at
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    if [[ "$1" == true ]]; then
+        last_ok_at="\"$now\""; last_ok_archive=$(json_str "$3"); last_ok_bytes=$4
+    else
+        last_ok_at=$(sed -n 's/.*"last_ok_at":\("[^"]*"\|null\).*/\1/p' "$REPORT" 2>/dev/null || true)
+        last_ok_archive=$(sed -n 's/.*"last_ok_archive":\("[^"]*"\|null\).*/\1/p' "$REPORT" 2>/dev/null || true)
+        last_ok_bytes=$(sed -n 's/.*"last_ok_bytes":\([0-9]*\|null\).*/\1/p' "$REPORT" 2>/dev/null || true)
+    fi
+    reported=1
+    next_at=$(next_due)
+    printf '{"at":"%s","ok":%s,"error":%s,"last_ok_at":%s,"last_ok_archive":%s,"last_ok_bytes":%s,"next_at":%s}\n' \
+        "$now" "$1" "$( [[ -n "$2" ]] && json_str "$2" || echo null )" \
+        "${last_ok_at:-null}" "${last_ok_archive:-null}" "${last_ok_bytes:-null}" \
+        "$( [[ -n "$next_at" ]] && echo "\"$next_at\"" || echo null )" > "$REPORT.tmp" \
+        && chmod 0644 "$REPORT.tmp" && mv -f "$REPORT.tmp" "$REPORT"
+}
+
 log() { printf '%s baba-backup: %s\n' "$(date -u +%H:%M:%S)" "$*"; }
-die() { printf '%s baba-backup ERROR: %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; exit 1; }
+die() {
+    printf '%s baba-backup ERROR: %s\n' "$(date -u +%H:%M:%S)" "$*" >&2
+    report false "$*" "" ""
+    exit 1
+}
+# `set -e` ends the run on a failed cp/tar/mv without passing through die, and
+# that failure has to be reported too.
+on_exit() {
+    local rc=$?
+    [[ -n "$STAGE" ]] && rm -rf "$STAGE"
+    if (( rc != 0 && reported == 0 )); then
+        report false "backup.sh exited with status $rc" "" ""
+    fi
+}
+trap on_exit EXIT
 
 command -v docker >/dev/null 2>&1 || die "docker not found"
 docker inspect "$PG_CONTAINER" >/dev/null 2>&1 || die "container $PG_CONTAINER not running"
@@ -54,7 +109,6 @@ docker inspect "$PG_CONTAINER" >/dev/null 2>&1 || die "container $PG_CONTAINER n
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$BACKUP_HOST"
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/baba-backup.XXXXXX")"
-trap 'rm -rf "$STAGE"' EXIT
 
 # track_embedding_samples is the raw per-sample re-ID history — tens of GB and
 # growing unbounded (no retention), NOT irreplaceable config. The canonical
@@ -117,6 +171,9 @@ if [[ -f "$ENV_FILE" ]]; then
 fi
 if [[ -d "$STATE_HOST/api" ]]; then
     cp -a "$STATE_HOST/api" "$STAGE/state_api"
+    # Reports of this host's watchdog and of this script describe the moment
+    # they were written; restored, they would vouch for a copy that is not there.
+    rm -f "$STAGE/state_api/backup.json" "$STAGE/state_api/healwatch.json"
     have_secrets=1
 fi
 
@@ -153,14 +210,18 @@ tar_members=(manifest.json db.dump media)
 ( umask 077; tar -C "$STAGE" -czf "$ARCHIVE.tmp" "${tar_members[@]}" )
 chmod 600 "$ARCHIVE.tmp"
 mv "$ARCHIVE.tmp" "$ARCHIVE"
-# `ls -lh`, not `du -h`: du reports ALLOCATED BLOCKS, and on a network share a
-# freshly written archive reports as "512" — a healthy run whose log reads like a
-# 512-byte backup.
-SIZE=$(ls -lh "$ARCHIVE" | awk '{print $5}')
-log "done: $ARCHIVE ($SIZE, schema=$SCHEMA_VERSION, rev=$APP_REV, secrets=$have_secrets)"
+# The apparent size, not `du -h`: du reports ALLOCATED BLOCKS, and on a network
+# share a freshly written archive reports as "512" — a healthy run whose log
+# reads like a 512-byte backup.
+SIZE_BYTES=$(stat -c%s "$ARCHIVE")
+log "done: $ARCHIVE ($(numfmt --to=iec "$SIZE_BYTES"), schema=$SCHEMA_VERSION, rev=$APP_REV, secrets=$have_secrets)"
+report true "" "$(basename "$ARCHIVE")" "$SIZE_BYTES"
 
-# Retention: keep the newest $KEEP archives.
+# Retention: keep the newest $KEEP archives. Only this script's own archives at
+# the top level: the deploy's pre-deploy dumps share the directory and are
+# pruned by the deploy, under its own count.
 if [[ "$KEEP" =~ ^[0-9]+$ && "$KEEP" -gt 0 ]]; then
-    mapfile -t old < <(ls -1t "$BACKUP_HOST"/baba-backup-*.tar.gz 2>/dev/null | tail -n +"$((KEEP+1))")
+    mapfile -t old < <(find "$BACKUP_HOST" -maxdepth 1 -type f -name 'baba-backup-*.tar.gz' -printf '%T@ %p\n' \
+        | sort -rn | tail -n +"$((KEEP+1))" | cut -d' ' -f2-)
     for f in "${old[@]}"; do log "pruning old backup $(basename "$f")"; rm -f "$f"; done
 fi

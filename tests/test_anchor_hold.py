@@ -235,6 +235,7 @@ def test_a_track_younger_than_the_mayfly_window_does_not_take_over():
     hold, _ = _anchored()
     out, cont = _sweep(hold, emitted=[_live(8, SPOT, age_s=1.0)])
     assert (_held_boxes(out), cont) == ([(7, SPOT)], {})
+    assert [w.held for w in out] == [True]
 
 
 def test_a_young_lookalike_carries_the_hold_through_a_mismatch():

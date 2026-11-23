@@ -1,9 +1,10 @@
 """The mirror account reads what a mirror needs and nothing BABA says to itself.
 
-DIDA's adapter mirrors the per-camera snapshots, bell presses, arrivals and the
-roster. BABA's services talk request/reply on the same bus; with those subjects
-under `baba.state.>` and the shared `_INBOX.>` open to it, the mirror could read
-a request to the state-evaluator and answer it first.
+DIDA's adapter mirrors the per-camera snapshots, bell presses, arrivals, the
+roster and the host's health snapshot. BABA's services talk request/reply on
+the same bus; with those subjects under `baba.state.>` and the shared `_INBOX.>`
+open to it, the mirror could read a request to the state-evaluator and answer
+it first.
 """
 
 import re
@@ -38,7 +39,7 @@ def _readable(subject: str) -> bool:
 
 def test_the_mirror_reads_every_subject_it_mirrors():
     for subject in (f"baba.state.{CAMERA}", f"baba.bell.{CAMERA}", f"baba.place.{CAMERA}",
-                    "baba.roster", "_INBOX.dida.Kx8Hq2VbN7mP4rT6yW1zAc.1"):
+                    "baba.roster", "baba.health", "_INBOX.dida.Kx8Hq2VbN7mP4rT6yW1zAc.1"):
         assert _readable(subject), subject
 
 
@@ -46,6 +47,6 @@ def test_the_mirror_neither_reads_nor_answers_what_baba_says_to_itself():
     rpc = [v for k, v in vars(wire).items() if k.startswith("SUBJECT_") and v.startswith("baba.rpc.")]
     assert len(rpc) >= 3
     service_reply = "_INBOX.Kx8Hq2VbN7mP4rT6yW1zAc.1"
-    for subject in [*rpc, service_reply, f"baba.events.{CAMERA}"]:
+    for subject in [*rpc, service_reply, f"baba.events.{CAMERA}", "baba.health.anything"]:
         assert not _readable(subject), subject
     assert _grant("publish") == ["baba.roster.get"]

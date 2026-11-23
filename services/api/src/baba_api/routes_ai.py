@@ -19,7 +19,7 @@ from uuid import UUID
 import httpx
 import numpy as np
 from baba_core.native import run_native
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from home_core import llm
 from PIL import Image
 
@@ -36,6 +36,7 @@ from baba_api.models import (
     TuneZoneRulesOut,
     ZoneSuggestion,
 )
+from baba_api.rate_limit import INFERENCE, PROVIDER
 
 log = logging.getLogger(__name__)
 
@@ -309,7 +310,7 @@ def _downscale_for_vlm(jpeg: bytes) -> bytes:
     return buf.getvalue()
 
 
-@ai_router.post("/ai/suggest-zones/{camera_id}", response_model=SuggestZonesOut)
+@ai_router.post("/ai/suggest-zones/{camera_id}", response_model=SuggestZonesOut, dependencies=[Depends(PROVIDER)])
 async def suggest_zones(
     camera_id: UUID,
     request: Request,
@@ -469,6 +470,7 @@ def _segment_image(predictor, snapshot_rgb, payload):
 @ai_router.post(
     "/ai/segment-at-point/{camera_id}",
     response_model=SegmentAtPointOut,
+    dependencies=[Depends(INFERENCE)],
 )
 async def segment_at_point(
     camera_id: UUID,
@@ -597,6 +599,7 @@ def _parse_classify_response(text: str) -> dict:
 @ai_router.post(
     "/ai/classify-polygon/{camera_id}",
     response_model=ClassifyPolygonOut,
+    dependencies=[Depends(PROVIDER)],
 )
 async def classify_polygon(
     camera_id: UUID,
@@ -788,7 +791,9 @@ def _nonneg_int(v) -> int | None:
         return None
 
 
-@ai_router.post("/ai/tune-zone-rules/{camera_id}", response_model=TuneZoneRulesOut)
+@ai_router.post(
+    "/ai/tune-zone-rules/{camera_id}", response_model=TuneZoneRulesOut, dependencies=[Depends(PROVIDER)]
+)
 async def tune_zone_rules(
     camera_id: UUID,
     payload: TuneZoneRulesIn,

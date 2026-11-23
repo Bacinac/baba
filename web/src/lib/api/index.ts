@@ -26,7 +26,7 @@ import type {
   SegmentAtPointRequest, SegmentAtPointResult, Sighting, SightingsFilter,
   SuppressedTrack,
   Stats, StorageUsage, StreamPreset, Tunable, SuggestZonesResult, SystemInfo,
-  VersionInfo, SystemMetrics, TelemetryIncident, TelemetrySettings,
+  VersionInfo, SystemHealth, SystemMetrics, TelemetryIncident, TelemetrySettings,
   TelemetryUsage, LiveOverlay, LiveStatus, TestConnectionResult,
   TrackingDefaults, TuneZoneRulesRequest, TuneZoneRulesResult, UserPreferences,
   Zone, ZoneIn, ZonePatch,
@@ -677,6 +677,9 @@ export const api = {
 
   getSystemMetrics: (): Promise<SystemMetrics> =>
     request(`/system/metrics`).then(jsonOrThrow) as Promise<SystemMetrics>,
+
+  getSystemHealth: (): Promise<SystemHealth> =>
+    request(`/system/health`).then(jsonOrThrow) as Promise<SystemHealth>,
 
   // --- notification channels (Settings → Notifications) ---
 

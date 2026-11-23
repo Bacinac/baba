@@ -205,7 +205,7 @@
   {:else}
     <div class="space-y-2">
       <div
-        class="grid grid-cols-[11rem_1fr_3.5rem_1fr_4.5rem_5rem_auto] items-center gap-3 px-3 text-2xs font-medium uppercase tracking-wide text-baba-text-faint"
+        class="flex flex-wrap gap-x-4 gap-y-1 md:grid md:grid-cols-[11rem_1fr_3.5rem_1fr_4.5rem_7.5rem_auto] items-center md:gap-3 px-3 text-2xs [&>span:empty]:max-md:hidden font-medium uppercase tracking-wide text-baba-text-faint"
         aria-hidden="true"
       >
         <span></span>
@@ -224,7 +224,7 @@
       </div>
       {#each rows as r (r.cls)}
         <div
-          class="grid grid-cols-[11rem_1fr_3.5rem_1fr_4.5rem_5rem_auto] items-center gap-3 rounded border bg-baba-bg/40 px-3 py-2"
+          class="grid grid-cols-[1fr_auto_auto] md:grid-cols-[11rem_1fr_3.5rem_1fr_4.5rem_7.5rem_auto] items-center gap-x-3 gap-y-1 md:gap-3 rounded border bg-baba-bg/40 px-3 py-2"
           class:border-baba-accent={r.overridden}
           class:border-baba-border={!r.overridden}
         >
@@ -251,10 +251,10 @@
             onchange={(e) => saveOverride(r.cls, {
               min_confidence: parseFloat((e.target as HTMLInputElement).value),
             })}
-            class="w-full"
+            class="w-full max-md:row-start-2 max-md:col-span-2"
             class:opacity-40={!r.enabled}
           />
-          <div class="text-right font-mono text-s text-baba-text-faint">
+          <div class="text-right font-mono text-s text-baba-text-faint max-md:row-start-2 max-md:col-start-3">
             {formatNumber(drag[r.cls] ?? r.confidence, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
           <input
@@ -269,24 +269,26 @@
             onchange={(e) => saveOverride(r.cls, {
               min_box_pct: parseFloat((e.target as HTMLInputElement).value),
             })}
-            class="w-full accent-sky-500"
+            class="w-full accent-sky-500 max-md:row-start-3 max-md:col-span-2"
             class:opacity-40={!r.enabled}
           />
           <div
-            class="text-right font-mono text-s text-baba-text-faint"
+            class="text-right font-mono text-s text-baba-text-faint max-md:row-start-3 max-md:col-start-3"
             title={t("detection_rules_min_size")}
           >
             {formatNumber(dragSize[r.cls] ?? r.minBoxPct, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
           </div>
-          <label class="inline-flex items-center gap-2 text-s">
+          <label class="inline-flex items-center gap-2 text-s max-md:row-start-1 max-md:col-start-2">
             <Toggle size="small" checked={r.enabled} disabled={savingClass === r.cls} onclick={() => saveOverride(r.cls, { enabled: !r.enabled })} />
             {t("detection_rules_enabled")}
           </label>
-          {#if r.overridden}
-            <Button size="small" onclick={() => revert(r.cls)} disabled={savingClass === r.cls} title={t("detection_rules_revert")} label={t("detection_rules_revert")}>↺</Button>
-          {:else}
-            <span class="w-4" aria-hidden="true"></span>
-          {/if}
+          <span class="max-md:row-start-1 max-md:col-start-3">
+            {#if r.overridden}
+              <Button size="small" square onclick={() => revert(r.cls)} disabled={savingClass === r.cls} title={t("detection_rules_revert")} label={t("detection_rules_revert")}>↺</Button>
+            {:else}
+              <span class="block w-4" aria-hidden="true"></span>
+            {/if}
+          </span>
         </div>
       {/each}
     </div>

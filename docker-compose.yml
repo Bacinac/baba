@@ -974,9 +974,6 @@ services:
       # A missing model file crash-loops the container loudly (fail-loud);
       # scene-state evaluation cannot run without it.
       BABA_STATE_EVALUATOR_MODEL: ${BABA_STATE_EVALUATOR_MODEL:-/models/dinov2-vits14.onnx}
-      # Plate reading, BYOM: off while either is empty (see LICENSES.md).
-      BABA_PLATE_DETECTOR: ${BABA_PLATE_DETECTOR:-}
-      BABA_PLATE_OCR: ${BABA_PLATE_OCR:-}
       # Picks the ONNX execution target (baba_core.onnx_session).
       BABA_VARIANT: ${BABA_STATE_EVALUATOR_VARIANT:-${BABA_VARIANT:-cpu}}
     volumes:
@@ -1014,6 +1011,44 @@ services:
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "test -f /tmp/baba_healthy_state-evaluator && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_state-evaluator) )) -lt 30"]
+      <<: *baba-healthcheck
+      start_period: 30s
+
+  # Reads plates off the recorded segments, minutes after the fact. The state
+  # evaluator's image, a process of its own: a read that outlives its native
+  # deadline exits the process, and that must not take scene evaluation with
+  # it. CPU only (see baba_core.plate_stack), so no accelerator, no frame ring.
+  plate-reader:
+    image: ${BABA_IMAGE_BASE:-ghcr.io/bacinac/baba}/state-evaluator:${BABA_STATE_EVALUATOR_VARIANT:-${BABA_VARIANT:-cpu}}${BABA_IMAGE_TAG:+-${BABA_IMAGE_TAG}}
+    container_name: baba-plate-reader
+    command: ["python", "-m", "baba_state_evaluator.plate_service"]
+    # Past the reader's per-call native deadline (90 s): a cancelled read
+    # still waits for its native call to return.
+    stop_grace_period: 120s
+    user: "${BABA_UID:-1000}:${BABA_GID:-1000}"
+    <<: *baba-svc
+    environment:
+      <<: [*baba-env, *baba-db]
+      # BYOM: off while either is empty (see LICENSES.md).
+      BABA_PLATE_DETECTOR: ${BABA_PLATE_DETECTOR:-}
+      BABA_PLATE_OCR: ${BABA_PLATE_OCR:-}
+    volumes:
+      - ${BABA_MODELS_HOST}:/models:ro
+      # The BYOM weights download into <models>/cache/alpr.
+      - ${BABA_MODELS_HOST}/cache:/models/cache
+      # Reads segments, writes plate_crops.
+      - ${BABA_MEDIA_HOST}:/media
+    depends_on:
+      # A start gate: the api applies the migrations this writes against.
+      api:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/baba_healthy_plate-reader && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_plate-reader) )) -lt 30"]
       <<: *baba-healthcheck
       start_period: 30s
 

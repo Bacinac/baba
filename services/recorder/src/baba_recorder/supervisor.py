@@ -12,12 +12,13 @@ from typing import ClassVar
 import asyncpg
 from baba_core.native import run_native
 from baba_core.observed_record import OBSERVED_MEDIA_DIRS, OBSERVED_TABLES
+from baba_core.paths import MediaLayout
 from baba_core.pg_listen import ResilientListener
 from baba_core.retention import ANONYMOUS
 from baba_core.task_owner import TaskOwner, finish_on_cancel
 
 from baba_recorder.config import CameraSpec, RecorderConfig
-from baba_recorder.worker import CameraRecorder
+from baba_recorder.worker import CameraRecorder, newest_segment_mtime
 
 log = logging.getLogger(__name__)
 
@@ -349,6 +350,9 @@ class RecorderSupervisor:
     # exceeds a normal in-progress visit so short visits don't trip it.
     _FINALIZER_LAG = timedelta(minutes=15)
 
+    # Index passes run every few seconds; a minute behind the disk is a stall.
+    _INDEX_LAG_S = 60.0
+
     async def _purge_loop(self) -> None:
         """Drains "delete all recordings" requests. Woken by the NOTIFY (fast
         path), the on-connect flag check (restart-safety) or the retention
@@ -640,39 +644,43 @@ class RecorderSupervisor:
             )
         return not stalled
 
-    async def recording_health(self) -> tuple[bool, list[str]]:
-        """Per-camera segment freshness for the health marker.
+    async def recording_health(self) -> tuple[bool, list[str], dict[str, int]]:
+        """Per-camera recording freshness, read off the disk.
 
-        Returns (flowing, stale_slugs). `stale_slugs` names every enabled
-        camera whose newest segment is older than the freshness window, so a
-        single dead stream is loud without touching the others. `flowing` is
-        False only when there ARE enabled cameras but NONE has a fresh segment
-        — the recorder as a whole is stuck (go2rtc down, DB wedged), which is
-        restart-worthy; one dead camera keeps the service healthy so its peers
-        go on recording."""
-        if self._pool is None:
-            return True, []
+        Returns (flowing, stale_slugs, index_lag). A camera is stale when
+        ffmpeg has not written to its directory for the freshness window, so
+        one dead stream is loud without touching the others. `flowing` is
+        False only when there ARE cameras but NONE is writing: the recorder as
+        a whole is stuck, which is restart-worthy. `index_lag` names cameras
+        whose index trails what is on disk by more than `_INDEX_LAG_S`; that is
+        reported, never restarted for, because the video is being written.
+        Read from the table, freshness restarted a recorder that was writing
+        every camera whenever the index fell behind."""
+        workers = dict(self._workers)
+        if not workers:
+            return True, [], {}
+        layout = MediaLayout(self._config.media_path)
+
+        def newest() -> dict[str, float | None]:
+            return {slug: newest_segment_mtime(layout.camera_segments(slug)) for slug in workers}
+
+        written = await run_native(newest)
+        now = time.time()
+        lag = {
+            slug: round(seconds)
+            for slug, w in workers.items()
+            if (seconds := w.index_lag(written[slug])) > self._INDEX_LAG_S
+        }
         stale_after = max(2 * self._config.segment_seconds, 120) + self._config.poll_seconds
         # Right after a restart the newest segment still dates from before it,
         # and a deploy's build and database upgrade can outlast the window, so
         # no camera is judged before this process has had the window to write.
         if time.monotonic() - self._started < stale_after:
-            return True, []
-        rows = await self._pool.fetch(
-            """
-            SELECT c.slug,
-                   EXTRACT(EPOCH FROM (now() - max(r.started_at))) AS age
-              FROM cameras c
-              LEFT JOIN recordings r ON r.camera_id = c.id
-             WHERE c.enabled AND c.recording_enabled
-             GROUP BY c.slug
-            """
+            return True, [], lag
+        stale = sorted(
+            slug for slug, mtime in written.items() if mtime is None or now - mtime > stale_after
         )
-        if not rows:
-            return True, []  # nothing to record — vacuously healthy
-        stale = [r["slug"] for r in rows if r["age"] is None or r["age"] > stale_after]
-        flowing = len(stale) < len(rows)
-        return flowing, stale
+        return len(stale) < len(workers), stale, lag
 
     async def _delete_segments(self, conn, where: str, *args) -> int:
         """Delete recordings matching `where` (file first, then row). The

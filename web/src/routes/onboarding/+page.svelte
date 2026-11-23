@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Tag } from "#lib/kit/index.js";
+  import { Button, Tag } from "#lib/kit/index.js";
   import { onMount } from "svelte";
   import { api } from "#lib/api/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
@@ -116,10 +116,7 @@
               </div>
               <p class="mt-1 text-m text-baba-text-muted">{t(s.descKey)}</p>
             </div>
-            <a
-              href={s.href}
-              class="shrink-0 rounded border border-baba-border bg-baba-panel-2 px-3 py-1.5 text-s hover:bg-baba-panel"
-            >{t(s.ctaKey)}</a>
+            <span class="shrink-0"><Button size="small" href={s.href}>{t(s.ctaKey)}</Button></span>
           </div>
         </li>
       {/each}

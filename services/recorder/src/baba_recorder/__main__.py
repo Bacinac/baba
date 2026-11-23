@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 import signal
+import time
 
 from baba_core import setup_logging
 from baba_core.runtime import run_service
@@ -14,6 +15,10 @@ from baba_recorder.config import RecorderConfig
 from baba_recorder.supervisor import RecorderSupervisor
 
 log = logging.getLogger("baba.recorder")
+
+# The freshness window is ten minutes; listing every camera directory each
+# marker tick would be most of the probe's cost for nothing.
+_HEALTH_CHECK_S = 30.0
 
 
 async def run(config: RecorderConfig) -> None:
@@ -27,21 +32,29 @@ async def run(config: RecorderConfig) -> None:
     health = HealthMarker("baba", "recorder")
 
     async def _health_tick() -> None:
+        flowing, checked = True, -_HEALTH_CHECK_S
         while not stop.is_set():
-            try:
-                flowing, stale = await sup.recording_health()
-            except Exception:
-                # A health probe that itself errors must not mask a live loop;
-                # treat as flowing but say so.
-                log.exception("recorder health probe failed")
-                flowing, stale = True, []
-            if stale:
-                log.warning(
-                    "recorder: no fresh segments from camera(s) %s", ", ".join(sorted(stale))
-                )
-            # Withhold the marker only when the recorder produces NOTHING at all
-            # (stuck) — a single dead camera stays loud in the log above without
-            # restarting its still-recording peers.
+            if time.monotonic() - checked >= _HEALTH_CHECK_S:
+                checked = time.monotonic()
+                try:
+                    flowing, stale, lag = await sup.recording_health()
+                except Exception:
+                    # A health probe that itself errors must not mask a live loop;
+                    # treat as flowing but say so.
+                    log.exception("recorder health probe failed")
+                    flowing, stale, lag = True, [], {}
+                if stale:
+                    log.warning(
+                        "recorder: nothing written to disk from camera(s) %s", ", ".join(stale)
+                    )
+                if lag:
+                    log.warning(
+                        "recorder: index behind the disk for %s",
+                        ", ".join(f"{slug} {seconds}s" for slug, seconds in sorted(lag.items())),
+                    )
+            # Withhold the marker only when the recorder writes NOTHING at all
+            # (stuck): a single dead camera or a slow index stays loud in the
+            # log above without restarting cameras that are still recording.
             if flowing:
                 health.touch()
             with contextlib.suppress(TimeoutError):

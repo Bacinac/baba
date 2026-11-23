@@ -165,10 +165,7 @@
               {cam.enabled ? t("cameras_status_enabled") : t("cameras_status_disabled")}
             </div>
           </div>
-          <a
-            href={`/settings/cameras/${cam.id}`}
-            class="rounded border border-baba-border bg-baba-panel-2 px-2 py-1 text-s text-baba-text-muted hover:bg-baba-panel"
-          >{t("camera_open_settings")}</a>
+          <Button size="small" href={`/settings/cameras/${cam.id}`}>{t("camera_open_settings")}</Button>
         </div>
       </li>
     {/each}
@@ -183,7 +180,7 @@
   <button
     type="button"
     onclick={() => (showManualForm = !showManualForm)}
-    class="flex items-center gap-2 text-m text-baba-text-muted hover:text-baba-text"
+    class="tap flex items-center gap-2 text-m text-baba-text-muted hover:text-baba-text"
   >
     <span class="transition-transform duration-150" class:rotate-90={showManualForm}>▶</span>
     {t("add_manually_toggle")}

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from collections.abc import Awaitable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -24,6 +23,7 @@ from home_core.tasks import spawn
 
 from baba_api.ai import settings_of
 from baba_api.auth import (
+    COOKIE_SECURE,
     peer_or_operator_writes,
     require_role,
     require_role_for_writes,
@@ -50,6 +50,7 @@ from baba_api.routes_detection_rules import detection_rules_router
 from baba_api.routes_discovery import discovery_router
 from baba_api.routes_events import events_router
 from baba_api.routes_face_recognition import _run_recompute, face_recognition_router
+from baba_api.routes_health import HealthBridge, health_router
 from baba_api.routes_identities import auto_describe_loop, identities_router
 from baba_api.routes_notifications import notifications_router
 from baba_api.routes_probe import probe_router
@@ -130,6 +131,7 @@ async def _start_bus_consumers(
     # live-grid overlay (services/api/live_view.py). Boxes are painted onto the
     # detector's own SHM frames, so the grid never touches a video decoder.
     track_cache = TrackCache()
+    app.state.health_bridge = None
     if app.state.nats is None:
         return None, None, track_cache
 
@@ -151,6 +153,13 @@ async def _start_bus_consumers(
         "roster→NATS bridge failed to start — DIDA won't see the full zone roster",
     ):
         roster_bridge = None
+
+    health_bridge = HealthBridge(app.state.nats, config.state_dir)
+    if await _started(
+        health_bridge.start(),
+        "health→NATS bridge failed to start — DIDA won't see the watchdog or the backup",
+    ):
+        app.state.health_bridge = health_bridge
 
     await _started(
         track_cache.start(app.state.nats), "live track cache failed to start — grid boxes disabled"
@@ -342,6 +351,9 @@ async def lifespan(app: FastAPI):
         if roster_bridge is not None:
             with suppress(Exception):
                 await roster_bridge.stop()
+        if app.state.health_bridge is not None:
+            with suppress(Exception):
+                await app.state.health_bridge.stop()
         with suppress(Exception):
             await track_cache.stop()
         await app.state.background_tasks.stop(cancel=False)
@@ -354,7 +366,14 @@ async def lifespan(app: FastAPI):
 
 
 def build_app(config: ApiConfig) -> FastAPI:
-    app = FastAPI(title="BABA API", version=version_string(), lifespan=lifespan)
+    app = FastAPI(
+        title="BABA API",
+        version=version_string(),
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.state.config = config
     app.state.background_tasks = TaskOwner("api-background", log)
 
@@ -389,8 +408,7 @@ def build_app(config: ApiConfig) -> FastAPI:
     # frontend, harmful behind plain HTTP (browser drops the cookie).
     # Warn loudly so an operator who forgot to flip this when going to
     # production sees it at boot rather than after a mystery logout bug.
-    cookie_secure = os.environ.get("BABA_COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
-    if not cookie_secure:
+    if not COOKIE_SECURE:
         log.warning(
             "BABA_COOKIE_SECURE=false — session cookie will travel over plain HTTP. "
             "Safe for localhost dev; set BABA_COOKIE_SECURE=true behind a TLS reverse proxy."
@@ -445,6 +463,7 @@ def build_app(config: ApiConfig) -> FastAPI:
     # analyze spends AI credits and apply mutates camera settings/rules —
     # admin gate for writes, same policy as the rest of the AI surface.
     app.include_router(telemetry_router, dependencies=admin_writes)
+    app.include_router(health_router, dependencies=admin_writes)
     app.include_router(notifications_router, dependencies=admin_writes)
     app.include_router(rules_router, dependencies=admin_writes)
 

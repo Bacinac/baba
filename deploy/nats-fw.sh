@@ -10,7 +10,7 @@
 # baba-nats-fw.service, at boot — iptables rules do not survive a reboot.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "${BABA_CHECKOUT_DIR:-$(dirname "$0")/..}"
 env_read() { [ -f .env ] || return 0; sed -n "s/^$1=//p" .env | tail -1; }
 
 chain=BABA-NATS

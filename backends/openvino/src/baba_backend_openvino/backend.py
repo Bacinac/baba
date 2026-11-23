@@ -47,6 +47,41 @@ def spatial_axes(rank: int) -> set[int]:
     return {rank - 2, rank - 1} if rank == 4 else set()
 
 
+def planned_dims(
+    dims: list[int | None],
+    *,
+    static_batch: int | None,
+    batch_only: bool,
+    build_spatial: int,
+    input_hw: tuple[int, int] | None = None,
+) -> tuple[dict[int, int | None], list[int]]:
+    """The axes `_reshape_input` sets, and the static spatial lengths that will
+    not take `build_spatial`.
+
+    `dims` holds each input axis's static length, or None where it is dynamic;
+    in the result None means "make this axis dynamic". Only the axes returned
+    are touched, so every other dim keeps exactly what the ONNX declares.
+
+    batch_only (the small models) sets the batch and, when the caller names an
+    `input_hw`, pins the H and W that the graph left dynamic. A dynamic H/W
+    sends the GPU plugin to shape-agnostic kernels: SCRFD-10G at 320 ran
+    19.7 ms dynamic against 5.7 ms static on the Arc. A static H/W is the
+    model's own and is never overridden.
+    """
+    changes: dict[int, int | None] = {0: static_batch} if dims else {}
+    stuck: list[int] = []
+    axes = sorted(spatial_axes(len(dims)))
+    for k, i in enumerate(axes):
+        if batch_only:
+            if input_hw is not None and dims[i] is None:
+                changes[i] = input_hw[k]
+        elif dims[i] is None:
+            changes[i] = build_spatial
+        elif dims[i] != build_spatial:
+            stuck.append(dims[i])
+    return changes, stuck
+
+
 class OpenVINOBackend(InferenceBackend):
     """Intel OpenVINO backend (Arc, iGPU).
 
@@ -228,8 +263,13 @@ class OpenVINOBackend(InferenceBackend):
             static_batch = 1 if use_static_batch else None
         else:
             static_batch = max(1, config.max_batch_size) if use_static_batch else None
+        input_hw = extra.get("ov_input_hw")
         self._reshape_input(
-            model, static_batch=static_batch, batch_only=batch_only, build_spatial=build_spatial
+            model,
+            static_batch=static_batch,
+            batch_only=batch_only,
+            build_spatial=build_spatial,
+            input_hw=tuple(input_hw) if input_hw else None,
         )
         if nv12_ppp:
             model = self._wrap_nv12_input(model, imagenet_norm=imagenet_norm)
@@ -307,49 +347,48 @@ class OpenVINOBackend(InferenceBackend):
             self._core.set_property({"CACHE_DIR": str(cache_root)})
 
     def _reshape_input(
-        self, model, *, static_batch: int | None, batch_only: bool, build_spatial: int
+        self,
+        model,
+        *,
+        static_batch: int | None,
+        batch_only: bool,
+        build_spatial: int,
+        input_hw: tuple[int, int] | None,
     ) -> None:
-    # Reshape to dynamic batch. Two modes:
+    # Reshape to dynamic batch. Two modes (the decision is planned_dims):
     #  - spatial (default, the detector): also pin any *other* dynamic dim
     #    to _BUILD_SPATIAL. Mirrors TRT's optimisation profile — the
     #    detector letterboxes to a fixed square, and a concrete spatial
     #    lets the GPU pick good kernels AND lets warmup() build a valid
     #    dummy. Right for square-input DETR detectors.
     #  - batch_only (opt-in via extra["ov_batch_only_reshape"], used by the
-    #    onnx_session shim for the small models): make ONLY the batch dim
-    #    dynamic and leave every other dim exactly as the ONNX declares.
-    #    The 640-pinning is WRONG for models whose non-batch dims are
-    #    dynamic but not square 640 — e.g. DINOv2 exports input as
+    #    onnx_session shim for the small models): set the batch dim, pin a
+    #    dynamic H/W only to the size the caller names in
+    #    extra["ov_input_hw"], and leave every other dim exactly as the ONNX
+    #    declares. The 640-pinning is WRONG for models whose non-batch dims
+    #    are dynamic but not square 640 — e.g. DINOv2 exports input as
     #    [?,?,?,?] and pinning would force channels to 640 (Conv channel
-    #    mismatch). OpenVINO compiles the dynamic shape fine; the caller
-    #    feeds the model's real size at inference.
+    #    mismatch).
         import openvino as ov
 
         try:
             input_node = model.input(0)
-            existing = input_node.get_partial_shape()
-            new_dims = list(existing)
-            spatial = spatial_axes(len(new_dims))
-            stuck_static: list[int] = []  # spatial dims we couldn't reshape
-            for i in range(len(new_dims)):
-                if i == 0:
-                    new_dims[i] = (
-                        ov.Dimension(static_batch) if static_batch else ov.Dimension.dynamic()
-                    )
-                elif batch_only or i not in spatial:
-                    continue
-                elif new_dims[i].is_dynamic:
-                    new_dims[i] = ov.Dimension(build_spatial)
-                elif int(new_dims[i].get_length()) != build_spatial:
-                    # A statically-sized spatial dim that doesn't already match
-                    # the requested build_spatial: reshape() leaves it untouched,
-                    # so BABA_DETECTOR_INPUT_SIZE silently doesn't take effect
-                    # (the model still runs at its baked H/W). Fail loud — a
-                    # 512-request quietly running at 640 gives zero GPU saving
-                    # with no signal, exactly the Arc lever we were chasing.
-                    stuck_static.append(int(new_dims[i].get_length()))
+            new_dims = list(input_node.get_partial_shape())
+            changes, stuck_static = planned_dims(
+                [None if d.is_dynamic else int(d.get_length()) for d in new_dims],
+                static_batch=static_batch,
+                batch_only=batch_only,
+                build_spatial=build_spatial,
+                input_hw=input_hw,
+            )
+            for i, length in changes.items():
+                new_dims[i] = ov.Dimension(length) if length else ov.Dimension.dynamic()
             model.reshape({input_node.any_name: ov.PartialShape(new_dims)})
             self._static_batch = static_batch
+            # A static spatial dim that does not match build_spatial is left as
+            # baked, so BABA_DETECTOR_INPUT_SIZE silently would not take effect:
+            # a 512-request quietly running at 640 gives zero GPU saving with
+            # no signal, exactly the Arc lever we were chasing.
             if stuck_static and build_spatial != _BUILD_SPATIAL:
                 log.warning(
                     "openvino: requested input size %d cannot take effect — the "

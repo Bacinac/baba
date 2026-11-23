@@ -43,20 +43,9 @@ compose_pull_images() {
     return 1
 }
 
-# `docker compose up -d` with the chosen override files merged in.
-# Accepts an array of override files in $@ (e.g. for the intel override).
 compose_up() {
-    local args=()
-    local f
-    for f in "$@"; do
-        args+=(-f "$f")
-    done
     c_step "Starting stack…"
-    if (( ${#args[@]} > 0 )); then
-        docker compose "${args[@]}" up -d --remove-orphans
-    else
-        docker compose up -d --remove-orphans
-    fi
+    docker compose up -d --remove-orphans
     c_ok "Stack started"
 }
 

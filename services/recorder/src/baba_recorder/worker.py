@@ -4,9 +4,12 @@ output directory for new closed segments to index in the DB."""
 from __future__ import annotations
 
 import asyncio
+import bisect
 import contextlib
 import logging
+import os
 import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -44,23 +47,51 @@ def _parse_segment_started_at(name: str) -> datetime | None:
         return None
 
 
-def _scan_segment_dir(out_dir: Path) -> list[tuple[Path, datetime, float, int | None]]:
-    """Blocking directory scan — glob + one stat() per segment file — returning
-    (path, started_at, mtime, size) sorted by name. Pure sync so it runs inside
-    asyncio.to_thread(): on the slow media tier a camera dir holds thousands of
-    files and this must NOT execute on the event-loop thread (see _index_once).
-    Files with an unparseable name or that vanish mid-scan are skipped."""
-    out: list[tuple[Path, datetime, float, int | None]] = []
-    for f in sorted(out_dir.glob("*.mp4")):
-        ts = _parse_segment_started_at(f.name)
-        if ts is None:
-            continue
+def _list_segment_names(out_dir: Path) -> list[str]:
+    """Segment file names in `out_dir`, oldest first. Names only, no stat: a
+    camera keeps over ten thousand segments, and a stat of each on every pass
+    made the recorder the most expensive container in the stack. The names are
+    fixed-width timestamps, so their sort is their chronological order."""
+    try:
+        with os.scandir(out_dir) as entries:
+            return sorted(e.name for e in entries if _SEGMENT_FILE_RE.match(e.name))
+    except FileNotFoundError:
+        return []
+
+
+def _stat_segments(out_dir: Path, names: list[str]) -> dict[str, tuple[float, int]]:
+    """(mtime, size) of each named segment; one that vanished is left out."""
+    out: dict[str, tuple[float, int]] = {}
+    for name in names:
         try:
-            st = f.stat()
+            st = (out_dir / name).stat()
         except FileNotFoundError:
             continue
-        out.append((f, ts, st.st_mtime, st.st_size))
+        out[name] = (st.st_mtime, st.st_size)
     return out
+
+
+def newest_segment_mtime(out_dir: Path) -> float | None:
+    """When ffmpeg last wrote to this camera's directory, read off the disk.
+    The newest file is the one being written; the one before it covers a
+    rollover racing the listing."""
+    names = _list_segment_names(out_dir)
+    stats = _stat_segments(out_dir, names[-2:])
+    return max((mtime for mtime, _size in stats.values()), default=None)
+
+
+_UPSERT_SEGMENTS = """
+    INSERT INTO recordings
+        (camera_id, started_at, ended_at, duration_s, path, size_bytes, codec)
+    SELECT $1::uuid, t.started_at, t.ended_at, t.duration_s, t.path, t.size_bytes, $7::text
+      FROM unnest($2::timestamptz[], $3::timestamptz[], $4::float8[], $5::text[], $6::int8[])
+           AS t(started_at, ended_at, duration_s, path, size_bytes)
+    ON CONFLICT (path) DO UPDATE
+    SET ended_at   = COALESCE(EXCLUDED.ended_at,   recordings.ended_at),
+        duration_s = COALESCE(EXCLUDED.duration_s, recordings.duration_s),
+        size_bytes = COALESCE(EXCLUDED.size_bytes, recordings.size_bytes),
+        codec      = COALESCE(EXCLUDED.codec,      recordings.codec)
+"""
 
 
 class CameraRecorder:
@@ -82,15 +113,11 @@ class CameraRecorder:
         # When the current ffmpeg started, so a probe can tell this session's
         # output from what retention happens to have kept.
         self._session_started_at: datetime | None = None
-        # Checkpoint for the index pass. Originally `_index_once` UPSERT-ed
-        # every segment in the output dir on every 5s poll, which on a long-
-        # running install scales to 5 cameras × 600+ files × 12 polls/min
-        # = thousands of no-op UPSERTs/minute hitting Postgres. Now we only
-        # touch files whose mtime moved past this checkpoint, PLUS the two
-        # most recent rows on every pass to keep `ended_at`/size fresh for
-        # the open segment and the segment that just closed before it. The
-        # cost stays O(1) regardless of how many days of recordings exist.
-        self._last_indexed_mtime: float = 0.0
+        # Newest segment name the index holds closed ("" for none); None until
+        # the cold-start pass has reconciled the directory with the table.
+        self._indexed_through: str | None = None
+        # Wall-clock start of the last index pass that succeeded.
+        self._index_ok_at: float = time.time()
 
     @property
     def spec(self) -> CameraSpec:
@@ -336,12 +363,16 @@ class CameraRecorder:
             raise RuntimeError(f"recording writer exited with status {proc.returncode}")
 
     async def _discard_failed_tail(self, out_dir: Path) -> None:
-        scan = await asyncio.to_thread(_scan_segment_dir, out_dir)
-        if not scan or self._session_started_at is None:
+        names = await asyncio.to_thread(_list_segment_names, out_dir)
+        if not names or self._session_started_at is None:
             return
-        path, started, _mtime, size = scan[-1]
-        if started < self._session_started_at.replace(microsecond=0):
+        if names[-1] < self._session_started_at.strftime("%Y-%m-%d_%H-%M-%S"):
             return
+        path = out_dir / names[-1]
+        stats = await asyncio.to_thread(_stat_segments, out_dir, names[-1:])
+        if names[-1] not in stats:
+            return
+        _mtime, size = stats[names[-1]]
         if size:
             proc = await asyncio.create_subprocess_exec(
                 "ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -403,152 +434,112 @@ class CameraRecorder:
         except asyncio.CancelledError:
             return
 
+    def index_lag(self, newest_on_disk: float | None) -> float:
+        """Seconds of written video the index has not seen yet."""
+        if newest_on_disk is None:
+            return 0.0
+        return max(0.0, newest_on_disk - self._index_ok_at)
+
+    async def _closed_paths(self) -> set[str]:
+        rows = await self._pool.fetch(
+            "SELECT path FROM recordings WHERE camera_id = $1::uuid AND ended_at IS NOT NULL",
+            self._spec.id,
+        )
+        return {r["path"] for r in rows}
+
     async def _index_once(self, out_dir: Path, *, also_close_pending: bool) -> None:
-        """Scan output dir; upsert a row per segment file. The currently-open
-        segment is indexed with ended_at=NULL so events that happen during it
-        can still link to a recording. When a newer file appears next pass,
-        we set the previous one's ended_at.
-        On the final-finalize pass (`also_close_pending`), close out the last
-        file too using its mtime.
+        """Bring the index up to the directory. The segment ffmpeg is writing
+        goes in with ended_at NULL so events during it can link to it; it is
+        closed the first time its successor shows up, or by the session's last
+        pass (`also_close_pending`), which closes the newest file too.
 
-        After the bootstrap pass that catches up history on cold start, only
-        files whose mtime moved past `_last_indexed_mtime` are re-processed.
-        The two most recent files are ALWAYS included because (a) the open
-        segment's size/codec needs refreshing as ffmpeg writes and (b) the
-        previous segment's `ended_at` gets set the first time we notice its
-        successor. Without this, every poll re-UPSERT-ed every file in the
-        dir — see __init__ for the cost figures."""
-        # The directory scan (glob + a stat() per file) is SYNCHRONOUS and, on
-        # the slow media tier with thousands of segments per camera, takes long
-        # enough to freeze the event loop — which starves the health-marker
-        # tick (→ the healwatch watchdog restarts the container → bootstrap
-        # re-scans everything → hangs again, forever) and stalls indexing on
-        # every OTHER camera too. Run the whole scan off-thread so the loop
-        # keeps breathing. Size is collected here as well so the UPSERT loop
-        # below never stat()s on the loop thread. (Root cause of the 2026-07-14
-        # indexer stall: patio alone had 2663 files.)
-        scan = await asyncio.to_thread(_scan_segment_dir, out_dir)
-        if not scan:
+        Steady state touches only the names past `_indexed_through` and the
+        trailing two (the open one, whose size moves, and the one before it,
+        which needs `ended_at` once its successor appears). The cold-start
+        pass reconciles the whole directory against the table, but stats and
+        writes only what the table does not already hold closed. The session's
+        last pass never does that: it runs before the reconnect and inside the
+        stop deadline, and a pass over every file there was the recording gap."""
+        started = time.time()
+        rel_dir = MediaLayout.rel_camera_segments(self._spec.slug)
+        names = await asyncio.to_thread(_list_segment_names, out_dir)
+        if not names:
+            self._index_ok_at = started
             return
-        starts: list[tuple[Path, datetime]] = [(p, ts) for p, ts, _mt, _sz in scan]
-        starts_mtime: list[float] = [mt for _p, _ts, mt, _sz in scan]
-        starts_size: list[int | None] = [sz for _p, _ts, _mt, sz in scan]
+        last_idx = len(names) - 1
 
-        last_idx = len(starts) - 1
         # Probe from the newest closed segment THIS SESSION wrote. The open one
-        # (last index) may have a torn moov atom and ffprobe can hang on it, so
-        # it is skipped — but the oldest in the directory, which this used to
-        # take, is whatever survives retention: on west that was a file from two
-        # days earlier. Every session re-read it, so the codec written onto 730
-        # rows was the old file's while the segments were the substream's, and
-        # the size written down was a stream that had already ended.
-        if self._probed_codec is None:
-            mine = [
-                path for path, ts in starts[:last_idx]
-                if self._session_started_at and ts >= self._session_started_at
-            ]
+        # may have a torn moov atom and ffprobe can hang on it; the oldest in
+        # the directory is whatever survived retention, possibly another stream.
+        if self._probed_codec is None and self._session_started_at is not None:
+            session_name = self._session_started_at.strftime("%Y-%m-%d_%H-%M-%S")
+            mine = [n for n in names[:last_idx] if n >= session_name]
             if mine:
-                await self._probe_codec(mine[-1])
+                await self._probe_codec(out_dir / mine[-1])
                 await self._note_size()
 
-        # Decide which file indices to actually UPSERT this pass. Bootstrap
-        # (first-ever pass since process start) and shutdown both want a
-        # full sweep so we don't drop rows on the floor. Steady state runs
-        # process only the delta plus the trailing two.
-        if self._last_indexed_mtime == 0.0 or also_close_pending:
-            indices_to_process: list[int] = list(range(len(starts)))
+        tail = {max(0, last_idx - 1), last_idx}
+        if self._indexed_through is not None:
+            wanted = set(range(bisect.bisect_right(names, self._indexed_through), len(names)))
+        elif also_close_pending:
+            wanted = set()
         else:
-            checkpoint = self._last_indexed_mtime
-            # Strict >: equality is "we already saw this exact mtime"; if
-            # ffmpeg rewrote the file with identical mtime (unusual but
-            # possible) the trailing-two fallback still covers it for the
-            # open segment.
-            delta = {i for i, mt in enumerate(starts_mtime) if mt > checkpoint}
-            # Always include the trailing two: the open segment (last_idx)
-            # and the one that closed just before it (last_idx - 1). The
-            # second-to-last needs its `ended_at` populated the first time
-            # we observe its successor.
-            always = {max(0, last_idx - 1), last_idx}
-            indices_to_process = sorted(delta | always)
+            closed = await self._closed_paths()
+            wanted = {i for i, n in enumerate(names) if rel_dir + n not in closed}
+        indices = sorted(wanted | tail)
+        stats = await asyncio.to_thread(_stat_segments, out_dir, [names[i] for i in indices])
 
-        for i in indices_to_process:
-            path, started_at = starts[i]
+        started_ats: list[datetime] = []
+        ended_ats: list[datetime | None] = []
+        durations: list[float | None] = []
+        paths: list[str] = []
+        sizes: list[int | None] = []
+        for i in indices:
+            name = names[i]
+            started_at = _parse_segment_started_at(name)
+            if started_at is None or name not in stats:
+                continue
+            mtime_s, size = stats[name]
             is_open = i == last_idx and not also_close_pending
-            if starts_size[i] == 0:
+            if size == 0:
                 if not is_open:
-                    log.warning("ignoring empty recording segment: %s", path)
+                    log.warning("ignoring empty recording segment: %s", out_dir / name)
                 continue
             if is_open:
-                # ffmpeg is still writing — leave ended_at/duration/size
-                # untouched on conflict, but insert with NULLs for new rows.
                 ended_at = None
-                duration_s: float | None = None
-                size_bytes: int | None = None
+                duration_s = None
+                size_bytes = None
             else:
-                # A closed segment's true end is its file mtime (when ffmpeg
-                # finished writing it). The next segment's start only matches
-                # that when segments are contiguous — across a stream loss /
-                # ffmpeg reconnect there's a real gap, and using next_start
-                # there inflates ended_at/duration to span the outage. That
-                # then misroutes an event that happened during the outage to
-                # this segment and pushes the thumbnail seek past the file's
-                # real length. So cap ended_at by the file mtime. mtime/size
-                # come from the off-thread scan above — never stat() here (loop
-                # thread).
-                mtime = datetime.fromtimestamp(starts_mtime[i], tz=UTC)
-                if i + 1 < len(starts):
-                    ended_at = starts[i + 1][1]
-                    if mtime < ended_at:
-                        ended_at = mtime
-                else:
-                    ended_at = mtime
+                # A closed segment ends when ffmpeg last wrote it. The next
+                # segment's start matches that only when they are contiguous;
+                # across a reconnect it would stretch this one over the outage.
+                ended_at = datetime.fromtimestamp(mtime_s, tz=UTC)
+                if i < last_idx and (nxt := _parse_segment_started_at(names[i + 1])) is not None:
+                    ended_at = min(ended_at, nxt)
                 duration_s = (ended_at - started_at).total_seconds()
-                size_bytes = starts_size[i]
+                size_bytes = size
+            started_ats.append(started_at)
+            ended_ats.append(ended_at)
+            durations.append(duration_s)
+            paths.append(rel_dir + name)
+            sizes.append(size_bytes)
 
-            rel_path = MediaLayout.rel_camera_segments(self._spec.slug) + path.name
-            # COALESCE so we don't overwrite known values with NULLs from
-            # the in-flight pass that follows a closing pass — same logic
-            # applies to codec: a later probe-successful pass replaces
-            # NULL with the real codec without re-touching earlier finalised
-            # metadata.
-            codec = self._probed_codec  # may be None until first probe
+        if paths:
             try:
                 await self._pool.execute(
-                    """
-                    INSERT INTO recordings
-                        (camera_id, started_at, ended_at, duration_s, path, size_bytes, codec)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7)
-                    ON CONFLICT (path) DO UPDATE
-                    SET ended_at   = COALESCE(EXCLUDED.ended_at,   recordings.ended_at),
-                        duration_s = COALESCE(EXCLUDED.duration_s, recordings.duration_s),
-                        size_bytes = COALESCE(EXCLUDED.size_bytes, recordings.size_bytes),
-                        codec      = COALESCE(EXCLUDED.codec,      recordings.codec)
-                    """,
-                    self._spec.id,
-                    started_at,
-                    ended_at,
-                    duration_s,
-                    rel_path,
-                    size_bytes,
-                    codec,
+                    _UPSERT_SEGMENTS, self._spec.id, started_ats, ended_ats, durations,
+                    paths, sizes, self._probed_codec,
                 )
             except asyncpg.exceptions.ForeignKeyViolationError:
-                # Camera was deleted from the DB while we were finalizing its
-                # last segment. The cascade already removed any existing rows
-                # for this camera, so there is nothing left to index.
                 log.debug(
                     "recorder %s: camera deleted during finalize, skipping segment index",
                     self._spec.slug,
                 )
                 return
 
-        # Bump the checkpoint *after* a successful pass so a mid-pass crash
-        # doesn't leave us pretending we caught files we never UPSERT-ed.
-        # max() across all observed mtimes — not just the processed subset
-        # — because if we hit only the trailing two but there are older
-        # files with bigger mtimes (shouldn't happen normally, but safe),
-        # we still advance.
-        if starts_mtime:
-            highest = max(starts_mtime)
-            if highest > self._last_indexed_mtime:
-                self._last_indexed_mtime = highest
+        if self._indexed_through is not None or not also_close_pending:
+            # The newest name written closed; the open one stays wanted until
+            # a pass closes it, so a failed closing pass is caught up later.
+            closed_through = last_idx if also_close_pending else last_idx - 1
+            self._indexed_through = names[closed_through] if closed_through >= 0 else ""
+        self._index_ok_at = started

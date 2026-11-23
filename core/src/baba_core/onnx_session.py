@@ -160,7 +160,9 @@ class _OpenVINOSession:
         return [by_name[n] for n in output_names]
 
 
-def _openvino_session(model_path: Path, label: str) -> _OpenVINOSession:
+def _openvino_session(
+    model_path: Path, label: str, input_hw: tuple[int, int] | None
+) -> _OpenVINOSession:
     """Load `model_path` on the standalone OpenVINO backend. The backend binds
     the Intel GPU or raises; it never settles for the CPU."""
     from baba_core.backend import BackendConfig
@@ -201,10 +203,10 @@ def _openvino_session(model_path: Path, label: str) -> _OpenVINOSession:
             max_batch_size=32,
             cache_dir=StoragePaths.from_env().model_cache,
             # Small models (dinov2/osnet/scrfd/…) keep their own input sizes;
-            # only flex the batch dim. Pinning other dynamic dims to the
-            # detector's 640 build size would corrupt e.g. DINOv2's fully
-            # dynamic [?,?,?,?] input.
-            extra={"ov_batch_only_reshape": True},
+            # only flex the batch dim, plus H/W where the caller names them.
+            # Pinning other dynamic dims to the detector's 640 build size
+            # would corrupt e.g. DINOv2's fully dynamic [?,?,?,?] input.
+            extra={"ov_batch_only_reshape": True, "ov_input_hw": input_hw},
         ),
     )
     backend.warmup(batch_size=1)
@@ -222,17 +224,23 @@ def make_session(
     *,
     intra_op_threads: int = 4,
     name: str | None = None,
+    input_hw: tuple[int, int] | None = None,
 ):
     """Create an inference session for `model_path` on this build's execution
     target. Returns (session, provider_name), e.g. "CUDAExecutionProvider" —
-    useful for logging and capability decisions ("can I batch large?")."""
+    useful for logging and capability decisions ("can I batch large?").
+
+    `input_hw` is the (H, W) the caller always feeds a graph whose H and W are
+    dynamic. OpenVINO compiles them static at that size, which is what lets
+    the GPU plugin pick shape-specific kernels; a graph with static H/W keeps
+    its own. onnxruntime runs dynamic dims as fed and ignores it."""
     model_path = Path(model_path)
     if not model_path.exists():
         raise FileNotFoundError(model_path)
     label = f"onnx[{name or model_path.stem}]"
 
     if build_variant() == "intel":
-        return _openvino_session(model_path, label), "OpenVINOExecutionProvider"
+        return _openvino_session(model_path, label, input_hw), "OpenVINOExecutionProvider"
 
     import onnxruntime as ort
 

@@ -296,7 +296,7 @@
 </script>
 
 <div class="mb-4">
-  <a href="/settings/cameras" class="text-s text-baba-text-faint hover:text-baba-text-muted">
+  <a href="/settings/cameras" class="tap text-s text-baba-text-faint hover:text-baba-text-muted">
     {t("camera_back_to_list")}
   </a>
 </div>

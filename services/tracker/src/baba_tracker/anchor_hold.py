@@ -838,6 +838,7 @@ class AnchorHold:
             ),
             identity_gid=a.identity_gid,
             identity_name=a.identity_name,
+            held=True,
         )
 
     async def _reseat(self, tick: _Tick, tid: int, a: _Anchor) -> bool:

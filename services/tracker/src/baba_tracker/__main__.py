@@ -1503,9 +1503,6 @@ class _TrackState:
     # tid → (id(last_detection), last_matched_ns) for the emission staleness
     # cutoff — see _tracked_to_wire.
     match_freshness: dict[int, tuple[int, int]] = field(default_factory=dict)
-    # Initializing trackers seen on the previous tick — the activity
-    # verdict's inertia, see `TrackerService._activity`.
-    initializing: set[int] = field(default_factory=set)
 
 
 @dataclass
@@ -2008,8 +2005,9 @@ class TrackerService:
         Settled subjects register or refresh their anchor from the emitted
         tracks; an anchor whose track died emits a synthetic hold wire while
         the spot still LOOKS like them. Downstream (telemetry, activity
-        verdict, event-manager) sees one merged list — the hold is
-        indistinguishable from a parked track, which is the point.
+        verdict, event-manager) sees one merged list — the hold reads as a
+        parked track, which is the point; only `held` says it is no detection,
+        so it never votes on what the subject is.
         """
         slug = wire.camera_id
         crop_embed = functools.partial(self._embed_at, frame) if frame is not None else None
@@ -2089,48 +2087,48 @@ class TrackerService:
     ) -> ActivityMessage:
         """Scene-activity verdict for the ingestor's adaptive frame rate.
 
-        "Active" = anything not parked, or an initializing Norfair tracker that
-        has survived TWO consecutive ticks. A single-frame FP flicker spawns a
-        fresh initializing tracker every time it fires, and counting those
-        re-armed the ingestor's active-hold forever on fully-parked scenes
-        (operator report: parked-only camera pinned at target_fps). A real
-        newcomer keeps being detected frame after frame, so the inertia costs
-        it one extra frame of ramp-up (~1 s at idle_fps=1). Keyed by object
-        identity: Norfair keeps TrackedObject instances alive across updates,
-        and a freed ghost can't reappear in the next tick's set by definition.
+        "Active" = anything not parked, or a new object on its FIRST detection.
+        Waiting for a track loses the fast pass: at idle fps a car crossing
+        the frame is seen once or twice, and birth needs a second observation,
+        so the camera ramped only if it had already caught the subject twice.
+
+        What keeps a parked-only scene idle is where the detection lands, not
+        a wait: a box on a parked static-ghost chain or on a learned phantom
+        spot is clutter re-flickering. (The earlier two-tick inertia counted
+        only objects NOT seen again — a newcomer seen twice is no longer
+        initializing — so it ramped on exactly the one-frame flickers.)
+        Anything but a person must also clear the birth threshold: a box that
+        can never start a track buys nothing at full rate. A person ramps on
+        any score, because a second of verdict latency on a person is a second
+        of missed coverage.
         """
-        init_now: set[int] = set()
-        person_incoming = False
+        incoming = 0
         for to in tracker.tracked_objects:
             if not getattr(to, "is_initializing", False) or not to.hit_counter_is_positive:
                 continue
-            init_now.add(id(to))
             det = to.last_detection
             data = det.data if det is not None else None
-            # A person never waits out the inertia: presence is the one signal
-            # where a second of verdict latency is a second of missed coverage.
-            # FP person-flickers cost at most one 15 s active-hold — acceptable
-            # versus ramping late on a real arrival. Exception: a "person"
-            # materialising exactly on a STATIC parked person-spot (a ghost
-            # chain that never really moved) is the clutter phantom
-            # re-flickering, not an arrival — without this check one confident
-            # phantom pins the camera at target_fps around the clock. A flash
-            # on a REAL parked person's spot does count: it keeps the camera at
-            # target fps so a seated person stays observed.
-            if isinstance(data, _DetData) and data.class_id == _PERSON_CLASS_ID:
-                pts = det.points
-                det_bbox = (float(pts[0][0]), float(pts[0][1]), float(pts[1][0]), float(pts[1][1]))
-                if not ts.motion.matches_static_ghost(det_bbox, data.class_name, wire.timestamp_ns):
-                    person_incoming = True
-        n_initializing = len(init_now & ts.initializing)
-        ts.initializing = init_now
+            if not isinstance(data, _DetData):
+                continue
+            if data.class_id != _PERSON_CLASS_ID and not data.birth_eligible:
+                continue
+            pts = det.points
+            det_bbox = (float(pts[0][0]), float(pts[0][1]), float(pts[1][0]), float(pts[1][1]))
+            if ts.motion.matches_static_ghost(det_bbox, data.class_name, wire.timestamp_ns):
+                continue
+            if self._spots is not None and wire.frame_width > 0 and wire.frame_height > 0:
+                fw, fh = wire.frame_width, wire.frame_height
+                nbox = (det_bbox[0] / fw, det_bbox[1] / fh, det_bbox[2] / fw, det_bbox[3] / fh)
+                if self._spots.suppresses_at(wire.camera_id, data.class_name, nbox, data.confidence):
+                    continue
+            incoming += 1
         n_parked = sum(1 for t in tracks_out if t.motion_state == MOTION_PARKED)
         return ActivityMessage(
             camera_id=wire.camera_id,
-            active=person_incoming or n_initializing > 0 or n_parked < len(tracks_out),
+            active=incoming > 0 or n_parked < len(tracks_out),
             timestamp_ns=wire.timestamp_ns,
             n_tracks=len(tracks_out),
-            n_initializing=n_initializing,
+            n_incoming=incoming,
             n_parked=n_parked,
         )
 

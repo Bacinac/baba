@@ -19,6 +19,7 @@
 set -euo pipefail
 
 cd "$TARGET_PATH"
+VARIANT=${VARIANT:?VARIANT is required}
 FLAGS=${FLAGS:-}
 PULL=${PULL:-0}
 DESTRUCTIVE=${DESTRUCTIVE:-}
@@ -52,6 +53,7 @@ fi
 # the code stopped reading still looks like live configuration, so
 # envgen_retire removes it first (carrying over what it can, see there).
 if [ -f scripts/lib/envgen.sh ] && [ -f .env ]; then
+  # shellcheck disable=SC2030  # each subshell gives the sourced libraries their own SCRIPT_DIR
   (
     set +u
     SCRIPT_DIR="$PWD"
@@ -98,11 +100,12 @@ if [ "$RUNNING" = 1 ]; then
         echo "        (kept at $DUMP for inspection)" >&2
         exit 1
     fi
-    # `ls -lh`, not `du -h`: du reports ALLOCATED BLOCKS, and on a network share a
-    # freshly written dump reports as "512" — a healthy run whose log reads like a
-    # 512-byte backup.
-    echo "backup OK — $(ls -lh "$DUMP" | awk '{print $5}'), verified readable"
-    ls -1t "$BACKUP_DIR"/baba-*.dump 2>/dev/null | tail -n "+$((KEEP + 1))" | while read -r old; do
+    # The apparent size, not `du -h`: du reports ALLOCATED BLOCKS, and on a network
+    # share a freshly written dump reports as "512" — a healthy run whose log reads
+    # like a 512-byte backup.
+    echo "backup OK — $(numfmt --to=iec "$(stat -c%s "$DUMP")"), verified readable"
+    find "$BACKUP_DIR" -maxdepth 1 -type f -name 'baba-*.dump' -printf '%T@ %p\n' \
+      | sort -rn | tail -n "+$((KEEP + 1))" | cut -d' ' -f2- | while read -r old; do
         rm -f "$old" && echo "pruned old pre-deploy backup $(basename "$old")"
     done
 else
@@ -194,6 +197,7 @@ esac
 # first, the rule written against it, and only then is anything started.
 docker compose up --no-start --remove-orphans
 
+fw_bin=$(. scripts/lib/preflight.sh && . scripts/lib/hostunits.sh && install_root_script "$TARGET_PATH/deploy/nats-fw.sh")
 cat > /etc/systemd/system/baba-nats-fw.service <<EOF
 [Unit]
 Description=BABA: only its own containers and BABA_NATS_PEER_IPS reach the published NATS ports
@@ -203,7 +207,8 @@ Requires=docker.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=$TARGET_PATH/deploy/nats-fw.sh
+Environment=BABA_CHECKOUT_DIR=$TARGET_PATH
+ExecStart=$fw_bin
 
 [Install]
 WantedBy=multi-user.target
@@ -326,4 +331,21 @@ case ",$FLAGS," in
     exit 0
     ;;
 esac
+# The watchdog and the backup timer are refreshed by every deploy, not only by
+# install.sh: production was installed before the backup had a default schedule
+# and would otherwise never get one. A parked instance has nothing running to
+# heal or back up, so it left above.
+# shellcheck disable=SC2031
+(
+    set +u
+    SCRIPT_DIR="$PWD" ENV_FILE="$PWD/.env"
+    . scripts/lib/colors.sh
+    . scripts/lib/preflight.sh
+    . scripts/lib/envgen.sh
+    . scripts/lib/hostunits.sh
+    rc=0
+    configure_health_watchdog || rc=1
+    configure_backup_timer || rc=1
+    exit "$rc"
+) || { echo "FAILED: the stack is healthy, but the watchdog or backup timer could not be installed" >&2; exit 1; }
 echo "OK $rev — $count containers healthy"

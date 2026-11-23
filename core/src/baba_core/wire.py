@@ -163,6 +163,12 @@ class TrackWire(msgspec.Struct, frozen=True):
     # face-recognised name is lost until a face is caught again. 0 = no known
     # predecessor.
     continues_track_id: int = 0
+    # Emitted by the appearance hold, not by a detection: the box, class and
+    # score are the held subject's, repeated every tick. It keeps presence
+    # alive but carries no new evidence of WHAT the subject is, so it must not
+    # vote on the track's class (a seated patio person the detector called
+    # ~40 % cat came out 378 person : 6 cat on hold repeats alone).
+    held: bool = False
 
 
 class ClassWindowStats(msgspec.Struct, frozen=True):
@@ -255,21 +261,21 @@ class ActivityMessage(msgspec.Struct, frozen=True):
     """Per-tick scene-activity verdict, tracker → ingestor.
 
     Drives the ingestor's adaptive frame rate (cameras.idle_fps): `active`
-    means "something is worth watching at full rate" — any track that is not
-    parked, or a freshly-spawned (still initializing) Norfair tracker, which
-    fires on the very first detection of a new object so the ramp-up happens
-    within one idle-frame interval. A scene holding only parked objects (or
-    nothing at all) reports inactive and the ingestor decays to idle_fps
-    after its hold window. The ingestor treats a STALE feed (tracker down,
-    pipeline stalled) as active — degrading detection rate must never be the
-    silent failure mode."""
+    means "something is worth watching at full rate" — any track that is
+    not parked, or a freshly-spawned (still initializing) Norfair tracker
+    that is not known clutter, which fires on the very first detection of a
+    new object so the ramp-up happens within one idle-frame interval. A
+    scene holding only parked objects (or nothing at all) reports inactive
+    and the ingestor decays to idle_fps after its hold window. The ingestor
+    treats a STALE feed (tracker down, pipeline stalled) as active —
+    degrading detection rate must never be the silent failure mode."""
 
     camera_id: str
     active: bool
     timestamp_ns: int
     # Diagnostics for logs/stats — why the verdict is what it is.
     n_tracks: int = 0
-    n_initializing: int = 0
+    n_incoming: int = 0
     n_parked: int = 0
 
 

@@ -136,6 +136,14 @@ def _note_observation(rec: TrackState, msg: _TracksMessage, t: TrackWire) -> Non
     rec.max_cy = max(rec.max_cy, cy)
 
 
+def _votes_on_class(msg: _TracksMessage, t: TrackWire) -> bool:
+    # Only a detection matched on THIS frame says what the subject is. A hold
+    # wire repeats the held class every tick, and a coasting track repeats its
+    # last label for up to the emission staleness cutoff; counted, either one
+    # outvotes the detector on exactly the long, seated visits where it flips.
+    return not t.held and (t.last_matched_ns or msg.timestamp_ns) == msg.timestamp_ns
+
+
 def zone_gate_verdict(
     touched_zone: bool, enter_fired: bool, came_to_rest: bool, is_person: bool
 ) -> str | None:
@@ -654,7 +662,8 @@ class EventManager:
                     _note_observation(rec, msg, t)
                 if has_dims:
                     self._bake_thumbnail(msg, t, rec, prev_bbox)
-                rec.class_counts[t.class_id] = rec.class_counts.get(t.class_id, 0) + 1
+                if _votes_on_class(msg, t):
+                    rec.class_counts[t.class_id] = rec.class_counts.get(t.class_id, 0) + 1
                 rec.class_names.setdefault(t.class_id, t.class_name)
                 self._note_motion(msg, t, rec, pending)
                 # Heatmap accumulator: every observation contributes one

@@ -8,6 +8,9 @@
 #   - removes the host port bind on `api` (was 8080 by default) so the
 #     only public-facing service is Caddy
 #   - removes the host port bind on `web` (was 5173) for the same reason
+#   - an `edge` network holding only Caddy and web: web believes the client
+#     address in X-Forwarded-For only from that subnet, so the login limiter
+#     sees each client and not Caddy's one address
 #   - persists Caddy data + config under ${BABA_STATE_HOST}/caddy so
 #     ACME certs survive container restarts
 
@@ -21,18 +24,14 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"  # HTTP/3
+    networks: [edge]
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ${BABA_STATE_HOST}/caddy/data:/data
       - ${BABA_STATE_HOST}/caddy/config:/config
     depends_on:
-      api:
-        condition: service_healthy
       web:
-        # web is a Vite dev server with no built-in healthcheck;
-        # service_started is enough — Caddy will keep retrying upstream
-        # until web answers.
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:2019/config/ || exit 1"]
       interval: 30s
@@ -41,15 +40,17 @@ services:
       start_period: 10s
 
   # Drop the public port bindings — Caddy handles all ingress now.
-  # The api and web services keep listening internally on their
-  # default ports; Caddy reaches them via the docker network.
   api:
     ports: !reset []
-    # Behind a proxy the api sees only the proxy's IP, so unless that proxy is
-    # named here every client shares ONE login bucket — five bad attempts from
-    # anyone lock out the world.
-    environment:
-      BABA_TRUSTED_PROXIES: caddy
 
   web:
     ports: !reset []
+    networks: [default, edge]
+    environment:
+      BABA_TRUSTED_EDGES: 172.31.254.0/29
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.31.254.0/29

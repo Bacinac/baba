@@ -327,7 +327,7 @@
             {#each byCamera.rows as r (r.camera_id)}
               <li class="px-4 py-2">
                 <div class="flex items-baseline justify-between text-m">
-                  <a href={`/live/${r.slug}`} class="truncate hover:underline">{r.name}</a>
+                  <a href={`/live/${r.slug}`} class="tap truncate hover:underline">{r.name}</a>
                   <span class="tabular-nums text-baba-text-muted">{formatNumber(r.count, { maximumFractionDigits: 1 })}</span>
                 </div>
                 <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-baba-panel-2">

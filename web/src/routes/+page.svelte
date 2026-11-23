@@ -103,7 +103,7 @@
       <section class="rounded-lg border border-baba-border bg-baba-panel">
         <header class="flex items-center justify-between border-b border-baba-border px-4 py-2">
           <h3 class="text-m font-medium">{t("dashboard_section_recent_events")}</h3>
-          <a href="/activity" class="text-s text-baba-accent hover:underline">
+          <a href="/activity" class="tap text-s text-baba-accent hover:underline">
             {t("dashboard_open_events")}
           </a>
         </header>
@@ -152,7 +152,7 @@
       <section class="rounded-lg border border-baba-border bg-baba-panel">
         <header class="flex items-center justify-between border-b border-baba-border px-4 py-2">
           <h3 class="text-m font-medium">{t("dashboard_section_cameras")}</h3>
-          <a href="/live" class="text-s text-baba-accent hover:underline">
+          <a href="/live" class="tap text-s text-baba-accent hover:underline">
             {t("dashboard_open_live")}
           </a>
         </header>
@@ -163,7 +163,7 @@
             {#each cameras as cam (cam.id)}
               {@const active = activeCameraIds.has(cam.id)}
               <li class="flex items-center justify-between gap-3 px-4 py-2">
-                <a href={`/live/${cam.slug}`} class="min-w-0 flex-1 truncate text-m hover:underline">
+                <a href={`/live/${cam.slug}`} class="tap min-w-0 flex-1 truncate text-m hover:underline">
                   {cam.name}
                 </a>
                 <span

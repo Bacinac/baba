@@ -75,7 +75,6 @@ from baba_core.occupancy import (
 )
 from baba_core.paths import SCENE_CROPS, MediaLayout
 from baba_core.pg_listen import ResilientListener
-from baba_core.plate_stack import make_plate_stack
 from baba_core.recordings import covers_until_sql
 from baba_core.runtime import run_service
 from baba_core.task_owner import TaskOwner
@@ -84,7 +83,6 @@ from home_core.health import HealthMarker
 from home_core.tasks import spawn
 
 from baba_state_evaluator.headlight import HeadlightWatcher
-from baba_state_evaluator.plate_reader import PlateReader
 
 log = logging.getLogger("baba.state-evaluator")
 
@@ -1165,27 +1163,11 @@ async def _run() -> None:
     svc = StateEvaluator(dsn, nats_url, backend, media_root, model_key)
     await svc.start()
 
-    # Plate reading rides along here because this is the only service that
-    # decodes native recorded frames, and native resolution is the whole point:
-    # the plate that reads at 96-183 px in the segment reaches the SHM ring at
-    # 45-86 px, the band where one plate produced two dozen different strings.
-    # Opt-in, because the weights are BYOM (see plate_stack): a deployment that
-    # has not named both models reads no plates rather than refusing to start.
-    plate_stack = make_plate_stack(
-        os.environ.get("BABA_PLATE_DETECTOR", "").strip(),
-        os.environ.get("BABA_PLATE_OCR", "").strip(),
-        models_dir=Path(os.environ.get("BABA_MODELS_PATH", "/models")),
-    )
-    plate_reader = (
-        PlateReader(svc.pool, media_root, plate_stack) if plate_stack else None
-    )
-    svc._stats.set_label("plates", "on" if plate_stack else "off")
-
-    # And the other half of reading a plate at night: while a headlight is
-    # drowning the zone there is nothing in the footage to read, so the camera
-    # is swapped into its plate profile for the seconds that lasts. Runs here
-    # for the same reason the reader does — this service already knows which
-    # zone the plate is read in, and it is watching the ring anyway.
+    # The other half of reading a plate at night (the reader itself is its own
+    # service, plate_service): while a headlight is drowning the zone there is
+    # nothing in the footage to read, so the camera is swapped into its plate
+    # profile for the seconds that lasts. It runs here because it watches the
+    # ring, which this service already reads.
     headlight = HeadlightWatcher(svc.pool, svc.nc, svc._reader_for)
 
     stop = asyncio.Event()
@@ -1253,10 +1235,8 @@ async def _run() -> None:
     bind_task = spawn(_reconcile_places(), name="state-evaluator-reconcile")
     watchdog_task = spawn(_watchdog(), name="state-evaluator-watchdog")
     eval_task = spawn(svc.run_eval_loop(stop), name="state-evaluator-eval")
-    tasks = [tick_task, bind_task, watchdog_task, eval_task]
-    if plate_reader is not None:
-        tasks.append(spawn(plate_reader.run(stop), name="state-evaluator-plates"))
-    tasks.append(spawn(headlight.run(stop), name="state-evaluator-headlight"))
+    headlight_task = spawn(headlight.run(stop), name="state-evaluator-headlight")
+    tasks = [tick_task, bind_task, watchdog_task, eval_task, headlight_task]
 
     await stop.wait()
     for t in tasks:

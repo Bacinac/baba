@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from baba_api.audit import write_audit
 from baba_api.auth import AuthUser, current_user, require_admin
+from baba_api.rate_limit import TRANSCODE
 from baba_api.sqlfilter import SqlFilter
 
 log = logging.getLogger(__name__)
@@ -656,6 +657,7 @@ async def get_camera_clip(
     start: float = Query(..., description="window start, epoch seconds (UTC)"),
     end: float = Query(..., description="window end, epoch seconds (UTC)"),
     range_header: str | None = Header(default=None, alias="range"),
+    user: AuthUser = Depends(current_user),
 ):
     """Cached, faststart clip for an absolute time window, spanning whatever
     segments overlap [start, end].
@@ -727,6 +729,8 @@ async def get_camera_clip(
         out.unlink(missing_ok=True)
 
     if not out.is_file():
+        if reencode:
+            TRANSCODE.spend(user)
         lock = _clip_locks.setdefault(name, asyncio.Lock())
         async with lock:
             if not out.is_file():  # re-check: another request may have cut it

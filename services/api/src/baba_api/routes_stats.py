@@ -14,6 +14,8 @@ from functools import lru_cache
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from baba_api.auth import COOKIE_SECURE
+
 log = logging.getLogger(__name__)
 
 stats_router = APIRouter()
@@ -208,7 +210,7 @@ class SystemInfoOut(BaseModel):
     # boxes — worth showing next to the model rather than inferring from the
     # filename. None until the detector's first snapshot arrives.
     detector_family: str | None
-    # Whether the state evaluator loaded the plate models, which are BYOM and
+    # Whether the plate reader loaded the plate models, which are BYOM and
     # off until named. None until its first snapshot arrives.
     plate_reading: bool | None
     auto_describe_enabled: bool
@@ -313,7 +315,7 @@ async def get_system_info(request: Request) -> SystemInfoOut:
         labels = reported("detector") or {}
         detector_path = labels.get("model") or detector_path
         detector_family = labels.get("family") or detector_family
-        plates = (reported("state-evaluator") or {}).get("plates")
+        plates = (reported("plate-reader") or {}).get("plates")
         plate_reading = None if plates is None else plates == "on"
     return SystemInfoOut(
         api_version=version_string(),
@@ -326,7 +328,7 @@ async def get_system_info(request: Request) -> SystemInfoOut:
         detector_family=detector_family,
         plate_reading=plate_reading,
         auto_describe_enabled=config.auto_describe_enabled,
-        cookie_secure=os.environ.get("BABA_COOKIE_SECURE", "false").lower() in ("1", "true", "yes"),
+        cookie_secure=COOKIE_SECURE,
         cors_origins=list(config.cors_origins),
         postgres_sslmode=os.environ.get("POSTGRES_SSLMODE", "") or "prefer (default)",
     )

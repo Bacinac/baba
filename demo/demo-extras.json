@@ -1,5 +1,5 @@
 {
-  "_comment": "Synthetic demo content merged by build-demo.sh, keyed by camera SLUG (no instance data). MIRRORS the real production scene-region config (geometry, states, current_state, knobs, colours pulled read-only from prod scene_regions). Prototype thumbnails are BLURRED crops from demo/stills/<slug>.jpg at each region bbox (crop_bbox) — real prod scene_crops are un-anonymised and NEVER copied. Polygons normalised 0..1.",
+  "_comment": "Synthetic demo content merged by build-demo.sh, keyed by camera SLUG (no instance data). MIRRORS the real production scene-region config (geometry, states, current_state, knobs, colours pulled read-only from prod scene_regions). Prototype thumbnails are BLURRED crops from demo/stills/<slug>.jpg at each region bbox (crop_bbox) — real prod scene_crops are un-anonymised and NEVER copied. Polygons normalised 0..1. `fixtures` replaces whole API responses the recording predates or holds in an older shape; build-demo.sh merges them over the scrubbed recording.",
   "scene_regions": {
     "gate": [
       {
@@ -413,5 +413,60 @@
         ]
       }
     ]
+  },
+  "fixtures": {
+    "/system/health": {
+      "at": "2026-11-23T20:00:00Z",
+      "ok": true,
+      "watchdog": {
+        "state": "ok",
+        "at": "2026-11-23T19:59:31Z",
+        "window_s": 1800,
+        "max_restarts": 3,
+        "containers": []
+      },
+      "backup": {
+        "state": "ok",
+        "at": "2026-11-23T00:01:12Z",
+        "error": null,
+        "last_ok_at": "2026-11-23T00:01:12Z",
+        "last_ok_archive": "baba-backup-20261123T000004Z.tar.gz",
+        "last_ok_bytes": 71939331,
+        "next_at": "2026-11-24T00:00:00Z"
+      }
+    },
+    "/ai/settings": {
+      "providers": [
+        "anthropic",
+        "openai"
+      ],
+      "roles": [
+        "image"
+      ],
+      "settings": [
+        {
+          "provider": "anthropic",
+          "api_key_masked": "***",
+          "enabled": true,
+          "models": {
+            "image": "claude-opus-4-8"
+          },
+          "last_used_at": "2026-09-09T07:39:18Z",
+          "created_at": "2026-07-12T15:21:01Z",
+          "updated_at": "2026-09-09T07:39:18Z"
+        },
+        {
+          "provider": "openai",
+          "api_key_masked": "***",
+          "enabled": true,
+          "models": {
+            "image": "gpt-5"
+          },
+          "last_used_at": null,
+          "created_at": "2026-07-12T15:25:53Z",
+          "updated_at": "2026-07-12T15:25:53Z"
+        }
+      ]
+    }
   }
 }

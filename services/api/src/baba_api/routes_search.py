@@ -24,8 +24,10 @@ from uuid import UUID
 import numpy as np
 from baba_core import vector_literal
 from baba_core.native import run_native
-from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel
+
+from baba_api.rate_limit import INFERENCE
 
 log = logging.getLogger(__name__)
 
@@ -79,7 +81,7 @@ def _decode_query_image(buf: bytes) -> np.ndarray | None:
     return cap_long_edge(arr)
 
 
-@search_router.post("/search/visual", response_model=SearchResult)
+@search_router.post("/search/visual", response_model=SearchResult, dependencies=[Depends(INFERENCE)])
 async def search_visual(
     request: Request,
     file: UploadFile = File(...),
@@ -104,12 +106,9 @@ async def search_visual(
             "pointing at a loadable ONNX file",
         )
 
-    buf = await file.read()
+    buf = await file.read(_MAX_QUERY_BYTES + 1)
     if len(buf) > _MAX_QUERY_BYTES:
-        raise HTTPException(
-            400,
-            f"image too large ({len(buf)} bytes > {_MAX_QUERY_BYTES})",
-        )
+        raise HTTPException(400, f"image too large (over {_MAX_QUERY_BYTES} bytes)")
     crop = _decode_query_image(buf)
     if crop is None:
         raise HTTPException(400, "could not decode image (unsupported format or too small)")

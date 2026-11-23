@@ -47,6 +47,7 @@ from baba_api.models import (
     TelemetryUsage,
     adaptive_rate_error,
 )
+from baba_api.rate_limit import PROVIDER
 from baba_api.routes_ai import (
     _downscale_for_vlm,
     _fetch_snapshot,
@@ -555,7 +556,11 @@ async def run_incident_analysis(
     )
 
 
-@telemetry_router.post("/telemetry/incidents/{incident_id}/analyze", response_model=IncidentAnalyzeOut)
+@telemetry_router.post(
+    "/telemetry/incidents/{incident_id}/analyze",
+    response_model=IncidentAnalyzeOut,
+    dependencies=[Depends(PROVIDER)],
+)
 async def analyze_incident(
     incident_id: UUID,
     request: Request,

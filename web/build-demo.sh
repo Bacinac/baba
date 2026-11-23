@@ -34,10 +34,12 @@ export BABA_DEMO_PYTHON_IMAGE
 cd "$WEB"
 cp "$FIXTURES" static/demo-fixtures.json
 
-# Merge synthetic demo content (Scene-states example regions) into the fixtures.
-# Keyed by camera SLUG in demo-extras.json; resolved to camera_id here so the
-# tracked template carries no instance data. Runs BEFORE the privacy gate so the
-# synthetic rows are scanned too. Skips gracefully if the file is absent.
+# Merge synthetic demo content into the fixtures: the Scene-states example
+# regions, and whole responses the recording predates or holds in an older shape.
+# The regions are keyed by camera SLUG in demo-extras.json and resolved to
+# camera_id here, so the tracked template carries no instance data. Runs BEFORE
+# the privacy gate so the synthetic rows are scanned too. Skips gracefully if the
+# file is absent.
 EXTRAS="$ROOT/demo/demo-extras.json"
 if [[ -f "$EXTRAS" ]]; then
   "$ROOT/scripts/demo-python.sh" - "$WEB/static/demo-fixtures.json" "$EXTRAS" <<'PY'
@@ -62,8 +64,10 @@ for slug, regions in ex.get("scene_regions", {}).items():
             pr.pop("crop_bbox", None)
     fx[f"/cameras/{cid}/scene-regions"] = regions
     n += len(regions)
+fixtures = ex.get("fixtures", {})
+fx.update(fixtures)
 json.dump(fx, open(fx_path, "w"), ensure_ascii=False)
-print(f"merged {n} scene regions")
+print(f"merged {n} scene regions and {len(fixtures)} fixtures ({', '.join(fixtures)})")
 PY
 fi
 

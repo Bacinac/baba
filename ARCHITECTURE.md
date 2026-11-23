@@ -43,7 +43,8 @@ restart: cameras, tracks, events, identities, recordings and settings.
 | `tracker` | Per-camera tracking (Norfair with OSNet appearance); motion state (moving, stationary, parked) and the activity verdict the ingestor follows |
 | `embedder` | Body embeddings (OSNet) and faces (YuNet, AuraFace, or selected BYOM models) for tracked objects, sampled from the ring and native recordings |
 | `event-manager` | Turns track lifecycles into durable tracks and events, zone entries, exits and dwell; thumbnails |
-| `state-evaluator` | DINOv2 scene states of fixed regions (a gate open, a garage door up), learnt from reference crops; license-plate reading when enabled |
+| `state-evaluator` | DINOv2 scene states of fixed regions (a gate open, a garage door up), learnt from reference crops; swaps a camera to its plate profile while a headlight drowns the plate zone |
+| `plate-reader` | License plates read off native recorded segments minutes after the fact, on the CPU (BYOM models, off until named); the state-evaluator's image in a process of its own, so a read that outlives its deadline cannot stop scene evaluation |
 | `recorder` | Continuous recording per camera without transcoding, in segments, with tiered retention |
 | `doorbell` | Button presses from supported doorbells, as events |
 | `hwstats` | CPU, memory and GPU gauges for the System page |
@@ -68,6 +69,7 @@ flowchart LR
   emb --> pg[(Postgres + pgvector)]
   evm --> pg
   st --> pg
+  media --> pr[plate-reader] --> pg
   cam --> rec[recorder] --> media[(media disk)]
   pg -- new events --> api[api] --> web[web]
   cam --> g2r[go2rtc] --> web
@@ -99,13 +101,19 @@ the API at start and recorded in `schema_versions`.
 
 ## Interfaces
 
-- **HTTP API** at `:8080`, described by OpenAPI; the web interface uses a
-  client typed from it. Live updates arrive as server-sent events.
+- **HTTP API** at `:8080`. Its OpenAPI schema is not served (no `/docs`,
+  `/redoc` or `/openapi.json`); the web interface's types are written by hand.
+  Live updates arrive as server-sent events. From outside, everything goes
+  through the web server on `:5173`: it authorizes live media, forwards
+  `/api`, and sets the security headers on every response (a page's CSP comes
+  from SvelteKit). Routes that run a model, call a billed provider or
+  re-encode video carry a per-account budget (`baba_api/rate_limit.py`).
 - **Message bus** subjects under `baba.*`. The bus stays on the host unless
   its client or WebSocket port is published for a named peer.
 - **DIDA** mirrors BABA's per-camera state (occupied zones, what is in view,
   scene states) and its camera roster from `baba.state.*` and `baba.roster`,
-  and switches camera lights through BABA's API, authenticated as a peer. BABA
+  and switches camera lights through BABA's API, authenticated as a peer. It
+  also mirrors `baba.health`, the host's watchdog and backup snapshot. BABA
   decides what is true; DIDA derives nothing of its own.
 - **Identities** can be seeded from photo libraries (OPUS, Immich) as
   reference photos.
@@ -137,6 +145,17 @@ Intel iGPU that needs Quick Sync. `install.sh` picks the variant, lays out the
 storage tiers and writes `.env`; `install.sh --upgrade` pulls or builds new
 images and restarts. Images are published per variant to
 `ghcr.io/bacinac/baba`.
+
+Two safety nets run on the host, outside every container, as systemd timers
+that both `install.sh` and `deploy/remote.sh` install from
+`scripts/lib/hostunits.sh`: the watchdog (`scripts/heal-unhealthy.sh`, every
+minute) restarts unhealthy containers up to three times in 30 minutes, and the
+backup (`scripts/backup.sh`, `BABA_BACKUP_SCHEDULE`, daily by default, `off`
+removes it) keeps the last `BABA_BACKUP_KEEP` archives. Root runs copies of
+both scripts from `/usr/local/lib/baba`, never the checkout. Each run writes a
+JSON report into the api's state directory; `GET /system/health` and
+`baba.health` say what the reports mean, and a missing or stale report is
+shown as a fault, never as fine.
 
 ## Extending
 

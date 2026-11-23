@@ -28,3 +28,4 @@ packages = ["src/baba_state_evaluator"]
 
 [project.scripts]
 baba-state-evaluator = "baba_state_evaluator.__main__:main"
+baba-plate-reader = "baba_state_evaluator.plate_service:main"

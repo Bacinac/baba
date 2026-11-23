@@ -22,7 +22,7 @@ entryPoints:
 providers:
   docker:
     exposedByDefault: false  # only services with traefik.enable=true are routed
-    network: baba_default    # the docker-compose default network
+    network: baba_edge       # the network Traefik shares with web
 
 certificatesResolvers:
   letsencrypt:

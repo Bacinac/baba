@@ -21,11 +21,17 @@ from home_core.auth import SessionCookie, decode_session_token
 
 TOKEN_TTL = timedelta(days=7)
 
-SESSION_COOKIE = SessionCookie(
-    "baba_session",
-    TOKEN_TTL,
-    always_secure=os.environ.get("BABA_COOKIE_SECURE", "false").lower() == "true",
-)
+
+def _cookie_secure() -> bool:
+    raw = os.environ.get("BABA_COOKIE_SECURE", "false").strip().lower()
+    if raw not in ("true", "false"):
+        raise RuntimeError(f"BABA_COOKIE_SECURE must be true or false, not {raw!r}")
+    return raw == "true"
+
+
+COOKIE_SECURE = _cookie_secure()
+
+SESSION_COOKIE = SessionCookie("baba_session", TOKEN_TTL, always_secure=COOKIE_SECURE)
 
 # --- Peer (system-to-system) authorization ------------------------------------
 # A sister SYSTEM (DIDA's server-side camera proxy pulling events/clips) is not

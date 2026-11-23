@@ -3,12 +3,14 @@
   import {
     api,
     type Stats,
+    type SystemHealth,
     type SystemInfo,
     type SystemMetrics,
     type ServiceMetrics,
     type ServiceTiming,
   } from "#lib/api/index.js";
-  import { formatNumber } from "#lib/kit/index.js";
+  import { formatBytes, formatNumber } from "#lib/kit/index.js";
+  import { dt } from "#lib/datetime.svelte.js";
   import { t } from "#lib/i18n/index.js";
   import { formatMetric, formatUptime } from "#lib/format.js";
   // A service that is genuinely broken keeps erroring, so the line stays.
@@ -20,6 +22,7 @@
   let info = $state<SystemInfo | null>(null);
   let stats = $state<Stats | null>(null);
   let metrics = $state<SystemMetrics | null>(null);
+  let health = $state<SystemHealth | null>(null);
   let loading = $state(true);
   let error = $state<string | null>(null);
 
@@ -46,11 +49,26 @@
     }
   }
 
+  // The watchdog reports every minute and the backup once a day, so a slow
+  // poll is enough; a failed fetch keeps the last report like the metrics do.
+  async function loadHealth() {
+    try {
+      health = await api.getSystemHealth();
+    } catch {
+      /* keep last report */
+    }
+  }
+
   onMount(() => {
     loadInfo();
     loadMetrics();
+    loadHealth();
     const id = setInterval(loadMetrics, 5000);
-    return () => clearInterval(id);
+    const hid = setInterval(loadHealth, 30000);
+    return () => {
+      clearInterval(id);
+      clearInterval(hid);
+    };
   });
 
   // The busiest rate becomes the card's headline series + sparkline.
@@ -192,6 +210,72 @@
 </script>
 
 <div class="space-y-6">
+
+  <!-- The host's watchdog and DR backup (GET /system/health). Never green by
+       default: no report reads as "not installed" / "no backup yet". -->
+  {#if health?.watchdog && health.backup}
+    {@const wd = health.watchdog}
+    {@const bk = health.backup}
+    <section class="rounded-lg border border-baba-border bg-baba-panel">
+      <header class="border-b border-baba-border px-4 py-2">
+        <h3 class="text-m font-medium">{t("system_health_section")}</h3>
+      </header>
+      <dl class="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 p-4 text-m">
+        <dt class="text-baba-text-muted">{t("system_health_watchdog")}</dt>
+        <dd>
+          {#if wd.state === "ok"}
+            <span class="text-emerald-400">●</span> {t("system_health_watchdog_ok")}
+          {:else if wd.state === "off"}
+            <span class="text-amber-400">⚠ {t("system_health_watchdog_off")}</span>
+          {:else if wd.state === "stale"}
+            <span class="text-red-400">⚠ {t("system_health_watchdog_stale", { at: dt.short(wd.at) })}</span>
+          {:else}
+            <ul class="space-y-1">
+              {#each wd.containers ?? [] as c (c.name)}
+                <li class={c.gave_up ? "text-red-400" : "text-amber-400"}>
+                  <span class="font-medium">{c.name}</span>
+                  · {t("system_health_restarts", {
+                    minutes: formatNumber((wd.window_s ?? 0) / 60),
+                    n: formatNumber(c.restarts),
+                  })}
+                  · {t("system_health_last_restart", { at: dt.short(c.last_restart) })}
+                  {#if c.gave_up}· {t("system_health_gave_up")}{/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </dd>
+
+        <dt class="text-baba-text-muted">{t("system_health_backup")}</dt>
+        <dd class="space-y-1">
+          {#if bk.state === "ok"}
+            <div>
+              <span class="text-emerald-400">●</span>
+              {t("system_health_backup_ok", { at: dt.short(bk.last_ok_at), size: formatBytes(bk.last_ok_bytes ?? 0) })}
+              {#if bk.next_at}<span class="text-baba-text-faint">· {t("system_health_backup_next", { at: dt.short(bk.next_at) })}</span>{/if}
+            </div>
+          {:else if bk.state === "none"}
+            <div class="text-amber-400">⚠ {t("system_health_backup_none")}</div>
+          {:else}
+            <div class="text-red-400">
+              ⚠ {#if bk.state === "failed"}
+                {t("system_health_backup_failed", { at: dt.short(bk.at), error: bk.error ?? "" })}
+              {:else if bk.next_at}
+                {t("system_health_backup_overdue", { at: dt.short(bk.next_at) })}
+              {:else}
+                {t("system_health_backup_off")}
+              {/if}
+            </div>
+            <div class="text-s text-baba-text-muted">
+              {bk.last_ok_at
+                ? t("system_health_backup_last_ok", { at: dt.short(bk.last_ok_at) })
+                : t("system_health_backup_never_ok")}
+            </div>
+          {/if}
+        </dd>
+      </dl>
+    </section>
+  {/if}
 
   <!-- Live pipeline health — one card per service, fed by baba.stats.*
        (no Prometheus/Grafana; in-app at single-box scale). Polls every 5s. -->

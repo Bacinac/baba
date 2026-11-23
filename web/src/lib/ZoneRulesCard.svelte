@@ -161,7 +161,7 @@
         <div class="rounded border border-baba-border bg-baba-bg/40 px-2 py-2">
           <div class="mb-1.5 flex items-center justify-between">
             <span class="truncate text-m font-medium" title={cls}>{classLabel(cls)}</span>
-            <Button tone="danger" size="small" onclick={() => removeClass(cls)} disabled={saving} title={t("detection_rules_remove")} label={t("detection_rules_remove")}>✕</Button>
+            <Button tone="danger" size="small" square onclick={() => removeClass(cls)} disabled={saving} title={t("detection_rules_remove")} label={t("detection_rules_remove")}>✕</Button>
           </div>
 
           <div class="mb-2 flex items-center gap-2">

@@ -255,6 +255,21 @@ class PhantomSpots:
             return False
         return spot.suppresses(self._min_births, self._min_span_s)
 
+    def suppresses_at(
+        self,
+        slug: str,
+        class_name: str,
+        bbox: tuple[float, float, float, float],
+        confidence: float,
+    ) -> bool:
+        """Whether a track born here, at this score, would be withheld — the
+        verdict `observe` would reach for a newborn, without recording a birth."""
+        if not self._enabled or confidence >= self._real_subject_conf:
+            return False
+        cam = self._cams.get(slug)
+        spot = self._match(cam, class_name, bbox) if cam is not None else None
+        return spot is not None and spot.suppresses(self._min_births, self._min_span_s)
+
     def forget_tracks(self, slug: str, live_ids: set[int]) -> None:
         """Drop per-track bookkeeping for tracks Norfair has retired, so the
         maps can't grow across the process lifetime. Spots themselves persist
