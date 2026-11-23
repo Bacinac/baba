@@ -64,10 +64,11 @@ class Snapshot:
 
     async def update_vision(self, camera_id, camera_name, tracks, zones_open, ts_ns, identities,
                             identity_sources, identity_since=None, object_identities=None,
-                            object_identity_kinds=None):
+                            object_identity_kinds=None, lens_obstructed=False):
         self.frames.append({
             "tracks": [t.track_id for t in tracks], "zones": zones_open, "identities": identities,
             "sources": identity_sources, "objects": object_identities, "kinds": object_identity_kinds,
+            "lens": lens_obstructed,
         })
 
 
@@ -93,12 +94,12 @@ class World:
             await self.em._resolver.refresh(conn)
             await self.em._zones.refresh(conn)
 
-    async def tick(self, *tracks, at_s: float | None = None, epoch=EPOCH) -> None:
+    async def tick(self, *tracks, at_s: float | None = None, epoch=EPOCH, lens=()) -> None:
         self.seq += 1
         ts = T0 + int((self.seq if at_s is None else at_s) * S)
         await self.em._observe(TracksMessage(
             camera_id="gate", sequence=self.seq, timestamp_ns=ts, tracks=list(tracks),
-            frame_width=1000, frame_height=1000, epoch=epoch,
+            frame_width=1000, frame_height=1000, epoch=epoch, lens_obstructions=list(lens),
         ))
 
     def rec(self, tid):
@@ -320,3 +321,25 @@ def test_the_snapshot_speaks_only_for_subjects_that_moved(pg, tmp_path):
         assert empty["tracks"] == [] and not any(empty["zones"].values()) and empty["identities"] == {}
 
     run(pg, tmp_path, body, zones=[("porch", "generic", RIGHT, None), ("drive", "generic", LEFT, None)])
+
+
+def test_something_on_the_lens_is_told_once_and_so_is_its_clearing(pg, tmp_path):
+    leaf = [0.1, 0.0, 0.29, 0.47]
+
+    async def body(w):
+        await w.tick()
+        for _ in range(3):
+            await w.tick(lens=[leaf])
+        await w.tick()
+        await w.tick()
+        rows = await w.pool.fetch("SELECT kind, payload FROM events ORDER BY at")
+        assert [(r["kind"], json.loads(r["payload"])) for r in rows] == [
+            ("lens_obstructed", {"boxes": [leaf]}),
+            ("lens_cleared", {"boxes": []}),
+        ]
+        assert [f["lens"] for f in w.em._snapshot.frames] == [False, True, True, True, False, False]
+        w.em._lens_state.clear()
+        await w.tick()
+        assert await w.pool.fetchval("SELECT count(*) FROM events") == 2
+
+    run(pg, tmp_path, body)
