@@ -20,9 +20,9 @@
   },
   "//typescript": "typescript is held at ^6, NOT ^7: @sveltejs/kit 3.1.0 (latest) declares peerOptional typescript ^6.0.0, and svelte-check 4.7.7 ^5.0.0 || ^6.0.0, so TS 7 (the native compiler) fails to resolve. Nothing else blocks it — raise this the moment kit widens that peer range. Verified 2026-10-24.",
   "devDependencies": {
-    "@sveltejs/adapter-node": "^6.0.0",
-    "@sveltejs/adapter-static": "^4.0.0",
-    "@sveltejs/kit": "^3.1.0",
+    "@sveltejs/adapter-node": "^6.0.5",
+    "@sveltejs/adapter-static": "^4.0.1",
+    "@sveltejs/kit": "^3.4.0",
     "@types/node": "^26.6.5",
     "svelte-check": "^4.7.7",
     "vitest": "^5.0.5"
