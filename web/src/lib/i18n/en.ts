@@ -134,6 +134,8 @@ export const en = {
 	'events_filter_all_cameras': 'All cameras',
 	'events_kind_doorbell_press': 'Doorbell',
 	'events_kind_left_with_vehicle': 'Left by car',
+	'events_kind_lens_cleared': 'Camera lens clear again',
+	'events_kind_lens_obstructed': 'Something is on the camera lens',
 	'events_kind_object_parked': 'Object parked',
 	'events_kind_object_unparked': 'Object moved off',
 	'events_kind_scene_state_change': 'Scene state change',

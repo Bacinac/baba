@@ -134,6 +134,8 @@ export const hr = {
 	'events_filter_all_cameras': 'Sve kamere',
 	'events_kind_doorbell_press': 'Zvono',
 	'events_kind_left_with_vehicle': 'Otišao autom',
+	'events_kind_lens_cleared': 'Leća kamere opet čista',
+	'events_kind_lens_obstructed': 'Nešto je na leći kamere',
 	'events_kind_object_parked': 'Objekt parkiran',
 	'events_kind_object_unparked': 'Objekt krenuo',
 	'events_kind_scene_state_change': 'Promjena stanja scene',

@@ -291,3 +291,8 @@ class TracksMessage(msgspec.Struct, frozen=True):
     # a continuation instead of merging two different subjects. 0 = a producer
     # that predates the field (treat as "unknown / don't distinguish").
     epoch: int = 0
+    # Boxes (normalised x1, y1, x2, y2) where the tracker has confirmed
+    # something sitting on the lens rather than in the scene (lens_objects.py).
+    # Its detections are withheld from `tracks`; this is what is left to say
+    # about it. Empty = the lens is clear.
+    lens_obstructions: list[list[float]] = []

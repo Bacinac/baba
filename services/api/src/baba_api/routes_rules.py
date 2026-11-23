@@ -35,7 +35,14 @@ rules_router = APIRouter()
 # here when the pipeline starts emitting them — a rule referencing an
 # unknown kind is allowed (only logged), the dispatcher will simply
 # never match it until the pipeline catches up.
-_KNOWN_KINDS = {"track_finalized", "zone_enter", "zone_exit", "zone_dwell"}
+_KNOWN_KINDS = {
+    "track_finalized",
+    "zone_enter",
+    "zone_exit",
+    "zone_dwell",
+    "lens_obstructed",
+    "lens_cleared",
+}
 
 
 class RuleOut(BaseModel):

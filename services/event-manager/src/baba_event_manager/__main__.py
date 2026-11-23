@@ -209,6 +209,7 @@ class EventManager:
         # state[camera_slug][local_track_id] = TrackState
         self._state: dict[str, dict[int, TrackState]] = {}
         self._state_lock = asyncio.Lock()
+        self._lens_state: dict[str, bool] = {}
         self._finalizations = FinalizationQueue(self._stats)
         self._notification_tasks = TaskOwner("event-manager-config", log)
         self._pool: asyncpg.Pool | None = None
@@ -1078,7 +1079,36 @@ class EventManager:
             identity_since,
             object_identities,
             object_identity_kinds,
+            lens_obstructed=bool(msg.lens_obstructions),
         )
+        await self._note_lens(info.id, msg)
+
+    async def _note_lens(self, camera_id: UUID, msg: _TracksMessage) -> None:
+        """`lens_obstructed` / `lens_cleared` in Activity, once per change.
+        The last written event is the state across restarts, so a restart
+        neither repeats an alert nor misses a clearing that happened while
+        we were down."""
+        now = bool(msg.lens_obstructions)
+        if self._lens_state.get(msg.camera_id) == now:
+            return
+        self._lens_state[msg.camera_id] = now
+        kind = "lens_obstructed" if now else "lens_cleared"
+        status = await self._pool.execute(
+            """
+            INSERT INTO events (camera_id, kind, at, payload)
+            SELECT $1, $2, $3, $4::jsonb
+             WHERE COALESCE((SELECT e.kind FROM events e
+                              WHERE e.camera_id = $1
+                                AND e.kind IN ('lens_obstructed', 'lens_cleared')
+                              ORDER BY e.at DESC LIMIT 1), 'lens_cleared') <> $2
+            """,
+            camera_id,
+            kind,
+            datetime.fromtimestamp(msg.timestamp_ns / 1e9, tz=UTC),
+            json.dumps({"boxes": msg.lens_obstructions}),
+        )
+        if status == "INSERT 0 1":
+            log.warning("camera=%s %s boxes=%s", msg.camera_id, kind, msg.lens_obstructions)
 
     async def _people_on_screen(
         self, slug: str, camera_id: UUID, track_ids: list[int]

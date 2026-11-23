@@ -79,6 +79,7 @@ from baba_tracker.anchor_hold import AnchorHold
 from baba_tracker.camera_settings import CameraSettings
 from baba_tracker.config import TrackerConfig
 from baba_tracker.identity_stamp import IdentityStamp
+from baba_tracker.lens_objects import LensObjects
 from baba_tracker.phantom_spots import PhantomSpots
 from baba_tracker.zone_masks import ZoneMasks
 
@@ -1610,6 +1611,7 @@ class TrackerService:
         self._health = HealthMarker("baba", "tracker")
         self._encoder = msgspec.msgpack.Encoder()
         self._decoder = msgspec.msgpack.Decoder(DetectionsMessage)
+        self._lens = LensObjects()
         self._trackers = PerCameraTrackers(cfg, reid, self._tunables, self._reset_tracks)
         # The hold and the identity stamp are appearance comparisons in OSNet
         # space, so without ReID both stay off rather than degrade to
@@ -1732,6 +1734,7 @@ class TrackerService:
             # stays in Postgres and reloads if the camera comes back.
             self._spots.evict_camera(slug)
         self._anchor_hold.forget_camera(slug)
+        self._lens.forget_tracks(slug)
 
     def _evict(self, slug: str) -> None:
         """Drop every piece of per-camera state — the idle sweeper's and the
@@ -1739,6 +1742,7 @@ class TrackerService:
         self._trackers.drop(slug)
         self._reset_tracks(slug)
         self._ident_stamp.forget_camera(slug)
+        self._lens.forget_camera(slug)
         self._intake.drop(slug)
         cam = self._cameras.pop(slug, None)
         if cam is not None and cam.reader is not None:
@@ -1813,6 +1817,9 @@ class TrackerService:
             last_matched=ts.match_freshness,
             emit_stale_ns=int(self._tunables.f("emit_stale_s") * 1e9),
         )
+        tracks_out = self._lens.screen(
+            slug, tracks_out, frame, wire.timestamp_ns, wire.frame_width, wire.frame_height, _crop
+        )
         appearance = self._appearances(tracked)
         if self._anchor_hold.enabled:
             tracks_out = await self._hold(wire, ts, tracks_out, arrived, appearance, frame, dets)
@@ -1846,6 +1853,7 @@ class TrackerService:
                     frame_width=wire.frame_width,
                     frame_height=wire.frame_height,
                     epoch=self._trackers.epoch(slug),
+                    lens_obstructions=self._lens.obstructions(slug),
                 )
             ),
         )

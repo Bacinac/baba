@@ -83,6 +83,7 @@ class StateSnapshotPublisher:
         identity_since: dict[str, str] | None = None,
         object_identities: dict[str, str] | None = None,
         object_identity_kinds: dict[str, str] | None = None,
+        lens_obstructed: bool = False,
     ) -> None:
         """Fold one tracks message into the snapshot.
 
@@ -110,6 +111,9 @@ class StateSnapshotPublisher:
         body["person_count"] = sum(1 for t in tracks if canonical_class(t.class_id) == "person")
         body["object_class"] = next((c for c in _CLASS_PRIORITY if c in classes), CANONICAL_NONE)
         body["zones"] = zones_open
+        # Something sits on the lens (tracker's lens_objects): this camera's
+        # picture is partly blind, and whatever it reports there is withheld.
+        body["lens_obstructed"] = lens_obstructed
         # Named people recognised on screen RIGHT NOW. Keyed by identity UUID
         # (the stable entity key — a rename must not churn the consumer's
         # entity), but UNLIKE zones/scenes the NAME travels INLINE as the value
