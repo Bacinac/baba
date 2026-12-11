@@ -27,8 +27,10 @@ override-dependencies = ["numpy>=2.2"]
 # norfair imports never touches it. openvino-telemetry reports to Google
 # Analytics whenever openvino's converter runs and no consent file exists —
 # which in a fresh container is always; openvino falls back to its own no-op
-# stub when the package is absent.
-exclude-dependencies = ["matplotlib", "openvino-telemetry"]
+# stub when the package is absent. orjson has no release without
+# PYSEC-2026-4403…4406; reolink-aio imports it only for loads and dumps, which
+# core/src/orjson answers on the standard library's json.
+exclude-dependencies = ["matplotlib", "openvino-telemetry", "orjson"]
 
 [dependency-groups]
 # The accelerator runtime each baba/base:<variant> image carries for every
