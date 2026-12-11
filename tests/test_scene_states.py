@@ -186,3 +186,41 @@ def test_the_one_class_whose_references_show_nothing_is_exempt():
     from baba_state_evaluator.__main__ import teachable
 
     assert teachable("blinded", 0.0)
+
+
+def test_a_capture_that_keeps_nothing_hands_the_vector_back_and_teaches_nothing(tmp_path):
+    """The hold-out reads candidate references through the real capture path
+    and must leave the region's references exactly as they were."""
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from baba_state_evaluator import __main__ as scene
+
+    async def main():
+        rid = uuid4()
+        svc = object.__new__(scene.StateEvaluator)
+        svc._lock = asyncio.Lock()
+        svc._regions = {rid: SimpleNamespace(camera_slug="shed", polygon=[[0, 0], [1, 0], [1, 1]])}
+        svc._protos = {}
+        svc._stats = SimpleNamespace(incr=lambda *_: None)
+        svc._media_root = tmp_path
+        svc._reader_for = lambda _: SimpleNamespace(get_latest=lambda: object())
+        svc._embed_region = AsyncMock(return_value=scene._Frame(
+            np.ones((4, 4, 3), np.uint8), np.array([0.6, 0.8, 0.0]), 30.0))
+        svc._insert_prototype = AsyncMock()
+        msg = SimpleNamespace(
+            data=json.dumps({"region_id": str(rid), "state_label": "present",
+                             "keep": False}).encode(),
+            reply="test", respond=AsyncMock())
+        await svc._on_capture_request(msg)
+        reply = json.loads(msg.respond.call_args.args[0])
+        assert reply["error"] is None
+        assert reply["vector"] == [0.6, 0.8, 0.0] and reply["contrast"] == 30.0
+        assert reply["prototype_id"] is None
+        svc._insert_prototype.assert_not_awaited()
+        assert not svc._protos and not list(tmp_path.iterdir())
+
+    asyncio.run(main())

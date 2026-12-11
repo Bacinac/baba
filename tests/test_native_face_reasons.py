@@ -32,14 +32,23 @@ def reader(samples):
     r = nf.NativeFaceReader.__new__(nf.NativeFaceReader)
     r._pool = FakePool(samples)
     r._media_root = nf.Path("/media")
+    r._reference = lambda _path: None
     return r
+
+
+def answering(*answers):
+    it = iter(answers)
+
+    async def read_face(*_a, **_k):
+        return next(it)
+    return read_face
 
 
 TRACK = {"id": "t1", "slug": "patio", "downscale_max_edge": 1280, "face_px": 41.0}
 
 
 def test_every_silent_exit_of_the_reader_names_itself():
-    src = inspect.getsource(nf.NativeFaceReader._read_face)
+    src = inspect.getsource(nf.read_window) + inspect.getsource(nf.best_face)
     # A bare `return None` here is the whole defect: it reaches the caller as
     # "nothing happened" and leaves the track with no trace at all.
     assert "return None" not in src
@@ -66,8 +75,7 @@ def test_a_missing_segment_is_told_apart_from_a_faceless_crop():
          "path": "segments/patio/b.mp4", "started_at": None},
     ]
     r = reader(samples)
-    answers = iter([nf._NO_FILE, nf._NO_FACE])
-    r._read_face = lambda *_a, **_k: next(answers)
+    r._read_face = answering(nf._NO_FILE, nf._NO_FACE)
     best, why = asyncio.run(r._reread(TRACK))
     assert best is None
     assert why == [nf._NO_FILE, nf._NO_FACE]
@@ -80,7 +88,7 @@ def test_a_face_no_bigger_than_the_ring_is_not_a_rescue():
     ]
     r = reader(samples)
     # The recording gave a face, but no more of it than the ring already had.
-    r._read_face = lambda *_a, **_k: (object(), object(), 38.0, 0.9, 0.11, True)
+    r._read_face = answering(nf.NativeFace(object(), object(), 38.0, 0.9, 0.11, True))
     best, why = asyncio.run(r._reread(TRACK))
     assert best is None
     assert why == [nf._NO_GAIN]

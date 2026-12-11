@@ -154,7 +154,7 @@ async def _start_bus_consumers(
     ):
         roster_bridge = None
 
-    health_bridge = HealthBridge(app.state.nats, config.state_dir)
+    health_bridge = HealthBridge(app.state.nats, config.state_dir, pool)
     if await _started(
         health_bridge.start(),
         "health→NATS bridge failed to start — DIDA won't see the watchdog or the backup",

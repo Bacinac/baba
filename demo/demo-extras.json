@@ -418,6 +418,50 @@
     "/system/health": {
       "at": "2026-11-23T20:00:00Z",
       "ok": true,
+      "cameras": [
+        {
+          "id": "c31a20eb-2fe5-47d2-b5ce-44703bcef311",
+          "name": "Backyard",
+          "online": true,
+          "since": null
+        },
+        {
+          "id": "22996bf8-99be-4376-9d0f-71ca8fa248ad",
+          "name": "Door",
+          "online": true,
+          "since": null
+        },
+        {
+          "id": "b4538913-bc72-4e16-b20d-cbb31ce4242f",
+          "name": "Gate",
+          "online": true,
+          "since": null
+        },
+        {
+          "id": "cf9700d1-9165-4017-be02-b58e630303c2",
+          "name": "Patio",
+          "online": true,
+          "since": null
+        },
+        {
+          "id": "53f95d92-ea2d-4f47-8864-04c83910f613",
+          "name": "Shed",
+          "online": true,
+          "since": null
+        },
+        {
+          "id": "f7e71244-3878-451d-984a-0e94d16b52d8",
+          "name": "South",
+          "online": true,
+          "since": null
+        },
+        {
+          "id": "b9e15771-a6de-44f0-b578-1bd3718d6360",
+          "name": "West",
+          "online": true,
+          "since": null
+        }
+      ],
       "watchdog": {
         "state": "ok",
         "at": "2026-11-23T19:59:31Z",

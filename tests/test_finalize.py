@@ -583,7 +583,7 @@ def test_a_live_verdict_is_adopted_when_finalize_finds_no_face(pg, tmp_path):
 
         t = await w.filed(by_face)
         assert t["global_id"] == marko
-        assert t["identity_source"] == "body" and t["face_verified"] is True and t["keep_days"] == 60
+        assert t["identity_source"] == "face" and t["face_verified"] is True and t["keep_days"] == 60
         t = await w.filed(car)
         assert t["global_id"] == car.db_track_id and t["keep_days"] == 30
         t = await w.filed(by_body)

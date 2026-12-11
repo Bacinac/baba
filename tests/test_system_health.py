@@ -1,6 +1,7 @@
 """What the host's watchdog and backup reports mean on the System page and on
 `baba.health`: a stopped watchdog, a backup that never ran, one that failed and
-one whose timer stopped firing are each reported as such, never as fine."""
+one whose timer stopped firing are each reported as such, never as fine — and
+neither is a camera that sends no picture."""
 
 import asyncio
 import json
@@ -11,7 +12,7 @@ from baba_api import routes_health
 from baba_api.__main__ import build_app
 from baba_api.auth import AuthUser, current_user
 from baba_api.config import ApiConfig
-from baba_api.routes_health import HealthBridge, system_health
+from baba_api.routes_health import CameraHealth, HealthBridge, system_health
 from fastapi.testclient import TestClient
 
 NOW = datetime(2026, 11, 23, 20, 0, tzinfo=UTC)
@@ -44,7 +45,7 @@ def _backup(tmp_path, *, ok: bool, next_at: datetime | None, last_ok: bool = Tru
 
 
 def test_a_host_with_no_reports_is_not_fine(tmp_path):
-    h = system_health(tmp_path, NOW)
+    h = system_health(tmp_path, [], NOW)
     assert h.watchdog.state == "off"
     assert h.backup.state == "none"
     assert not h.ok
@@ -53,14 +54,14 @@ def test_a_host_with_no_reports_is_not_fine(tmp_path):
 def test_all_quiet_is_ok(tmp_path):
     _watchdog(tmp_path, NOW - timedelta(seconds=40))
     _backup(tmp_path, ok=True, next_at=NOW + timedelta(hours=4))
-    h = system_health(tmp_path, NOW)
+    h = system_health(tmp_path, [], NOW)
     assert (h.watchdog.state, h.backup.state, h.ok) == ("ok", "ok", True)
 
 
 def test_a_container_given_up_on_is_named(tmp_path):
     _watchdog(tmp_path, NOW, _container("baba-recorder", 3, True), _container("baba-api", 1, False))
     _backup(tmp_path, ok=True, next_at=NOW + timedelta(hours=4))
-    h = system_health(tmp_path, NOW)
+    h = system_health(tmp_path, [], NOW)
     assert h.watchdog.state == "gave_up"
     assert [c.name for c in h.watchdog.containers if c.gave_up] == ["baba-recorder"]
     assert not h.ok
@@ -69,19 +70,19 @@ def test_a_container_given_up_on_is_named(tmp_path):
 def test_restarts_below_the_breaker_are_shown_but_not_a_fault(tmp_path):
     _watchdog(tmp_path, NOW, _container("baba-recorder", 1, False))
     _backup(tmp_path, ok=True, next_at=NOW + timedelta(hours=4))
-    h = system_health(tmp_path, NOW)
+    h = system_health(tmp_path, [], NOW)
     assert h.watchdog.state == "restarting"
     assert h.ok
 
 
 def test_a_watchdog_that_stopped_writing_is_stale(tmp_path):
     _watchdog(tmp_path, NOW - timedelta(minutes=6))
-    assert system_health(tmp_path, NOW).watchdog.state == "stale"
+    assert system_health(tmp_path, [], NOW).watchdog.state == "stale"
 
 
 def test_a_failed_backup_keeps_the_last_good_copy(tmp_path):
     _backup(tmp_path, ok=False, next_at=NOW + timedelta(hours=4))
-    b = system_health(tmp_path, NOW).backup
+    b = system_health(tmp_path, [], NOW).backup
     assert b.state == "failed"
     assert b.error == "container baba-postgres not running"
     assert b.last_ok_archive == "baba-backup-20261122T000000Z.tar.gz"
@@ -89,17 +90,46 @@ def test_a_failed_backup_keeps_the_last_good_copy(tmp_path):
 
 def test_a_backup_past_its_due_run_is_overdue(tmp_path):
     _backup(tmp_path, ok=True, next_at=NOW - timedelta(hours=2))
-    assert system_health(tmp_path, NOW).backup.state == "overdue"
+    assert system_health(tmp_path, [], NOW).backup.state == "overdue"
 
 
 def test_a_backup_with_its_schedule_off_is_overdue(tmp_path):
     _backup(tmp_path, ok=True, next_at=None)
-    assert system_health(tmp_path, NOW).backup.state == "overdue"
+    assert system_health(tmp_path, [], NOW).backup.state == "overdue"
+
+
+def test_a_camera_without_a_picture_is_not_fine(tmp_path):
+    """West lay dark for 38 hours with every container healthy: a camera that
+    sends nothing is a fault of the whole, named with since when."""
+    _watchdog(tmp_path, NOW - timedelta(seconds=40))
+    _backup(tmp_path, ok=True, next_at=NOW + timedelta(hours=4))
+    dark_since = NOW - timedelta(hours=38)
+    cameras = [
+        CameraHealth(id=UUID(int=1), name="Gate", online=True),
+        CameraHealth(id=UUID(int=2), name="West", online=False, since=dark_since),
+    ]
+    h = system_health(tmp_path, cameras, NOW)
+    assert not h.ok
+    assert [(c.name, c.since) for c in h.cameras if not c.online] == [("West", dark_since)]
+    cameras[1] = CameraHealth(id=UUID(int=2), name="West", online=True, since=NOW)
+    assert system_health(tmp_path, cameras, NOW).ok
 
 
 def test_an_unreadable_report_counts_as_missing(tmp_path):
     (tmp_path / "backup.json").write_text("{half")
-    assert system_health(tmp_path, NOW).backup.state == "none"
+    assert system_health(tmp_path, [], NOW).backup.state == "none"
+
+
+class _Pool:
+    """West's last word in Activity is `camera_offline`; Gate never had one."""
+
+    async def fetch(self, sql, *args):
+        assert "WHERE c.enabled" in sql
+        return [
+            {"id": UUID(int=1), "name": "Gate", "kind": None, "at": None},
+            {"id": UUID(int=2), "name": "West", "kind": "camera_offline",
+             "at": datetime(2026, 12, 9, 6, 33, 51, tzinfo=UTC)},
+        ]
 
 
 class _Bus:
@@ -116,7 +146,7 @@ def test_the_bridge_publishes_the_snapshot_at_start(tmp_path, monkeypatch):
 
     async def run() -> list[tuple[str, bytes]]:
         bus = _Bus()
-        bridge = HealthBridge(bus, tmp_path)
+        bridge = HealthBridge(bus, tmp_path, _Pool())
         await bridge.start()
         for _ in range(50):
             if bus.sent:
@@ -132,6 +162,8 @@ def test_the_bridge_publishes_the_snapshot_at_start(tmp_path, monkeypatch):
     assert subject == "baba.health"
     assert body["watchdog"]["state"] == "gave_up"
     assert body["backup"]["state"] == "none"
+    assert [(c["name"], c["online"]) for c in body["cameras"]] == [("Gate", True), ("West", False)]
+    assert body["cameras"][1]["since"].startswith("2026-12-09T06:33:51")
     assert body["ok"] is False
 
 
@@ -140,6 +172,7 @@ def test_the_system_page_reads_the_reports_from_the_api_state_dir(tmp_path, monk
     monkeypatch.setenv("BABA_STATE_PATH", str(tmp_path))
     _watchdog(tmp_path, datetime.now(UTC), _container("baba-recorder", 3, True))
     app = build_app(ApiConfig.from_env())
+    app.state.pool = _Pool()
     app.dependency_overrides[current_user] = lambda: AuthUser(
         id=UUID(int=1), username="viewer", role="viewer"
     )

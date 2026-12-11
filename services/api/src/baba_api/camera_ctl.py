@@ -275,7 +275,14 @@ _MODE_OFF = 0
 # row — an hour late in August, four and a half in December.
 #
 # So: open the window, and let on and off be on and off.
-_LAMP_RAIL = {"StartHour": 0, "StartMin": 0, "EndHour": 23, "EndMin": 59}
+#
+# The device cannot express a whole day: its end minute is exclusive, so
+# 00:00-23:59 left the lamp off from 23:59:00 to 00:00:00 every night, and in
+# colour night view that minute is a black frame — every west region went
+# `blinded` at 23:59:20, 13 nights of 14 (luma 135 → 7 → 137 in the 8.12. archive).
+# The window crosses midnight (the factory 21:00-05:00 does), so the one minute
+# it cannot cover is put at noon, where no lamp is needed.
+_LAMP_RAIL = {"StartHour": 12, "StartMin": 0, "EndHour": 11, "EndMin": 59}
 
 
 async def set_light(

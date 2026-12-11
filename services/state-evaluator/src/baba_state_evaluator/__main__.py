@@ -936,11 +936,14 @@ class StateEvaluator:
             await conn.execute(
                 """
                     INSERT INTO scene_region_status
-                        (region_id, current_state, current_state_since)
-                    VALUES ($1, $2, now())
+                        (region_id, current_state, current_state_since,
+                         sighted_state)
+                    VALUES ($1, $2, now(), NULLIF($2, 'blinded'))
                     ON CONFLICT (region_id) DO UPDATE SET
                         current_state = EXCLUDED.current_state,
                         current_state_since = now(),
+                        sighted_state = COALESCE(EXCLUDED.sighted_state,
+                                                 scene_region_status.sighted_state),
                         unsure_since = NULL,
                         unsure = false
                     """,
@@ -989,6 +992,10 @@ class StateEvaluator:
             state_label = str(req["state_label"])
             created_by = req.get("created_by")
             at = _parse_at(req.get("at"))
+            # `keep: false` embeds the moment and hands the vector back without
+            # teaching it: a hold-out measures a candidate set of references
+            # against the region before anything is written.
+            keep = req.get("keep", True) is not False
             try:
                 async with self._lock:
                     region = self._regions.get(region_id)
@@ -1022,19 +1029,23 @@ class StateEvaluator:
                             state_label, cap.contrast, _BLIND_CONTRAST,
                         )
                         raise CaptureError("blinded")
-                    proto_id = uuid4()
-                    crop_rel = MediaLayout.rel(SCENE_CROPS, f"{proto_id}.jpg")
-                    await run_native(self._write_crop, crop_rel, cap.crop)
-                    await self._insert_prototype(
-                        proto_id, region_id, state_label, cap.vector,
-                        crop_rel, created_by, at,
-                    )
-                    self._protos.setdefault(region_id, []).append(
-                        (state_label, cap.vector)
-                    )
-                    self._stats.incr("captures")
-                    reply["prototype_id"] = str(proto_id)
-                    reply["crop_path"] = crop_rel
+                    if not keep:
+                        reply["vector"] = [round(float(x), 6) for x in cap.vector]
+                        reply["contrast"] = round(cap.contrast, 2)
+                    else:
+                        proto_id = uuid4()
+                        crop_rel = MediaLayout.rel(SCENE_CROPS, f"{proto_id}.jpg")
+                        await run_native(self._write_crop, crop_rel, cap.crop)
+                        await self._insert_prototype(
+                            proto_id, region_id, state_label, cap.vector,
+                            crop_rel, created_by, at,
+                        )
+                        self._protos.setdefault(region_id, []).append(
+                            (state_label, cap.vector)
+                        )
+                        self._stats.incr("captures")
+                        reply["prototype_id"] = str(proto_id)
+                        reply["crop_path"] = crop_rel
             except CaptureError as e:
                 reply["error"] = e.reason
         except Exception as e:

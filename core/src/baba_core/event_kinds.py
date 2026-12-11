@@ -7,6 +7,8 @@ gate holds the web's words to this list, so a new kind starts here.
 from typing import Literal
 
 EventKind = Literal[
+    "camera_offline",
+    "camera_online",
     "doorbell_press",
     "left_with_vehicle",
     "lens_cleared",

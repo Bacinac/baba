@@ -17,6 +17,11 @@ This module reads those reports and says what they mean:
 The reports' own timestamps are the heartbeat: a watchdog report older than a
 few ticks means the watchdog itself stopped, and a backup past its next due
 run means the timer stopped firing. Both are reported as such, never as fine.
+
+Beside them, every enabled camera: whether it sends a picture. The verdict is
+the event-manager's (`camera_offline` / `camera_online` in Activity, the same
+clock as `online` on `baba.state.*`), read here rather than decided twice. West
+lay dark for 38 hours with every container healthy and nothing said so.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+from uuid import UUID
 
 from baba_core.task_owner import TaskOwner
 from fastapi import APIRouter, Request
@@ -76,9 +82,19 @@ class BackupHealth(BaseModel):
     next_at: datetime | None = None
 
 
+class CameraHealth(BaseModel):
+    id: UUID
+    name: str
+    online: bool
+    # When the current state began: the last frame before an offline, the
+    # first frame back for an online. None: never offline since we watch.
+    since: datetime | None = None
+
+
 class SystemHealth(BaseModel):
     at: datetime
     ok: bool
+    cameras: list[CameraHealth]
     watchdog: WatchdogHealth
     backup: BackupHealth
 
@@ -122,13 +138,38 @@ def backup_health(report: dict[str, Any] | None, now: datetime) -> BackupHealth:
     return b
 
 
-def system_health(state_dir: Path, now: datetime | None = None) -> SystemHealth:
+async def read_cameras(pool) -> list[CameraHealth]:
+    rows = await pool.fetch(
+        """
+        SELECT c.id, c.name, ev.kind, ev.at
+          FROM cameras c
+          LEFT JOIN LATERAL (
+                SELECT e.kind, e.at FROM events e
+                 WHERE e.camera_id = c.id
+                   AND e.kind IN ('camera_offline', 'camera_online')
+                 ORDER BY e.at DESC LIMIT 1) ev ON true
+         WHERE c.enabled
+         ORDER BY c.name
+        """
+    )
+    return [
+        CameraHealth(id=r["id"], name=r["name"], online=r["kind"] != "camera_offline", since=r["at"])
+        for r in rows
+    ]
+
+
+def system_health(
+    state_dir: Path, cameras: list[CameraHealth], now: datetime | None = None
+) -> SystemHealth:
     now = now or datetime.now(UTC)
     watchdog = watchdog_health(_read_report(state_dir / WATCHDOG_REPORT), now)
     backup = backup_health(_read_report(state_dir / BACKUP_REPORT), now)
     return SystemHealth(
         at=now,
-        ok=watchdog.state in ("ok", "restarting") and backup.state == "ok",
+        ok=watchdog.state in ("ok", "restarting")
+        and backup.state == "ok"
+        and all(c.online for c in cameras),
+        cameras=cameras,
         watchdog=watchdog,
         backup=backup,
     )
@@ -136,15 +177,18 @@ def system_health(state_dir: Path, now: datetime | None = None) -> SystemHealth:
 
 @health_router.get("/system/health", response_model=SystemHealth)
 async def get_system_health(request: Request) -> SystemHealth:
-    return system_health(request.app.state.config.state_dir)
+    return system_health(
+        request.app.state.config.state_dir, await read_cameras(request.app.state.pool)
+    )
 
 
 class HealthBridge:
     """Publishes the snapshot on `baba.health` at start and every minute."""
 
-    def __init__(self, nc, state_dir: Path) -> None:
+    def __init__(self, nc, state_dir: Path, pool) -> None:
         self._nc = nc
         self._state_dir = state_dir
+        self._pool = pool
         self._tasks = TaskOwner("api-health-bridge", log)
 
     async def start(self) -> None:
@@ -154,7 +198,7 @@ class HealthBridge:
     async def _loop(self) -> None:
         while True:
             try:
-                snapshot = system_health(self._state_dir)
+                snapshot = system_health(self._state_dir, await read_cameras(self._pool))
                 await self._nc.publish(SUBJECT, snapshot.model_dump_json().encode())
             except Exception:
                 log.exception("health bridge: publish failed")

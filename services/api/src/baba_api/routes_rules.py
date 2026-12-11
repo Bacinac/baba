@@ -42,6 +42,8 @@ _KNOWN_KINDS = {
     "zone_dwell",
     "lens_obstructed",
     "lens_cleared",
+    "camera_offline",
+    "camera_online",
 }
 
 

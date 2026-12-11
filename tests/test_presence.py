@@ -493,8 +493,9 @@ def test_an_announcement_never_replays_the_registry():
 class ReleaseConn:
     """Scripted views for one place, and a record of whether it was closed."""
 
-    def __init__(self, any_present, any_empty):
-        self.views = {"any_present": any_present, "any_empty": any_empty}
+    def __init__(self, any_present, any_empty, held_blind=False):
+        self.views = {"any_present": any_present, "any_empty": any_empty,
+                      "held_blind": held_blind}
         self.closed = False
         self.seen_sql = ""
 
@@ -535,6 +536,11 @@ def test_a_place_somebody_reads_empty_is_released():
     disagreeing = ReleaseConn(any_present=True, any_empty=True)
     asyncio.run(release_place_if_free(disagreeing, "P1"))
     assert not disagreeing.closed
+
+    # So does a view that saw it and then went blind (07.12, P2).
+    blind_on_the_car = ReleaseConn(any_present=False, any_empty=True, held_blind=True)
+    asyncio.run(release_place_if_free(blind_on_the_car, "P2"))
+    assert not blind_on_the_car.closed
 
 
 class DepartConn:
@@ -760,3 +766,27 @@ def test_the_vehicle_predicate_numbers_its_parameters_from_where_it_is_told():
     assert "$1" in sql and "$2" in sql and "$3" in sql and "$4" in sql
     shifted = vehicle_behind_place_sql(first_param=5)
     assert "$5" in shifted and "$8" in shifted and "$1" not in shifted
+
+
+def test_a_car_leaving_quicker_than_the_dwell_still_closes_its_person():
+    """The departure that closes a person's episode is looked for in
+    `tracks_all`. Through the `tracks` view a car that pulled out in less than
+    the dwell, or past the zone, was filtered out (`sub-dwell`, `off-zone`) and
+    its person stayed present after driving away: the same cut that once hid
+    the P2 arrival from the place registry."""
+    import re
+
+    class SqlPool(FakePool):
+        def __init__(self):
+            super().__init__()
+            self.sql = []
+
+        async def fetch(self, sql, *args):
+            self.sql.append(sql)
+            return []
+
+    pool = SqlPool()
+    asyncio.run(PresenceRegistry(pool).sweep())
+    departure = next(q for q in pool.sql if "closed_by = 'vehicle'" in q)
+    assert re.search(r"JOIN tracks_all t\b", departure)
+    assert not re.search(r"JOIN tracks t\b", departure)

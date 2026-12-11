@@ -53,7 +53,14 @@ from baba_core.wire import TrackWire as _TrackWire
 from home_core.health import HealthMarker
 from home_core.tasks import spawn
 
-from baba_embedder.native_faces import NativeFaceReader
+from baba_embedder.native_faces import (
+    _FACE_ID_MIN_PX,
+    LiveNativeFaces,
+    LiveSample,
+    NativeFaceReader,
+    RecordingLag,
+    ring_reference,
+)
 
 log = logging.getLogger("baba.embedder")
 
@@ -297,8 +304,13 @@ class Embedder:
         self._processing_lock = asyncio.Lock()
         self._reload_requested = asyncio.Event()
         self._reload_task: asyncio.Task | None = None
-        self._native_task: asyncio.Task | None = None
+        self._native_tasks: list[asyncio.Task] = []
         self._native_stop = asyncio.Event()
+        # Where each camera's ring frames lie in its recording, learned by
+        # both native readers and shared so either one narrows the other's
+        # window.
+        self._recording_lag = RecordingLag()
+        self._live_native: LiveNativeFaces | None = None
         self._stats = StatsCollector(service="embedder")
         self._decoder = msgspec.msgpack.Decoder(_TracksMessage)
         self._listener: ResilientListener | None = None
@@ -385,10 +397,15 @@ class Embedder:
                     self._face, self._face_model_key = stack, model
                     self._face_loaded_pair = pair
                     self._face_crops_dir.mkdir(parents=True, exist_ok=True)
-                    reader = self.native_face_reader()
-                    self._native_task = spawn(
-                        reader.run(self._native_stop), name="embedder-native-faces", log=log
-                    )
+                    self._native_tasks.append(spawn(
+                        self.native_face_reader().run(self._native_stop),
+                        name="embedder-native-faces", log=log,
+                    ))
+                    self._live_native = self.live_native_reader()
+                    self._native_tasks.append(spawn(
+                        self._live_native.run(self._native_stop),
+                        name="embedder-live-native-faces", log=log,
+                    ))
                     log.info("face stack loaded revision=%s detector=%s model=%s",
                              selection.revision, detector, model)
             except Exception as exc:
@@ -398,11 +415,13 @@ class Embedder:
             await acknowledge_face_selection(self._pool, "embedder", selection)
 
     async def _stop_native_reader(self) -> None:
-        if self._native_task is not None:
-            self._native_task.cancel()
+        self._live_native = None
+        tasks, self._native_tasks = self._native_tasks, []
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
             with contextlib.suppress(asyncio.CancelledError):
-                await self._native_task
-            self._native_task = None
+                await task
 
     def _gc_debounce(self, now_ns: int) -> None:
         # GC the debounce map. Its keys are (camera, local_track_id) and a
@@ -498,7 +517,8 @@ class Embedder:
         # Stamp debounce only on tracks we actually embedded.
         for t in meta:
             self._debounce[(wire.camera_id, t.track_id)].last_embed_ns = now_ns
-        await self._persist(cam.id, wire, meta, embeddings, crops, face_src)
+        ring_edge = max(ring_frame.width, ring_frame.height)
+        await self._persist(cam.id, wire, meta, embeddings, crops, face_src, ring_edge)
 
     async def _persist(
         self,
@@ -508,6 +528,7 @@ class Embedder:
         embeddings: np.ndarray,
         crops: list[np.ndarray],
         face_src: list[np.ndarray],
+        ring_edge: int,
     ) -> None:
         """`crops` are long-edge capped (body embedding + gallery JPEG);
         `face_src` is the same crop at full ring resolution, index-aligned, and
@@ -560,6 +581,9 @@ class Embedder:
         # template, which a head of hair manages; this asks whether the warped
         # IMAGE is a face, which it does not. Migration 099.
         face_realigneds: list[bool | None] = [None] * len(meta)
+        # Person samples whose face is too small to name anybody, with the
+        # ring's view of the person to find the same frame in the recording.
+        live_reads: list[tuple[int, np.ndarray]] = []
         if self._face is not None:
             face_indices = [i for i, t in enumerate(meta) if t.class_id == _PERSON_CLASS_ID]
             if face_indices:
@@ -608,6 +632,8 @@ class Embedder:
                         face_rel = None
                     face_vecs[i] = vec
                     face_rels[i] = face_rel
+                    if px < _FACE_ID_MIN_PX:
+                        live_reads.append((i, ring_reference(face_src[i])))
 
         self._stats.incr("faces_out", sum(1 for v in face_vecs if v is not None))
         rows: list[tuple] = []
@@ -664,15 +690,32 @@ class Embedder:
                 rows,
             )
         self._stats.incr("samples_persisted", len(rows))
+        live = self._live_native
+        if live is not None:
+            for i, ref in live_reads:
+                t = meta[i]
+                live.offer(LiveSample(
+                    slug=wire.camera_id, camera_id=camera_uuid,
+                    local_track_id=int(t.track_id), sample_id=sample_ids[i],
+                    captured_at=captured_at,
+                    bbox=(float(t.x1), float(t.y1), float(t.x2), float(t.y2)),
+                    ring_edge=ring_edge, ref=ref, ring_px=float(face_pxs[i] or 0.0),
+                ))
 
-    def native_face_reader(self) -> NativeFaceReader | None:
-        """The re-reader, or None when this build carries no face stack."""
-        if self._face is None or self._pool is None:
-            return None
+    def native_face_reader(self) -> NativeFaceReader:
+        """The after-the-fact re-reader of finished tracks."""
         return NativeFaceReader(
             self._pool, self._media_root, self._face,
             self._face_model_key, self._face_crops_dir,
-            lock=self._processing_lock,
+            lock=self._processing_lock, lag=self._recording_lag,
+        )
+
+    def live_native_reader(self) -> LiveNativeFaces:
+        """The reader of live tracks' small faces from the open segment."""
+        return LiveNativeFaces(
+            self._pool, self._media_root, self._face,
+            self._face_model_key, self._face_crops_dir,
+            lock=self._processing_lock, lag=self._recording_lag, stats=self._stats,
         )
 
     async def stop(self) -> None:

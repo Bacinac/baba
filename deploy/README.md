@@ -42,10 +42,10 @@ This is also what keeps the promise on the landing page honest: `install.sh` on
 a new machine pulls prebuilt images, and those images only track `main` if
 someone publishes them after a change.
 
-Source reaches a host one of two ways, set per host by the `sync` column:
-`git` (the host pulls `main` into its own checkout) or `rsync` (this checkout
-is mirrored over, for hosts without git credentials). Rsync deliberately never
-carries `.env`, `models/`, `media/`, `state/`, `logs/` or the runtime
+Source reaches a host only as a tar of this checkout's committed `HEAD`
+(`git archive`), and the deploy removes any `.git` an instance's first clone
+left behind; `revision.json` is what says which commit an instance runs. The
+tar never carries `.env`, `models/`, `media/`, `state/`, `logs/` or the runtime
 `go2rtc.yaml`: **code** comes from here, **config and data** belong to the
 instance.
 

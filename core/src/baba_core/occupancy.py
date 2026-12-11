@@ -65,6 +65,23 @@ _VIEW_SAYS = """
       AND s.current_state IN ('present', 'empty')
 """
 
+# The views that abstain from the vote while still having seen the car: blind
+# or frameless, and `present` the last time they could see. Abstaining keeps
+# them from opening anything; it must not let the views that remain release the
+# place behind their back. On 07.12 shed falsely read P2 `empty` at 22:52 while
+# west held `present`; at 23:59:21 west went `blinded` in the midnight dark,
+# shed's `empty` was the only vote left, and a departure was announced for a car
+# that stood until 09:12. Such a view holds the place until it sees again; the
+# state it then commits is what asks for the release.
+_VIEW_LAST_SAW_PRESENT = """
+    SELECT sr.place AS place
+    FROM scene_regions sr
+    JOIN scene_region_status s ON s.region_id = sr.id
+    WHERE sr.place IS NOT NULL AND sr.enabled
+      AND (s.last_label_raw = 'stale' OR s.current_state = 'blinded')
+      AND s.sighted_state = 'present'
+"""
+
 # A read precedes its fill: the car shows the plate mid-approach, parks, and
 # the classifier commits `present` a few evaluator ticks later. The lookahead
 # is clock slack, nothing more — a read genuinely AFTER the fill is somebody
@@ -106,11 +123,10 @@ _BOOKEND_S = DEPARTURE_BOOKEND_S
 # The clip starts at that person instead, and two minutes is both the cap on how
 # far that may reach — past it, somebody who happened to pass rather than
 # somebody walking to this car — and what a departure gets when there is NO
-# person track to reach for. That second half matters as much as the first: the
-# walk only becomes a track if it survives the zone gate, and two of the six
-# real departures on record left none on the witness camera at all. Reaching
-# blind is the only thing that covers those, and two minutes clears the longest
-# walk measured (98 s).
+# person track to reach for. That second half matters as much as the first: two
+# of the six real departures on record left none on the witness camera at all.
+# Reaching blind is the only thing that covers those, and two minutes clears the
+# longest walk measured (98 s).
 #
 # It never comes out SHORTER than the bookend — a person who appears thirty
 # seconds before the car moves does not shorten it.
@@ -152,13 +168,19 @@ def vehicle_behind_place_sql(*, first_param: int) -> str:
     from exactly that. A phantom has no active vehicle track at all, which is
     why the window can be generous without letting one through.
 
+    It reads `tracks_all`: a car that drives in and stops is cut off by the
+    dwell and zone filters (`sub-dwell`, `off-zone`), which hide a track from
+    Activity and say nothing about whether it was there. Through `tracks` the
+    arrival of 08.12 18:57 on P2, seen by west and shed alike, did not exist,
+    and the place stood `present` for days with no episode.
+
     Parameters, in order from `first_param`: place, vehicle class ids, the
     moment to look around, and how far either side of it to look.
     """
     p = first_param
     return f"""
         EXISTS (
-            SELECT 1 FROM tracks t
+            SELECT 1 FROM tracks_all t
              WHERE t.class_id = ANY(${p + 1}::int[])
                AND t.ever_active
                AND COALESCE(t.ended_at, now())
@@ -261,11 +283,15 @@ def departure_window_sql(released: str, camera: str) -> str:
     `released` and `camera` are SQL expressions for the moment the place emptied
     and the camera that watched it, so a caller can hand over whatever it has
     already computed.
+
+    The walk is looked for in `tracks_all`, because a walk that misses the zone
+    gate or the dwell is suppressed from Activity yet still happened; the cap
+    bounds what a passer-by can pull in.
     """
     bookend = f"{released} - interval '{_BOOKEND_S} seconds'"
     cap = f"{released} - interval '{_APPROACH_MAX_S} seconds'"
     return f"""LEAST({bookend}, GREATEST({cap},
-                COALESCE((SELECT min(t.started_at) FROM tracks t
+                COALESCE((SELECT min(t.started_at) FROM tracks_all t
                            WHERE t.camera_id = {camera}
                              AND t.class_id = {PERSON_CLASS_ID}
                              AND t.ended_at BETWEEN {cap} AND {released}),
@@ -670,20 +696,28 @@ async def release_place_if_free(conn: Any, place: str) -> None:
     Touches nothing but this table: the occupant is already on the row, so
     nothing pruned or renamed elsewhere can wedge a place open.
 
-    A release needs somebody to positively read `empty` and nobody to be
-    reading `present`; a place every view has lost sight of is held. Who is
-    entitled to a vote is `_VIEW_SAYS`, which the episode repair reads too.
+    A release needs somebody to positively read `empty`, nobody to be reading
+    `present`, and no view that lost sight of the place while it saw the car
+    (`_VIEW_LAST_SAW_PRESENT`); a place every view has lost sight of is held.
+    Who is entitled to a vote is `_VIEW_SAYS`, which the episode repair reads
+    too.
     """
     views = await conn.fetchrow(
         f"""
         SELECT bool_or(v.says = 'present') AS any_present,
-               bool_or(v.says = 'empty')   AS any_empty
+               bool_or(v.says = 'empty')   AS any_empty,
+               EXISTS (SELECT 1 FROM ({_VIEW_LAST_SAW_PRESENT}) h
+                        WHERE h.place = $1) AS held_blind
         FROM ({_VIEW_SAYS}) v
         WHERE v.place = $1
         """,  # noqa: S608
         place,
     )
     if views is None or views["any_present"] or not views["any_empty"]:
+        return
+    if views["held_blind"]:
+        log.info("place %s read empty, held: a view that saw it present "
+                 "cannot see now", place)
         return
     closed = await conn.fetchrow(
         """

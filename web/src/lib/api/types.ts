@@ -1244,9 +1244,17 @@ export interface BackupHealth {
   next_at: string | null;
 }
 
+export interface CameraHealth {
+  id: string;
+  name: string;
+  online: boolean;
+  since: string | null;
+}
+
 export interface SystemHealth {
   at: string;
   ok: boolean;
+  cameras: CameraHealth[];
   watchdog: WatchdogHealth;
   backup: BackupHealth;
 }

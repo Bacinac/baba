@@ -102,5 +102,5 @@ def test_the_reader_returns_the_measure_alongside_the_vector():
     """It is measured where the aligned crop is still in hand. Recomputing it
     later would mean reading the JPEG back and re-running the detector on a
     lossy copy of what the model actually saw."""
-    src = inspect.getsource(nf.NativeFaceReader._read_face)
+    src = inspect.getsource(nf.best_face)
     assert "detector.detect(aligned) is not None" in src

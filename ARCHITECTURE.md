@@ -115,6 +115,19 @@ the API at start and recorded in `schema_versions`.
   and switches camera lights through BABA's API, authenticated as a peer. It
   also mirrors `baba.health`, the host's watchdog and backup snapshot. BABA
   decides what is true; DIDA derives nothing of its own.
+  - `baba.state.<camera uuid>` is a full snapshot, published on change and
+    repeated every minute. `online` says whether analysed frames still arrive:
+    after five minutes without one it turns `false`, every vision field
+    (`motion`, `person_count`, `object_class`, `zones`, `identities` and their
+    companions, `lens_obstructed`) falls to empty and `light_condition` leaves
+    the body. `since` is when the current `online` value began: the first
+    frame back, or the last frame before the silence (`null` when none was
+    seen). Until the event-manager knows, for at most five minutes after it
+    starts, `online` is absent and the mirror keeps what it had.
+  - `baba.health` carries `cameras`, each enabled camera with `online` and
+    `since` on the same clock; a camera without a picture makes `ok` false.
+    The changes themselves are `camera_offline` and `camera_online` in
+    Activity and on `baba.events.<camera uuid>`.
 - **Identities** can be seeded from photo libraries (OPUS, Immich) as
   reference photos.
 - **Notifications** go out by e-mail, Slack, Telegram or webhook.
@@ -155,7 +168,8 @@ removes it) keeps the last `BABA_BACKUP_KEEP` archives. Root runs copies of
 both scripts from `/usr/local/lib/baba`, never the checkout. Each run writes a
 JSON report into the api's state directory; `GET /system/health` and
 `baba.health` say what the reports mean, and a missing or stale report is
-shown as a fault, never as fine.
+shown as a fault, never as fine. Beside them stands each camera that sends no
+picture, with since when.
 
 ## Extending
 

@@ -204,7 +204,7 @@
         spellcheck="false"
         autocomplete="off"
         class="{fieldCls} font-mono"
-        placeholder="rtsp://user:pass@192.168.1.20:554/stream"
+        placeholder="rtsp://user:pass@192.168.0.100:554/stream"
       />
     </div>
     <div>
@@ -220,7 +220,7 @@
         spellcheck="false"
         autocomplete="off"
         class="{fieldCls} font-mono"
-        placeholder="rtsp://user:pass@192.168.1.20:554/substream"
+        placeholder="rtsp://user:pass@192.168.0.100:554/substream"
       />
       <p class="mt-1 text-xs text-baba-text-faint">{t("camera_substream_url_hint")}</p>
     </div>

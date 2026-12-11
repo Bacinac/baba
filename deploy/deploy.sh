@@ -16,9 +16,9 @@
 # uid 1000, gate on health rather than on `up` returning, prune afterwards) is
 # written once here, so no instance can quietly drift from the others.
 #
-# Source reaches a host either by its own `git pull` or by rsync from THIS
-# checkout (see the `sync` column). Rsync never carries .env, models, media,
-# state or logs: config and data belong to the instance, code belongs here.
+# Source reaches a host only as a tar of THIS checkout's HEAD (`git archive`);
+# an instance has no .git. The tar never carries .env, models, media, state or
+# logs: config and data belong to the instance, code belongs here.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -49,10 +49,9 @@ list_hosts() {
 }
 
 # What each instance is actually RUNNING, next to what this checkout would ship.
-# The stamp is revision.json, written by the deploy. A host's own .git is frozen
-# wherever its last clone left it — source arrives by rsync — so `git log` there
-# reports a commit that has nothing to do with the code in its containers, which
-# is a misleading enough signal to send someone chasing drift that isn't there.
+# The stamp is revision.json, written by the deploy: an instance has no .git to
+# ask, and the one a first clone left behind named a commit unrelated to the
+# code in its containers.
 status_hosts() {
     local here rev
     here=$(git -C "$REPO_ROOT" rev-parse --short=8 HEAD 2>/dev/null || echo '?')
@@ -261,8 +260,11 @@ deploy_one() {
         # to the commit being deployed.
         # The kit is a submodule, which `git archive` leaves empty; export-tree.sh
         # appends it at the commit HEAD records.
+        # A .git left by an instance's first clone is removed: nothing there
+        # reads it, and its `git log` names a commit unrelated to the one the
+        # containers run.
         bash "$REPO_ROOT/scripts/export-tree.sh" HEAD \
-            | ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "tar -x -C '$path'" \
+            | ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "tar -x -C '$path' && rm -rf -- '$path/.git'" \
             || { printf '\033[31m✗ %s: source sync failed\033[0m\n' "$name" >&2; return 1; }
 
         if [[ -z "$host_rev" ]]; then

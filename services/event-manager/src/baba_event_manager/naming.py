@@ -48,7 +48,9 @@ class Naming:
 
     @property
     def source(self) -> str:
-        return "face" if self.decision == "match" and self.face is not None else "body"
+        if self.decision == "match" and (self.face is not None or self.live_face):
+            return "face"
+        return "body"
 
     @property
     def dist(self) -> float | None:

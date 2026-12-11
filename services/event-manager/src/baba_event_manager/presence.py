@@ -233,7 +233,11 @@ class PresenceRegistry:
             UPDATE presence_episodes e
             SET departed_at = e.last_confirmed_at, closed_by = 'vehicle'
             FROM identity_labels v
-            JOIN tracks t ON t.global_id = v.global_id
+            -- tracks_all, not the view: a car pulling out quicker than the
+            -- dwell, or past the zone, is hidden from Activity (`sub-dwell`,
+            -- `off-zone`) and still drove away. The same cut once hid the
+            -- arrival on P2 from the place registry (occupancy.py).
+            JOIN tracks_all t ON t.global_id = v.global_id
             WHERE v.linked_person = e.global_id
               AND e.departed_at IS NULL
               AND t.class_id = ANY($1::int[])

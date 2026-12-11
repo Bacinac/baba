@@ -22,15 +22,28 @@ That contract shapes everything here:
   churned the consumer's entity (delete+add), losing floor-plan placement and
   breaking automation references. The roster maps id → name; here a rename is
   pure display and never touches a key.
+* `online` says whether the vision behind all of this is live. Every enabled
+  camera delivers at least `idle_fps` ≥ 1 analysed frame a second, so silence
+  is never a quiet scene: after OFFLINE_AFTER_S without a frame the camera is
+  offline, the vision fields fall to empty and `light_condition` leaves the
+  body. `since` is when the current `online` value began (the first frame
+  back, or the last frame before the silence). Without it a mirror cannot tell
+  a still camera from a dead one: west's body sat at the morning's
+  `light_condition: normal` through the night after it went dark.
 
 Only fields we actually own are sent; what we omit, the consumer does not
-mirror. `scenes` therefore appears only once a region has an evaluated state.
+mirror. `scenes` therefore appears only once a region has an evaluated state;
+`online` only once we know — at most OFFLINE_AFTER_S after this service starts.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from baba_core import CANONICAL_NONE, canonical_class
 
@@ -47,6 +60,41 @@ _MOTION_COOLDOWN_NS = _MOTION_COOLDOWN_S * 1_000_000_000
 # we publish the most consequential: a person present outranks a parked car.
 _CLASS_PRIORITY = ("person", "vehicle", "animal", "other")
 
+# Silence long enough to call a camera offline. It must ride over a redeploy of
+# the pipeline, which is not a camera going dark: on 10.12. the tracker came up
+# 2 min 11 s after this service, waiting for the detector to compile its model.
+OFFLINE_AFTER_S = 300
+_OFFLINE_AFTER_NS = OFFLINE_AFTER_S * 1_000_000_000
+
+# What the vision fields read when there is no vision. Zones keep their keys
+# and read false (see update_vision: a vanished key is never cleared).
+def _empty_vision() -> dict:
+    return {
+        "motion": False,
+        "person_count": 0,
+        "object_class": CANONICAL_NONE,
+        "lens_obstructed": False,
+        "identities": {},
+        "identity_sources": {},
+        "identity_since": {},
+        "object_identities": {},
+        "object_identity_kinds": {},
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class Liveness:
+    """A camera's `online` flipped. `since_ns` is the first frame back, or the
+    last frame before the silence; None when no frame was seen at all."""
+
+    camera_id: str
+    online: bool
+    since_ns: int | None
+
+
+def _iso(ns: int | None) -> str | None:
+    return None if ns is None else datetime.fromtimestamp(ns / 1e9, tz=UTC).isoformat()
+
 
 class StateSnapshotPublisher:
     """Builds and publishes `baba.state.<camera_uuid>`.
@@ -56,8 +104,18 @@ class StateSnapshotPublisher:
     republished whenever it actually changes.
     """
 
-    def __init__(self, nc) -> None:
+    def __init__(self, nc, clock: Callable[[], int] = time.time_ns) -> None:
         self._nc = nc
+        self._clock = clock
+        # A camera never heard from is timed from the moment we started looking.
+        self._watch_from_ns = clock()
+        # camera_uuid → wall ns of the last analysed frame (receipt, not capture)
+        self._seen_ns: dict[str, int] = {}
+        # camera_uuid → online; absent = not known yet
+        self._online: dict[str, bool] = {}
+        self._since_ns: dict[str, int | None] = {}
+        # Kept beside the body: it travels only while the camera is not offline.
+        self._light: dict[str, str] = {}
         # camera_uuid → current body (the thing we publish)
         self._cur: dict[str, dict] = {}
         # camera_uuid → last published serialization, for change detection
@@ -84,8 +142,10 @@ class StateSnapshotPublisher:
         object_identities: dict[str, str] | None = None,
         object_identity_kinds: dict[str, str] | None = None,
         lens_obstructed: bool = False,
-    ) -> None:
-        """Fold one tracks message into the snapshot.
+    ) -> Liveness | None:
+        """Fold one tracks message into the snapshot; returns the camera's
+        coming online when this frame is the first since a silence (or since we
+        started), else None.
 
         `tracks` MUST already be filtered to REAL subjects (ever_active): a
         static-clutter phantom must never raise motion or report a person, and
@@ -99,6 +159,13 @@ class StateSnapshotPublisher:
         a face confirmation is authoritative, a body anchor is a strong
         provisional guess a later face may correct.
         """
+        now = self._clock()
+        self._seen_ns[camera_id] = now
+        back = None
+        if self._online.get(camera_id) is not True:
+            self._online[camera_id] = True
+            self._since_ns[camera_id] = now
+            back = Liveness(camera_id, True, now)
         classes = {canonical_class(t.class_id) for t in tracks}
         body = self._cur.setdefault(camera_id, {})
         body["camera_id"] = camera_id
@@ -149,6 +216,54 @@ class StateSnapshotPublisher:
         body["object_identities"] = object_identities or {}
         body["object_identity_kinds"] = object_identity_kinds or {}
         await self._flush(camera_id)
+        return back
+
+    def seed(
+        self, camera_id: str, camera_name: str, *, offline_since: datetime | None,
+        last_frame: datetime | None,
+    ) -> None:
+        """What a restart cannot see for itself. `offline_since` is the last
+        `camera_offline` still standing in Activity — the camera stays offline
+        from then, not from our start. `last_frame` is the ingestor's last
+        minute with frames out, so a camera that died while we were down is
+        timed from its real silence and says since when."""
+        body = self._cur.setdefault(camera_id, {})
+        body["camera_id"] = camera_id
+        if camera_name:
+            body["camera_name"] = camera_name
+        if last_frame is not None:
+            self._seen_ns[camera_id] = int(last_frame.timestamp() * 1e9)
+        if offline_since is not None:
+            self._online[camera_id] = False
+            self._since_ns[camera_id] = int(offline_since.timestamp() * 1e9)
+            body.update(_empty_vision())
+
+    async def sweep(self, cameras: dict[str, str]) -> list[Liveness]:
+        """Call each enabled camera (uuid → name) silent for OFFLINE_AFTER_S
+        offline; drop every camera that is no longer enabled, so a disabled
+        camera's last body is not repeated forever."""
+        for camera_id in [c for c in self._cur if c not in cameras]:
+            self.forget(camera_id)
+        now = self._clock()
+        gone: list[Liveness] = []
+        for camera_id, name in cameras.items():
+            if self._online.get(camera_id) is False:
+                continue
+            last = self._seen_ns.get(camera_id)
+            if now - (last if last is not None else self._watch_from_ns) < _OFFLINE_AFTER_NS:
+                continue
+            self._online[camera_id] = False
+            self._since_ns[camera_id] = last
+            self._motion_until.pop(camera_id, None)
+            body = self._cur.setdefault(camera_id, {})
+            body["camera_id"] = camera_id
+            if name:
+                body["camera_name"] = name
+            body.update(_empty_vision())
+            body["zones"] = {z: False for z in body.get("zones", {})}
+            await self._flush(camera_id)
+            gone.append(Liveness(camera_id, False, last))
+        return gone
 
     async def update_parked(self, assignments) -> None:
         """Fold the parked-vehicle join into every camera that views a place.
@@ -216,23 +331,36 @@ class StateSnapshotPublisher:
         if camera_name:
             body["camera_name"] = camera_name
         if band is None:
-            body.pop("light_condition", None)
+            self._light.pop(camera_id, None)
         else:
-            body["light_condition"] = band
+            self._light[camera_id] = band
         await self._flush(camera_id)
 
     def forget(self, camera_id: str) -> None:
         """Camera removed/disabled — drop its state so a later re-add starts
         clean instead of diffing against a stale body."""
-        self._cur.pop(camera_id, None)
-        self._last.pop(camera_id, None)
-        self._motion_until.pop(camera_id, None)
+        for state in (
+            self._cur, self._last, self._motion_until, self._seen_ns,
+            self._online, self._since_ns, self._light,
+        ):
+            state.pop(camera_id, None)
+
+    def _render(self, camera_id: str, body: dict) -> str:
+        out = dict(body)
+        online = self._online.get(camera_id)
+        if online is not None:
+            out["online"] = online
+            out["since"] = _iso(self._since_ns.get(camera_id))
+        # A band read off a picture we no longer get is yesterday's band.
+        if online is not False and camera_id in self._light:
+            out["light_condition"] = self._light[camera_id]
+        return json.dumps(out, sort_keys=True)
 
     async def _flush(self, camera_id: str) -> None:
         body = self._cur.get(camera_id)
         if body is None:
             return
-        payload = json.dumps(body, sort_keys=True)
+        payload = self._render(camera_id, body)
         if self._last.get(camera_id) == payload:
             return  # nothing changed — stay quiet
         self._last[camera_id] = payload
@@ -253,7 +381,7 @@ class StateSnapshotPublisher:
         closes it: the mirror self-corrects within one interval of connecting.
         Bodies are unchanged snapshots, so this is idempotent on the consumer."""
         for camera_id, body in list(self._cur.items()):
-            payload = json.dumps(body, sort_keys=True)
+            payload = self._render(camera_id, body)
             self._last[camera_id] = payload
             try:
                 await self._nc.publish(_SUBJECT.format(camera_id=camera_id), payload.encode())

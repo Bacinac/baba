@@ -9,6 +9,7 @@ quarter of a million lux quantises above the point where dusk is decided.
 
 import asyncio
 import json
+from datetime import UTC, datetime
 
 from baba_event_manager.state_snapshot import StateSnapshotPublisher
 
@@ -77,3 +78,111 @@ def test_a_band_measured_on_a_picture_we_changed_is_not_the_yards_band():
 
     assert asyncio.run(_run(held=False)), "an honest dark reading still switches"
     assert asyncio.run(_run(held=True)) == [], "one taken while we hold the camera does not"
+
+
+class Clock:
+    def __init__(self):
+        self.ns = 1_765_000_000 * 1_000_000_000
+
+    def __call__(self):
+        return self.ns
+
+    def advance(self, s):
+        self.ns += int(s * 1e9)
+
+
+class Track:
+    def __init__(self, class_id=0, motion_state="active"):
+        self.class_id = class_id
+        self.motion_state = motion_state
+
+
+def _frame(pub, tracks=(), zones=None):
+    return asyncio.run(pub.update_vision(
+        "west-uuid", "West", list(tracks), zones or {"p1-uuid": True}, 0,
+        {"ivo-uuid": "Ivo"}, {"ivo-uuid": "face"}, {"ivo-uuid": "2026-12-09T07:00:00+00:00"},
+        lens_obstructed=True,
+    ))
+
+
+def test_a_dead_camera_stops_looking_alive():
+    """West went dark on the morning of 9.12. and kept publishing that
+    morning's `light_condition: normal` — and, without a restart, its occupied
+    zone — through the night. Silence past OFFLINE_AFTER_S says `online:
+    false`, empties every vision field (zones keep their keys, read false) and
+    drops the band read off a picture we no longer get."""
+    from baba_event_manager.state_snapshot import OFFLINE_AFTER_S, Liveness
+
+    nc, clock = Nats(), Clock()
+    pub = StateSnapshotPublisher(nc, clock=clock)
+    asyncio.run(pub.update_light("west-uuid", "West", "normal"))
+    back = _frame(pub, [Track()])
+    assert back == Liveness("west-uuid", True, clock.ns)
+    body = nc.sent[-1][1]
+    assert (body["online"], body["light_condition"], body["zones"]) == (True, "normal", {"p1-uuid": True})
+    last_frame = clock.ns
+
+    clock.advance(OFFLINE_AFTER_S - 1)
+    assert asyncio.run(pub.sweep({"west-uuid": "West"})) == [], "a quiet minute is not a dead camera"
+    clock.advance(1)
+    assert asyncio.run(pub.sweep({"west-uuid": "West"})) == [Liveness("west-uuid", False, last_frame)]
+    body = nc.sent[-1][1]
+    assert body["online"] is False
+    assert body["since"] == datetime.fromtimestamp(last_frame / 1e9, tz=UTC).isoformat()
+    assert "light_condition" not in body
+    assert body["zones"] == {"p1-uuid": False}
+    assert (body["motion"], body["person_count"], body["object_class"]) == (False, 0, "none")
+    assert body["identities"] == body["identity_sources"] == body["identity_since"] == {}
+    assert body["lens_obstructed"] is False
+
+    # Said once: the next sweep and a band change while dark stay off the bus.
+    sent = len(nc.sent)
+    assert asyncio.run(pub.sweep({"west-uuid": "West"})) == []
+    asyncio.run(pub.update_light("west-uuid", "West", "ir"))
+    assert len(nc.sent) == sent
+    asyncio.run(pub.republish_all())
+    assert "light_condition" not in nc.sent[-1][1], "the heartbeat repeats the dark body"
+
+    clock.advance(30)
+    assert _frame(pub) == Liveness("west-uuid", True, clock.ns)
+    body = nc.sent[-1][1]
+    assert (body["online"], body["light_condition"]) == (True, "ir")
+
+
+def test_a_restart_keeps_a_dark_camera_dark_from_its_real_silence():
+    """The last `camera_offline` in Activity is the state across a restart; a
+    camera that went dark while we were down is timed from the ingestor's last
+    minute with frames out, not from our start; one never heard from at all is
+    timed from our start and cannot say since when."""
+    from baba_event_manager.state_snapshot import OFFLINE_AFTER_S
+
+    nc, clock = Nats(), Clock()
+    pub = StateSnapshotPublisher(nc, clock=clock)
+    dark = datetime(2026, 12, 9, 6, 33, 51, tzinfo=UTC)
+    pub.seed("west-uuid", "West", offline_since=dark, last_frame=dark)
+    pub.seed("gate-uuid", "Gate", offline_since=None,
+             last_frame=datetime.fromtimestamp(clock.ns / 1e9 - OFFLINE_AFTER_S, tz=UTC))
+    pub.seed("door-uuid", "Door", offline_since=None, last_frame=None)
+    asyncio.run(pub.update_light("west-uuid", "West", "normal"))
+    west = nc.sent[-1][1]
+    assert (west["online"], west["since"]) == (False, dark.isoformat())
+    assert "light_condition" not in west
+
+    gone = asyncio.run(pub.sweep({"west-uuid": "West", "gate-uuid": "Gate", "door-uuid": "Door"}))
+    assert [(g.camera_id, g.since_ns) for g in gone] == [
+        ("gate-uuid", clock.ns - OFFLINE_AFTER_S * 1_000_000_000)
+    ], "west is already dark; door is still inside its grace"
+    clock.advance(OFFLINE_AFTER_S)
+    gone = asyncio.run(pub.sweep({"west-uuid": "West", "gate-uuid": "Gate", "door-uuid": "Door"}))
+    assert [(g.camera_id, g.since_ns) for g in gone] == [("door-uuid", None)]
+    assert nc.sent[-1][1]["since"] is None
+
+
+def test_a_disabled_camera_is_no_longer_repeated():
+    nc, clock = Nats(), Clock()
+    pub = StateSnapshotPublisher(nc, clock=clock)
+    _frame(pub)
+    asyncio.run(pub.sweep({}))
+    sent = len(nc.sent)
+    asyncio.run(pub.republish_all())
+    assert len(nc.sent) == sent

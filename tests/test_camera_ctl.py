@@ -152,8 +152,12 @@ def test_on_and_off_are_the_field_that_persists(monkeypatch):
     assert sent["body"]["mode"] == 3
     assert sent["body"]["bright"] == 100, "brightness is clamped, not passed through"
     assert sent["body"]["LightingSchedule"] == {
-        "StartHour": 0, "StartMin": 0, "EndHour": 23, "EndMin": 59}, \
+        "StartHour": 12, "StartMin": 0, "EndHour": 11, "EndMin": 59}, \
         "arming opens the device's own timer all the way — the mode is the switch"
+    sched = sent["body"]["LightingSchedule"]
+    gap = (sched["EndHour"] * 60 + sched["EndMin"]) % (24 * 60)
+    assert 9 * 60 <= gap <= 15 * 60, \
+        "the one minute the device timer cannot cover must fall in daylight, never at night"
 
 
 def test_the_login_is_found_in_the_query_string_too():

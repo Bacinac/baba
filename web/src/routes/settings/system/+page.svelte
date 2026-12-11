@@ -211,16 +211,36 @@
 
 <div class="space-y-6">
 
-  <!-- The host's watchdog and DR backup (GET /system/health). Never green by
-       default: no report reads as "not installed" / "no backup yet". -->
+  <!-- Cameras without a picture, the host's watchdog and DR backup (GET
+       /system/health). Never green by default: no report reads as "not
+       installed" / "no backup yet". -->
   {#if health?.watchdog && health.backup}
     {@const wd = health.watchdog}
     {@const bk = health.backup}
+    {@const dark = health.cameras.filter((c) => !c.online)}
     <section class="rounded-lg border border-baba-border bg-baba-panel">
       <header class="border-b border-baba-border px-4 py-2">
         <h3 class="text-m font-medium">{t("system_health_section")}</h3>
       </header>
       <dl class="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 p-4 text-m">
+        <dt class="text-baba-text-muted">{t("system_health_cameras")}</dt>
+        <dd>
+          {#if dark.length === 0}
+            <span class="text-emerald-400">●</span> {t("system_health_cameras_ok")}
+          {:else}
+            <ul class="space-y-1">
+              {#each dark as c (c.id)}
+                <li class="text-red-400">
+                  ⚠ <span class="font-medium">{c.name}</span>
+                  · {c.since
+                    ? t("system_health_camera_offline", { at: dt.short(c.since) })
+                    : t("system_health_camera_offline_unknown")}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </dd>
+
         <dt class="text-baba-text-muted">{t("system_health_watchdog")}</dt>
         <dd>
           {#if wd.state === "ok"}

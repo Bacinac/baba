@@ -62,7 +62,7 @@ from baba_event_manager.live_identity import LiveIdentityMatcher
 from baba_event_manager.naming import Naming, name_track, reference_kind_for_class
 from baba_event_manager.presence import PresenceRegistry
 from baba_event_manager.snapshot import SnapshotBaker
-from baba_event_manager.state_snapshot import StateSnapshotPublisher
+from baba_event_manager.state_snapshot import Liveness, StateSnapshotPublisher
 from baba_event_manager.thumbs import ThumbnailCapture
 
 if TYPE_CHECKING:
@@ -311,6 +311,7 @@ class EventManager:
         # Seed scene state now the publisher exists — the listener's
         # on_connect reconcile ran before NATS was up.
         async with self._pool.acquire() as _c:
+            await self._seed_liveness(_c)
             await self._refresh_scene_regions(_c)
             await self._refresh_light_conditions(_c)
         decoder = msgspec.msgpack.Decoder(_TracksMessage)
@@ -367,6 +368,7 @@ class EventManager:
             self._state_heartbeat_loop(),
             name="event-manager-state-heartbeat",
         )
+        liveness = spawn(self._liveness_loop(), name="event-manager-liveness")
 
         # Independent health touch — fires while the asyncio loop is
         # responsive even if no tracks are coming in (legitimate quiet
@@ -388,6 +390,7 @@ class EventManager:
             heatmap_flush,
             resweep,
             heartbeat,
+            liveness,
             telemetry_retention,
             telemetry_watch,
             tick,
@@ -1077,7 +1080,7 @@ class EventManager:
         identities, identity_sources, identity_since = await self._people_on_screen(
             msg.camera_id, info.id, live_person_ids
         )
-        await self._snapshot.update_vision(
+        back = await self._snapshot.update_vision(
             str(info.id),
             info.name,
             real_tracks,
@@ -1090,7 +1093,77 @@ class EventManager:
             object_identity_kinds,
             lens_obstructed=bool(msg.lens_obstructions),
         )
+        if back is not None:
+            await self._note_liveness(back)
         await self._note_lens(info.id, msg)
+
+    async def _seed_liveness(self, c) -> None:
+        """Hand the snapshot what a restart cannot see: a `camera_offline`
+        still standing in Activity, and the ingestor's last minute with frames
+        out, so a camera that went dark while we were down is called offline
+        from its real silence rather than from our start."""
+        assert self._snapshot is not None
+        for row in await c.fetch(
+            """
+            SELECT c.id, c.name, ev.kind AS changed_to, ev.at AS changed_at,
+                   (SELECT t.at FROM camera_telemetry t
+                     WHERE t.camera_slug = c.slug AND t.source = 'ingestor'
+                       AND (t.payload->>'frames_out')::int > 0
+                     ORDER BY t.at DESC LIMIT 1) AS last_frame
+              FROM cameras c
+              LEFT JOIN LATERAL (
+                    SELECT e.kind, e.at FROM events e
+                     WHERE e.camera_id = c.id
+                       AND e.kind IN ('camera_offline', 'camera_online')
+                     ORDER BY e.at DESC LIMIT 1) ev ON true
+             WHERE c.enabled
+            """
+        ):
+            self._snapshot.seed(
+                str(row["id"]),
+                row["name"],
+                offline_since=row["changed_at"] if row["changed_to"] == "camera_offline" else None,
+                last_frame=row["last_frame"],
+            )
+
+    async def _liveness_loop(self) -> None:
+        """Call a camera that stopped delivering frames offline. Fifteen
+        seconds is fine grain against the five-minute silence that decides."""
+        assert self._pool is not None and self._snapshot is not None
+        while not self._stop.is_set():
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._stop.wait(), timeout=15)
+            if self._stop.is_set():
+                break
+            try:
+                rows = await self._pool.fetch("SELECT id, name FROM cameras WHERE enabled")
+                for gone in await self._snapshot.sweep({str(r["id"]): r["name"] for r in rows}):
+                    await self._note_liveness(gone)
+            except Exception:
+                log.exception("liveness sweep failed; will retry next interval")
+
+    async def _note_liveness(self, change: Liveness) -> None:
+        """`camera_offline` / `camera_online` in Activity, once per change. An
+        offline is dated to the last frame before the silence. As with the
+        lens, the last written event is the state across restarts."""
+        kind = "camera_online" if change.online else "camera_offline"
+        since = change.since_ns if change.since_ns is not None else time.time_ns()
+        status = await self._pool.execute(
+            """
+            INSERT INTO events (camera_id, kind, at, payload)
+            SELECT $1, $2, $3, $4::jsonb
+             WHERE COALESCE((SELECT e.kind FROM events e
+                              WHERE e.camera_id = $1
+                                AND e.kind IN ('camera_offline', 'camera_online')
+                              ORDER BY e.at DESC LIMIT 1), 'camera_online') <> $2
+            """,
+            UUID(change.camera_id),
+            kind,
+            datetime.fromtimestamp(since / 1e9, tz=UTC),
+            "{}",
+        )
+        if status == "INSERT 0 1":
+            log.warning("camera=%s %s since=%s", change.camera_id, kind, change.since_ns)
 
     async def _note_lens(self, camera_id: UUID, msg: _TracksMessage) -> None:
         """`lens_obstructed` / `lens_cleared` in Activity, once per change.
@@ -1398,7 +1471,7 @@ class EventManager:
                 f"""
                 UPDATE tracks t
                 SET global_id = b.named_gid,
-                    identity_source = 'body',
+                    identity_source = 'face',
                     -- This is a FACE match to curated evidence (references /
                     -- canonical), the strongest kind — so mark it face_verified
                     -- like finalize does. Without this a late face link named
