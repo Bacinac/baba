@@ -9,13 +9,15 @@ muxer made up, which is the same burst, not a clock going back.
 
 import asyncio
 import logging
+import subprocess
 import time
 from datetime import UTC
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from baba_recorder.config import CameraSpec, RecorderConfig
-from baba_recorder.worker import CameraRecorder
+from baba_recorder.worker import _REPAIR_TS, CameraRecorder
 
 
 def _dts(previous: int, current: int) -> str:
@@ -102,3 +104,21 @@ def test_a_first_packet_that_is_not_the_wall_clock_is_said_and_not_used(caplog):
     assert worker._first_frame_at == {}
     assert [r.levelno for r in caplog.records] == [logging.ERROR]
     assert "is not the wall clock" in caplog.text
+
+
+@pytest.mark.parametrize("unstamped", ["NOPTS", "0"])
+def test_a_first_packet_without_the_wall_clock_is_put_just_ahead_of_the_next(tmp_path, unstamped):
+    """ffmpeg itself runs the recorder's timestamp repair over a stream whose
+    first packet missed the wall-clock stamp, as a real camera's does."""
+    quiet = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error"]
+    source = tmp_path / "source.mkv"
+    subprocess.run([*quiet, "-f", "lavfi", "-i", "testsrc=size=16x16:rate=25", "-frames:v", "4",
+                    "-c:v", "mjpeg", str(source)], check=True, timeout=60)
+    epoch_ms = 1_796_990_000_000
+    broken = rf"setts=ts=if(eq(N\,0)\,{unstamped}\,PTS+{epoch_ms})"
+    out = subprocess.run(
+        [*quiet, "-i", str(source), "-c", "copy", "-bsf:v", f"{broken},{_REPAIR_TS}", "-f", "framecrc", "-"],
+        capture_output=True, text=True, check=True, timeout=60,
+    ).stdout
+    stamps = [tuple(int(v) for v in ln.split(",")[1:3]) for ln in out.splitlines() if not ln.startswith("#")]
+    assert stamps == [(epoch_ms + ms, epoch_ms + ms) for ms in (39, 40, 80, 120)]

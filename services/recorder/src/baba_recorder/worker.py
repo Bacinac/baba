@@ -22,6 +22,16 @@ from baba_recorder.config import CameraSpec, RecorderConfig
 
 log = logging.getLogger(__name__)
 
+# A session's first packet can leave the parser without the wall-clock stamp:
+# with no PTS (the muxer warns it "will stop working"), or with neither
+# timestamp, which ffmpeg 6.1 then counts from zero. A first packet at zero
+# ahead of wall-clock ones made the mp4 muxer squeeze the whole first segment
+# into a tenth of a second (seen 11.12 on every camera). Such a packet is put
+# one tick ahead of the packet after it, which arrived within a frame of it.
+_WALL_DTS = r"if(lt(DTS*TB\,1e9)\,NEXT_DTS-1\,DTS)"
+_REPAIR_TS = rf"setts=pts=if(lt(PTS*TB\,1e9)\,{_WALL_DTS}\,PTS):dts={_WALL_DTS}"
+
+
 # Match the strftime pattern we hand to ffmpeg: 2026-05-14_14-30-00.mp4
 _SEGMENT_FILE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})\.mp4$")
 # Wall-clock stamping (see the ffmpeg command) gives frames that arrive in one
@@ -314,11 +324,8 @@ class CameraRecorder:
             "-c",
             "copy",
             "-an",  # drop audio for now
-            # The parser can hand a session's first frame over with a DTS and
-            # no PTS, which the muxer warns "will stop working". The wall clock
-            # stamps every frame pts = dts anyway.
             "-bsf:v",
-            r"setts=pts=if(eq(PTS\,NOPTS)\,DTS\,PTS):dts=DTS",
+            _REPAIR_TS,
             "-f",
             "segment",
             "-segment_time",
