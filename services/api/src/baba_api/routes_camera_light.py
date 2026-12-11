@@ -31,6 +31,7 @@ from baba_api.camera_ctl import (
     has_no_light,
     note_armed_mode,
     set_light,
+    site_of,
 )
 
 log = logging.getLogger(__name__)
@@ -131,6 +132,7 @@ async def write_camera_light(
             on=body.on,
             bright=body.bright,
             armed_mode=armed_mode,
+            site=await site_of(pool),
         )
     except Exception as e:
         raise _light_error(slug, e, started) from e

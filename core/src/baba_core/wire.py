@@ -55,10 +55,10 @@ class FrameMessage(msgspec.Struct, frozen=True):
     shm ring (baba_core.frame_ring); consumers fetch by sequence number,
     so this message is pure metadata.
 
-    `timestamp_ns` is publish wall-clock — useful for ordering and
-    stale-frame drops. `pts_ns` is the source decoder's presentation
-    timestamp, propagated end-to-end; 0 when the source has no PTS.
-    Width/height stay in the message so a consumer that hasn't attached
+    `timestamp_ns` is the wall clock (ns since epoch) at which the
+    frame's packet reached this host, the clock recordings are indexed
+    by; it is older than the publish moment by the decode latency.
+    `pts_ns` carries the same value. Width/height stay in the message so a consumer that hasn't attached
     to the ring yet can sanity-check without touching shm."""
 
     camera_id: str
@@ -200,6 +200,7 @@ class DroppedWindowStats(msgspec.Struct, frozen=True):
 
     conf: int = 0
     size: int = 0
+    oversize: int = 0
     disabled: int = 0
 
 
@@ -302,3 +303,8 @@ class TracksMessage(msgspec.Struct, frozen=True):
     # Its detections are withheld from `tracks`; this is what is left to say
     # about it. Empty = the lens is clear.
     lens_obstructions: list[list[float]] = []
+    # Whether the camera still looks where it has looked before (the tracker's
+    # camera_view.py). None = no verdict (nothing learned yet, the reference
+    # bank unreachable, or turned away on purpose): a consumer keeps what it
+    # had. 0 = it does. Otherwise the wall-clock ns since which it does not.
+    view_moved_ns: int | None = None

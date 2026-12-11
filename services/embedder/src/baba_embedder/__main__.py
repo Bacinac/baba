@@ -445,6 +445,14 @@ class Embedder:
         for t in wire.tracks:
             if t.confidence < MIN_CONFIDENCE:
                 continue
+            # A coasting track repeats its last detection on a predicted box,
+            # so its crop is whatever now stands where the subject was: ten
+            # samples of an empty terrace, each at the departed person's
+            # confidence, and 8% of all samples. A hold stays: it is one
+            # sample per parked refresh, of a seat the anchor says is still
+            # occupied, and the live face read may name who sits there.
+            if not t.held and (t.last_matched_ns or wire.timestamp_ns) != wire.timestamp_ns:
+                continue
             key = (wire.camera_id, t.track_id)
             d = self._debounce.get(key)
             if d is None:

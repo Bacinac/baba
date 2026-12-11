@@ -74,11 +74,9 @@ log = logging.getLogger("baba.event-manager")
 
 SUBJECT_TRACKS_IN = "baba.tracks.*"
 
-# Embedder writes samples with `captured_at = now()` (DB clock), while the
-# event-manager derives a track's [started_at, ended_at] from observed
-# `timestamp_ns` (wall clock from the tracker). The two clocks agree but
-# samples can land just after the observation that triggered them — pad
-# the claim window so we don't miss the trailing few.
+# A sample's `captured_at` and a track's [started_at, ended_at] both come from
+# frame time, but a sample can belong to a frame just past the observation
+# that closed the track — pad the claim window so the trailing few are kept.
 _CLAIM_WINDOW_SLACK = timedelta(seconds=2)
 
 # How far a track's start may be back-dated to the tracker's first sighting of
@@ -118,6 +116,40 @@ def came_to_rest(
         and cur_state in ("stationary", "parked")
         and not at_frame_edge
     )
+
+
+def _travel_px(rec: TrackState) -> float:
+    dx = rec.max_cx - rec.min_cx
+    dy = rec.max_cy - rec.min_cy
+    return (dx * dx + dy * dy) ** 0.5
+
+
+def _travel_ratio(rec: TrackState) -> float:
+    """How far the bbox centre travelled, in units of the object's own size."""
+    # Normalise by the object's bbox diagonal, NOT the frame edge. Frame-
+    # fraction is resolution-dependent the wrong way: on a 320px downscaled
+    # cam (shed/backyard) a parked car's ~25px bbox jitter is ~8% of the
+    # frame (> any sane frame threshold → never suppressed → endless clips),
+    # yet it's a small fraction of the car. Object-relative travel is
+    # resolution- AND distance-independent: parked car ≈ 0.1-0.3× its size,
+    # a car that drives through moves many car-lengths.
+    bw = rec.last_bbox[2] - rec.last_bbox[0]
+    bh = rec.last_bbox[3] - rec.last_bbox[1]
+    return _travel_px(rec) / max(1.0, (bw * bw + bh * bh) ** 0.5)
+
+
+def _left_rest(
+    rest: tuple[float, float, float, float] | None,
+    bbox: tuple[float, float, float, float],
+    ratio: float,
+) -> bool:
+    """Whether a box has moved off the one it rested in by `ratio` of its size."""
+    if rest is None:
+        return True
+    dx = (bbox[0] + bbox[2]) / 2.0 - (rest[0] + rest[2]) / 2.0
+    dy = (bbox[1] + bbox[3]) / 2.0 - (rest[1] + rest[3]) / 2.0
+    diag = ((rest[2] - rest[0]) ** 2 + (rest[3] - rest[1]) ** 2) ** 0.5
+    return (dx * dx + dy * dy) ** 0.5 >= ratio * max(1.0, diag)
 
 
 def _note_observation(rec: TrackState, msg: _TracksMessage, t: TrackWire) -> None:
@@ -216,8 +248,13 @@ class EventManager:
         self._stats = StatsCollector(service="event-manager")
         # state[camera_slug][local_track_id] = TrackState
         self._state: dict[str, dict[int, TrackState]] = {}
+        # Per camera: its newest frame's time and the monotonic instant that
+        # frame's message arrived here. Frame time trails the wall clock by the
+        # decode latency, so a track's age is told on the camera's own clock.
+        self._frame_clock: dict[str, tuple[int, int]] = {}
         self._state_lock = asyncio.Lock()
         self._lens_state: dict[str, bool] = {}
+        self._view_state: dict[str, bool] = {}
         self._finalizations = FinalizationQueue(self._stats)
         self._notification_tasks = TaskOwner("event-manager-config", log)
         self._pool: asyncpg.Pool | None = None
@@ -629,6 +666,7 @@ class EventManager:
         pending: list[TrackEvent] = []
         async with self._state_lock:
             cam = self._state.setdefault(msg.camera_id, {})
+            self._frame_clock[msg.camera_id] = (msg.timestamp_ns, time.monotonic_ns())
             # Zero-guard in case an upstream service forgot to forward frame
             # dims: zone evaluation is skipped rather than dividing by zero
             # and calling every track "outside everything".
@@ -650,6 +688,7 @@ class EventManager:
                     and (t.motion_state or "active") == "active"
                 ):
                     departed_motion = rec.last_motion_state
+                    departed_from = rec.rest_bbox or rec.last_bbox
                     cam.pop(t.track_id, None)
                     rec = None
                     parked_closed = False
@@ -661,6 +700,7 @@ class EventManager:
                     rec = cam[t.track_id] = self._open_record(msg, t)
                     if departed_motion is not None:
                         rec.last_motion_state = departed_motion
+                        rec.rest_bbox = departed_from
                 else:
                     _note_observation(rec, msg, t)
                 if has_dims:
@@ -848,6 +888,14 @@ class EventManager:
         a parked car (the tracker's centroid jitter eventually trips the zone
         boundary on long-stay cars in any non-trivial zone).
         """
+        # A hold wire is the appearance anchor repeating a spot, not a
+        # detection, and it always says `parked`. The anchor arms on anyone who
+        # walked in, so a person leaving through the door left a hold on their
+        # exit box for the ten seconds it takes to read the spot as empty, and
+        # each one filed an object_parked on an empty terrace: 136 of the
+        # patio's 503 in a week.
+        if t.held:
+            return
         cur_motion = t.motion_state or "active"
         if cur_motion == "active" or t.ever_moved:
             rec.ever_active = True
@@ -872,16 +920,39 @@ class EventManager:
         # BORN parked (a static-clutter phantom, an IR re-birth) is one: without
         # this gate each such birth filed an object_parked — 1.1k a week became
         # 33k from 17.08.2026.
-        rest = rec.ever_active and came_to_rest(
-            rec.last_motion_state, cur_motion, at_frame_edge, rec.parked_emitted
+        #
+        # And it has to be THIS record that moved, by the measure that calls a
+        # finished track static. Every newborn is `active` for its first
+        # seconds and a respawn inherits `ever_moved` from the car that drove
+        # in hours ago, so `ever_active` alone let each re-detection of a
+        # standing car file an arrival: 311 vehicle object_parked in a week
+        # against 9 real arrivals, 121 of them one neighbour's car behind the
+        # gate camera's fence whose box flips between two shapes.
+        rest = (
+            rec.ever_active
+            and _travel_ratio(rec) >= self._config.static_move_ratio
+            and came_to_rest(
+                rec.last_motion_state, cur_motion, at_frame_edge, rec.parked_emitted
+            )
         )
+        bbox = (t.x1, t.y1, t.x2, t.y2)
         if cur_motion in ("stationary", "parked"):
             rec.came_to_rest = True
-        if cur_motion == "active":
-            rec.parked_emitted = False
+            rec.rest_bbox = bbox
+            if rec.unpark_pending:
+                # Back at rest without having left the spot: a box that
+                # flipped, not a departure and not a second arrival.
+                rec.unpark_pending = False
+                rec.last_motion_state = cur_motion
+                return
+        elif rec.unpark_pending:
+            if _left_rest(rec.rest_bbox, bbox, self._config.static_move_ratio):
+                rec.unpark_pending = False
+                rec.parked_emitted = False
+                pending.append(TrackEvent("object_unparked", t.track_id, rec.db_track_id, t.class_id, t.class_name, bbox))
+            return
         if cur_motion == rec.last_motion_state and not rest:
             return
-        bbox = (t.x1, t.y1, t.x2, t.y2)
         if rest:
             rec.parked_emitted = True
             pending.append(TrackEvent("object_parked", t.track_id, rec.db_track_id, t.class_id, t.class_name, bbox))
@@ -901,7 +972,15 @@ class EventManager:
             if rec.ever_active and t.class_id in VEHICLE_GROUP:
                 rec.park_finalize_due = True
         elif rec.last_motion_state in ("stationary", "parked") and cur_motion == "active":
-            pending.append(TrackEvent("object_unparked", t.track_id, rec.db_track_id, t.class_id, t.class_name, bbox))
+            # Reported once the subject is out of the box it rested in, by the
+            # measure that let it park. The state alone flips with the box: one
+            # neighbour's car behind a fence filed 51 departures in a week, and
+            # the departure tile opens on the camera's last one.
+            if _left_rest(rec.rest_bbox, bbox, self._config.static_move_ratio):
+                rec.parked_emitted = False
+                pending.append(TrackEvent("object_unparked", t.track_id, rec.db_track_id, t.class_id, t.class_name, bbox))
+            else:
+                rec.unpark_pending = True
         rec.last_motion_state = cur_motion
 
     def _admitting_zones(
@@ -1092,20 +1171,23 @@ class EventManager:
             object_identities,
             object_identity_kinds,
             lens_obstructed=bool(msg.lens_obstructions),
+            view_moved_ns=msg.view_moved_ns,
         )
         if back is not None:
             await self._note_liveness(back)
         await self._note_lens(info.id, msg)
+        await self._note_view(info.id, msg)
 
     async def _seed_liveness(self, c) -> None:
-        """Hand the snapshot what a restart cannot see: a `camera_offline`
-        still standing in Activity, and the ingestor's last minute with frames
-        out, so a camera that went dark while we were down is called offline
-        from its real silence rather than from our start."""
+        """Hand the snapshot what a restart cannot see: a `camera_offline` or a
+        `camera_moved` still standing in Activity, and the ingestor's last
+        minute with frames out, so a camera that went dark while we were down
+        is called offline from its real silence rather than from our start."""
         assert self._snapshot is not None
         for row in await c.fetch(
             """
             SELECT c.id, c.name, ev.kind AS changed_to, ev.at AS changed_at,
+                   mv.kind AS view, mv.at AS view_at,
                    (SELECT t.at FROM camera_telemetry t
                      WHERE t.camera_slug = c.slug AND t.source = 'ingestor'
                        AND (t.payload->>'frames_out')::int > 0
@@ -1116,6 +1198,11 @@ class EventManager:
                      WHERE e.camera_id = c.id
                        AND e.kind IN ('camera_offline', 'camera_online')
                      ORDER BY e.at DESC LIMIT 1) ev ON true
+              LEFT JOIN LATERAL (
+                    SELECT e.kind, e.at FROM events e
+                     WHERE e.camera_id = c.id
+                       AND e.kind IN ('camera_moved', 'camera_returned')
+                     ORDER BY e.at DESC LIMIT 1) mv ON true
              WHERE c.enabled
             """
         ):
@@ -1124,6 +1211,7 @@ class EventManager:
                 row["name"],
                 offline_since=row["changed_at"] if row["changed_to"] == "camera_offline" else None,
                 last_frame=row["last_frame"],
+                moved_since=row["view_at"] if row["view"] == "camera_moved" else None,
             )
 
     async def _liveness_loop(self) -> None:
@@ -1191,6 +1279,33 @@ class EventManager:
         )
         if status == "INSERT 0 1":
             log.warning("camera=%s %s boxes=%s", msg.camera_id, kind, msg.lens_obstructions)
+
+    async def _note_view(self, camera_id: UUID, msg: _TracksMessage) -> None:
+        """`camera_moved` / `camera_returned` in Activity, once per change. A
+        move is dated to when the view left, which the tracker only calls
+        after it stayed away. The tracker saying nothing changes nothing."""
+        if msg.view_moved_ns is None:
+            return
+        now = bool(msg.view_moved_ns)
+        if self._view_state.get(msg.camera_id) == now:
+            return
+        self._view_state[msg.camera_id] = now
+        kind = "camera_moved" if now else "camera_returned"
+        status = await self._pool.execute(
+            """
+            INSERT INTO events (camera_id, kind, at, payload)
+            SELECT $1, $2, $3, '{}'::jsonb
+             WHERE COALESCE((SELECT e.kind FROM events e
+                              WHERE e.camera_id = $1
+                                AND e.kind IN ('camera_moved', 'camera_returned')
+                              ORDER BY e.at DESC LIMIT 1), 'camera_returned') <> $2
+            """,
+            camera_id,
+            kind,
+            datetime.fromtimestamp((msg.view_moved_ns or msg.timestamp_ns) / 1e9, tz=UTC),
+        )
+        if status == "INSERT 0 1":
+            log.warning("camera=%s %s", msg.camera_id, kind)
 
     async def _people_on_screen(
         self, slug: str, camera_id: UUID, track_ids: list[int]
@@ -1745,10 +1860,20 @@ class EventManager:
             await self._sweep_once()
 
     async def _sweep_once(self) -> None:
-        now_ns = time.time_ns()
+        mono_ns = time.monotonic_ns()
         timeout_ns = self._config.track_timeout_ms * 1_000_000
         async with self._state_lock:
             for camera, tracks in self._state.items():
+                if not tracks:
+                    continue
+                # Where the camera's frame clock stands now: its newest frame
+                # plus the time gone since. A camera that fell silent thus
+                # still ages its tracks. State that arrived without a frame
+                # (restored) starts the clock at its newest track.
+                frame_ns, at_mono_ns = self._frame_clock.setdefault(
+                    camera, (max(rec.last_seen_ns for rec in tracks.values()), mono_ns)
+                )
+                now_ns = frame_ns + (mono_ns - at_mono_ns)
                 for local_id, rec in list(tracks.items()):
                     if now_ns - rec.last_seen_ns > timeout_ns:
                         if not rec.parked_finalized:
@@ -1845,9 +1970,7 @@ class EventManager:
             rec.class_name = rec.class_names.get(best_id, rec.class_name)
         is_person = (rec.class_name or "").lower() == "person"
 
-        dx = rec.max_cx - rec.min_cx
-        dy = rec.max_cy - rec.min_cy
-        movement_px = (dx * dx + dy * dy) ** 0.5
+        movement_px = _travel_px(rec)
         hidden_by = self._zone_verdict(
             cam_slug, local_tid, rec, is_person, lifetime_ms
         ) or self._static_verdict(cam_slug, local_tid, rec, is_person, lifetime_ms, movement_px)
@@ -1920,17 +2043,7 @@ class EventManager:
         """How far did the bbox centre travel relative to the OBJECT'S OWN
         size? A parked car has near-zero displacement and would otherwise spawn
         a track and a clip every time the tracker drops and reacquires it."""
-        # Normalise by the object's bbox diagonal, NOT the frame edge. Frame-
-        # fraction is resolution-dependent the wrong way: on a 320px downscaled
-        # cam (shed/backyard) a parked car's ~25px bbox jitter is ~8% of the
-        # frame (> any sane frame threshold → never suppressed → endless clips),
-        # yet it's a small fraction of the car. Object-relative travel is
-        # resolution- AND distance-independent: parked car ≈ 0.1-0.3× its size,
-        # a car that drives through moves many car-lengths.
-        bw = rec.last_bbox[2] - rec.last_bbox[0]
-        bh = rec.last_bbox[3] - rec.last_bbox[1]
-        obj_diag = (bw * bw + bh * bh) ** 0.5
-        movement_ratio = movement_px / max(1.0, obj_diag)
+        movement_ratio = _travel_ratio(rec)
         # People are exempt. A person who sits down scores the same 0.1-0.3 as
         # a parked car (measured on the patio: ratio 0.12 over a 472px
         # diagonal), so applying this to `person` discards exactly the subject
@@ -1944,15 +2057,13 @@ class EventManager:
             return None
         log.info(
             "suppressed static cam=%s tid=%s class=%s lifetime=%dms "
-            "move=%.1fpx ratio=%.2f (obj_diag=%.0fpx) — recorded, "
-            "hidden from the timeline",
+            "move=%.1fpx ratio=%.2f — recorded, hidden from the timeline",
             cam_slug,
             local_tid,
             rec.class_name,
             lifetime_ms,
             movement_px,
             movement_ratio,
-            obj_diag,
         )
         return "static"
 

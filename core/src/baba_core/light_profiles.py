@@ -5,7 +5,7 @@ The correlation table (`camera_setting_profiles`, migration 052) maps
 
     {"stillness_ratio": 0.15,
      "rules": {"person": {"min_confidence": 0.4, "enabled": true,
-                          "min_box_pct": 0.0}, ...}}
+                          "min_box_pct": 0.0, "max_box_pct": 0.0}, ...}}
 
 Filling is INCIDENT-DRIVEN: a profile row is written only when someone
 made a real tuning decision under those conditions — an AI-suggested
@@ -75,7 +75,7 @@ async def snapshot_live(conn, camera_id) -> dict[str, Any]:
     )
     stillness = cam["stillness_ratio"] if cam is not None else None
     rows = await conn.fetch(
-        "SELECT class_name, min_confidence, enabled, min_box_pct "
+        "SELECT class_name, min_confidence, enabled, min_box_pct, max_box_pct "
         "FROM camera_detection_rules WHERE camera_id = $1",
         camera_id,
     )
@@ -90,6 +90,9 @@ async def snapshot_live(conn, camera_id) -> dict[str, Any]:
                 "enabled": r["enabled"],
                 "min_box_pct": (
                     float(r["min_box_pct"]) if r["min_box_pct"] is not None else None
+                ),
+                "max_box_pct": (
+                    float(r["max_box_pct"]) if r["max_box_pct"] is not None else None
                 ),
             }
             for r in rows
@@ -154,18 +157,20 @@ async def apply_settings(conn, camera_id, settings: dict[str, Any]) -> None:
         await conn.execute(
             """
             INSERT INTO camera_detection_rules
-                (camera_id, class_name, min_confidence, enabled, min_box_pct)
-            VALUES ($1, $2, $3, $4, $5)
+                (camera_id, class_name, min_confidence, enabled, min_box_pct, max_box_pct)
+            VALUES ($1, $2, $3, $4, $5, $6)
             ON CONFLICT (camera_id, class_name) DO UPDATE
             SET min_confidence = EXCLUDED.min_confidence,
                 enabled        = EXCLUDED.enabled,
-                min_box_pct    = EXCLUDED.min_box_pct
+                min_box_pct    = EXCLUDED.min_box_pct,
+                max_box_pct    = EXCLUDED.max_box_pct
             """,
             camera_id,
             cls,
             r.get("min_confidence"),
             r.get("enabled"),
             r.get("min_box_pct"),
+            r.get("max_box_pct"),
         )
 
 

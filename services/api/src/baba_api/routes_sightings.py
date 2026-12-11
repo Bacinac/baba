@@ -651,14 +651,17 @@ async def _walk_to_drive_off(
         # parked car's track starts when it arrived: measured, one departure
         # inherited a track running 03:30 to 17:25 and the tile became 13.9
         # hours, sorted to half past three in the morning, and played four
-        # minutes of an empty carport. `object_unparked` is the moment itself.
+        # minutes of an empty carport. `object_unparked` is the moment itself,
+        # and only a vehicle's: a person who stood by the car and walked on
+        # files one too, later than the car's.
         unparked = await pool.fetchval(
             """
             SELECT max(at) FROM events
              WHERE camera_id = $1 AND kind = 'object_unparked'
+               AND payload->>'class_name' = ANY($4::text[])
                AND at <= $2 AND at > $2::timestamptz - $3::interval
             """,
-            r["camera_id"], closes, _WALK_HORIZON,
+            r["camera_id"], closes, _WALK_HORIZON, sorted(VEHICLE_CLASSES),
         )
         opens = unparked or (closes - _DRIVE_OFF_FALLBACK)
         walk = await pool.fetch(

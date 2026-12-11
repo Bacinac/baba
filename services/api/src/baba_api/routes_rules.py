@@ -44,6 +44,8 @@ _KNOWN_KINDS = {
     "lens_cleared",
     "camera_offline",
     "camera_online",
+    "camera_moved",
+    "camera_returned",
 }
 
 

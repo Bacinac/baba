@@ -28,6 +28,7 @@ class ClassRule:
     enabled: bool | None
     min_confidence: float | None
     min_box_pct: float | None
+    max_box_pct: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +39,7 @@ class Effective:
     enabled: bool
     min_confidence: float
     min_box_pct: float
+    max_box_pct: float
     # "unconfigured" — the global table is empty, so nothing is filtered yet.
     # "global"       — the global row applies as-is.
     # "override"     — a per-camera row changes it.
@@ -60,18 +62,21 @@ def resolve(
     anything is saved the table is non-empty and allowlist semantics apply.
     """
     if not any_global_rules:
-        return Effective(True, 0.0, 0.0, "unconfigured")
+        return Effective(True, 0.0, 0.0, 0.0, "unconfigured")
     if global_rule is None:
-        return Effective(False, 1.0, 0.0, "not-allowed")
+        return Effective(False, 1.0, 0.0, 0.0, "not-allowed")
     enabled = bool(global_rule.enabled)
     min_conf = float(global_rule.min_confidence or 0.0)
     min_box = float(global_rule.min_box_pct or 0.0)
+    max_box = float(global_rule.max_box_pct or 0.0)
     if camera_rule is None:
-        return Effective(enabled, min_conf, min_box, "global")
+        return Effective(enabled, min_conf, min_box, max_box, "global")
     if camera_rule.enabled is not None:
         enabled = camera_rule.enabled
     if camera_rule.min_confidence is not None:
         min_conf = float(camera_rule.min_confidence)
     if camera_rule.min_box_pct is not None:
         min_box = float(camera_rule.min_box_pct)
-    return Effective(enabled, min_conf, min_box, "override")
+    if camera_rule.max_box_pct is not None:
+        max_box = float(camera_rule.max_box_pct)
+    return Effective(enabled, min_conf, min_box, max_box, "override")

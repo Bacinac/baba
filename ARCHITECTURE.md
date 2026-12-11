@@ -123,11 +123,44 @@ the API at start and recorded in `schema_versions`.
     the body. `since` is when the current `online` value began: the first
     frame back, or the last frame before the silence (`null` when none was
     seen). Until the event-manager knows, for at most five minutes after it
-    starts, `online` is absent and the mirror keeps what it had.
+    starts, `online` is absent and the mirror keeps what it had. DIDA turns
+    `online` into the reachability of that one camera's device: `false` takes
+    it down, and only `true` brings it back. A snapshot without `online`
+    leaves a camera last called offline down and any other camera up. When
+    the whole install falls silent for 150 s, DIDA takes all its cameras down
+    itself, and the first snapshot afterwards restores each one by this rule.
   - `baba.health` carries `cameras`, each enabled camera with `online` and
     `since` on the same clock; a camera without a picture makes `ok` false.
     The changes themselves are `camera_offline` and `camera_online` in
     Activity and on `baba.events.<camera uuid>`.
+  - `moved` on `baba.state.<camera uuid>` says the camera no longer looks
+    where it has looked before, and `moved_since` since when; both are absent
+    until the tracker has a verdict, and both hold through an offline spell.
+    `baba.health` carries the same pair per camera, and a moved camera makes
+    `ok` false. The changes are `camera_moved` and `camera_returned` in
+    Activity. The tracker decides it on the CPU from one small luma picture
+    every ten seconds, compared cell by cell with the views that camera has
+    learned (`camera_view_refs`): for a day from its first reference a camera
+    learns every look that holds, after that a view that agrees with none of
+    them for ten minutes is a moved camera. A move BABA ordered itself
+    (`cameras.ptz_away_since`) is never judged, and a newly saved home
+    (`cameras.ptz_home_set_at`) starts the learning again.
+- **Camera motors (PTZ).** An administrator turns a camera from its live
+  view; the API (`baba_api/camera_ptz.py`, routes under `/cameras/{id}/ptz`)
+  is the only thing that orders a motor. What a camera can do (pan and tilt,
+  zoom, presets, auto-tracking of its own) is read off the device, and a
+  camera without a motor answers 404, apart from one that did not answer
+  (502). A camera has one **home** position, the one its zones and regions are
+  drawn for: saving it writes a preset and the guard position on the device
+  and `cameras.ptz_home_preset` / `ptz_home_set_at` here. A move ordered from
+  BABA sets `cameras.ptz_away_since` before the motor turns, and it returns to
+  NULL only when the camera is back on home and has stopped; the device's
+  guard returns the camera 60 s after the last command and the API sends its
+  own return 15 s behind it. A camera that comes back from an outage
+  (`camera_online`), and every camera when the API starts, is sent home unless
+  `ptz_away_since` is set. The tracker reads `ptz_away_since` (the view is
+  away on purpose, do not judge it) and `ptz_home_set_at` (a view reference
+  older than this describes another position).
 - **Identities** can be seeded from photo libraries (OPUS, Immich) as
   reference photos.
 - **Notifications** go out by e-mail, Slack, Telegram or webhook.
@@ -169,7 +202,10 @@ both scripts from `/usr/local/lib/baba`, never the checkout. Each run writes a
 JSON report into the api's state directory; `GET /system/health` and
 `baba.health` say what the reports mean, and a missing or stale report is
 shown as a fault, never as fine. Beside them stands each camera that sends no
-picture, with since when.
+picture, with since when, and whether the floodlights' device timers follow the
+night: a floodlight's timer is set to sunset–sunrise at the site (Settings →
+System → Location, `app_settings['site']`), and until that position is entered
+it stays open across the day and the report says so.
 
 ## Extending
 
@@ -178,6 +214,9 @@ picture, with since when.
 - **An inference backend or decoder:** a package in `backends/` that
   implements the protocol in `core/src/baba_core/backend.py` and registers an
   entry point under `baba.backends` or `baba.decoders`.
+- **Another maker's camera motor:** a class with the `PtzAdapter` protocol in
+  `services/api/src/baba_api/camera_ptz.py`, added to `ADAPTERS`; `Ptz` (home,
+  away, the return) stays as it is.
 - **A notification channel:** a sender in
   `services/api/src/baba_api/notifications.py` and its settings form in the
   web interface.

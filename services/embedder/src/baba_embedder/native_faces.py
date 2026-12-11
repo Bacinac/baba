@@ -71,15 +71,14 @@ _SAMPLES_PER_TRACK = 3
 _PAD = 0.15
 
 # Where in the recording the ring's frame lies. A sample's `captured_at` is
-# when the ingestor published the frame, not when it was filmed, and the
-# recorder stamps its own arrival: measured 10.12 over 22 samples on three
-# patio segments, the frame the ring saw sits 1.43-1.98 s EARLIER in the
-# segment than `captured_at` says. Reading at `captured_at` found a face in 0
-# of 5 samples whose ring frame plainly held one. The spread is the segment's
-# cut (on the first keyframe after the clock boundary) plus decode latency, so
-# no fixed shift hits the frame: the window is searched for the frame whose
-# person region looks like the ring's crop, and each camera's window narrows to
-# where that frame has been found.
+# when its frame's packet arrived, on the clock the recorder starts its
+# segments by, so the frame sits where `captured_at` says to within a frame
+# (measured 11.12: median 0.000 s, -0.004 to +0.007). Footage from before that
+# holds it 1.43-1.98 s EARLIER than `captured_at` says (publish time against a
+# segment start taken from the file's name), and tracks of that footage are
+# still read, so the cold window reaches back that far. The window is searched
+# for the frame whose person region looks like the ring's crop, and each
+# camera's window narrows to where that frame has been found.
 _WINDOW_COLD = (-3.0, 0.5)
 _WINDOW_HALF = 0.6
 _LAG_KEPT = 9

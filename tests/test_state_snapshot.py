@@ -186,3 +186,33 @@ def test_a_disabled_camera_is_no_longer_repeated():
     sent = len(nc.sent)
     asyncio.run(pub.republish_all())
     assert len(nc.sent) == sent
+
+
+def test_a_moved_camera_says_so_and_keeps_saying_it_while_dark():
+    """South rebooted into a bush: where a camera points is not a vision field,
+    so it holds through the silence, and a restart reads it from Activity."""
+    from baba_event_manager.state_snapshot import OFFLINE_AFTER_S
+
+    nc, clock = Nats(), Clock()
+    pub = StateSnapshotPublisher(nc, clock=clock)
+    _frame(pub)
+    assert "moved" not in nc.sent[-1][1], "until the tracker has a verdict"
+    asyncio.run(pub.update_vision("west-uuid", "West", [], {}, 0, {}, {}, view_moved_ns=0))
+    assert (nc.sent[-1][1]["moved"], nc.sent[-1][1]["moved_since"]) == (False, None)
+    moved = clock.ns - 600 * 1_000_000_000
+    asyncio.run(pub.update_vision("west-uuid", "West", [], {}, 0, {}, {}, view_moved_ns=moved))
+    body = nc.sent[-1][1]
+    assert body["moved"] is True
+    assert body["moved_since"] == datetime.fromtimestamp(moved / 1e9, tz=UTC).isoformat()
+    asyncio.run(pub.update_vision("west-uuid", "West", [], {}, 0, {}, {}))
+    assert nc.sent[-1][1]["moved"] is True, "no verdict keeps the last one"
+
+    clock.advance(OFFLINE_AFTER_S)
+    asyncio.run(pub.sweep({"west-uuid": "West"}))
+    assert (nc.sent[-1][1]["online"], nc.sent[-1][1]["moved"]) == (False, True)
+
+    again = StateSnapshotPublisher(nc, clock=clock)
+    since = datetime(2026, 12, 4, 19, 15, tzinfo=UTC)
+    again.seed("south-uuid", "South", offline_since=None, last_frame=None, moved_since=since)
+    asyncio.run(again.update_light("south-uuid", "South", "ir"))
+    assert (nc.sent[-1][1]["moved"], nc.sent[-1][1]["moved_since"]) == (True, since.isoformat())

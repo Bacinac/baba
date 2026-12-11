@@ -32,7 +32,7 @@ from typing import Any
 from uuid import UUID
 
 import nats
-from baba_core.detection_gate import GateRules, classify, size_pct
+from baba_core.detection_gate import GateRules, classify, size_pct, small_side_pct
 from baba_core.wire import SUBJECT_DETECTOR_TRACE
 
 log = logging.getLogger(__name__)
@@ -65,6 +65,7 @@ def _merge(global_row: Any, camera_row: Any) -> GateRules:
     enabled = bool(global_row["enabled"])
     min_conf = float(global_row["min_confidence"])
     min_box = float(global_row["min_box_pct"] or 0.0)
+    max_box = float(global_row["max_box_pct"] or 0.0)
     if camera_row is not None:
         if camera_row["enabled"] is not None:
             enabled = bool(camera_row["enabled"])
@@ -72,7 +73,11 @@ def _merge(global_row: Any, camera_row: Any) -> GateRules:
             min_conf = float(camera_row["min_confidence"])
         if camera_row["min_box_pct"] is not None:
             min_box = float(camera_row["min_box_pct"])
-    return GateRules(enabled=enabled, min_confidence=min_conf, min_box_pct=min_box)
+        if camera_row["max_box_pct"] is not None:
+            max_box = float(camera_row["max_box_pct"])
+    return GateRules(
+        enabled=enabled, min_confidence=min_conf, min_box_pct=min_box, max_box_pct=max_box
+    )
 
 
 async def resolve_rules(
@@ -88,13 +93,14 @@ async def resolve_rules(
     globals_ = {
         r["class_name"]: r
         for r in await pool.fetch(
-            "SELECT class_name, enabled, min_confidence, min_box_pct FROM detector_global_rules"
+            "SELECT class_name, enabled, min_confidence, min_box_pct, max_box_pct "
+            "FROM detector_global_rules"
         )
     }
     per_cam = {
         r["class_name"]: r
         for r in await pool.fetch(
-            "SELECT class_name, enabled, min_confidence, min_box_pct "
+            "SELECT class_name, enabled, min_confidence, min_box_pct, max_box_pct "
             "FROM camera_detection_rules WHERE camera_id = $1",
             camera_id,
         )
@@ -117,6 +123,7 @@ async def resolve_rules(
                 enabled=current.enabled,
                 min_confidence=float(ov.get("min_confidence", current.min_confidence)),
                 min_box_pct=float(ov.get("min_box_pct", current.min_box_pct)),
+                max_box_pct=current.max_box_pct,
             )
         else:
             proposed = current
@@ -127,8 +134,8 @@ async def resolve_rules(
 # A class the global table has never heard of is dropped outright — the
 # allowlist semantics DetectionRules applies when a class is missing.
 _UNKNOWN = ClassRules(
-    current=GateRules(enabled=False, min_confidence=1.0, min_box_pct=0.0),
-    proposed=GateRules(enabled=False, min_confidence=1.0, min_box_pct=0.0),
+    current=GateRules(enabled=False, min_confidence=1.0, min_box_pct=0.0, max_box_pct=0.0),
+    proposed=GateRules(enabled=False, min_confidence=1.0, min_box_pct=0.0, max_box_pct=0.0),
 )
 
 
@@ -181,6 +188,7 @@ def build_comparison(
             bw = x2 - x1
             bh = y2 - y1
             pct = size_pct(bw, bh, fw, fh)
+            small_pct = small_side_pct(bw, bh, fw, fh)
             cr = rules.get(class_name, _UNKNOWN)
             box = {
                 "c": class_name,
@@ -195,7 +203,11 @@ def build_comparison(
                 ("proposed", cr.proposed, new_boxes),
             ):
                 reason, birth = classify(
-                    gate, confidence=conf, size_pct=pct, maintain_conf=maintain_conf
+                    gate,
+                    confidence=conf,
+                    size_pct=pct,
+                    small_side_pct=small_pct,
+                    maintain_conf=maintain_conf,
                 )
                 if reason is not None:
                     continue

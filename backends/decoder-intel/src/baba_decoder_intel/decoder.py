@@ -87,74 +87,18 @@ class FFmpegQsvNV12Decoder(FFmpegSubprocessDecoder):
     def _decoder_for_codec(self, codec: str) -> str | None:
         return _QSV_DECODERS.get(codec)
 
-    def _build_ffmpeg_args(
-        self,
-        *,
-        url: str,
-        hw_decoder: str,
-        options: dict[str, str],
-        target_fps: int,
-        out_w: int,
-        out_h: int,
-    ) -> list[str]:
-        rtsp_transport = options.get("rtsp_transport", "tcp")
-        # See ffprobe_stream for the -stimeout → -timeout rename rationale.
-        socket_timeout_us = options.get("timeout") or options.get("stimeout") or "5000000"
+    def _hwaccel_args(self, *, hw_decoder: str, options: dict[str, str]) -> list[str]:
         # Optional explicit render node; empty → libva auto-detects the single
         # exposed /dev/dri/renderD* node (the common single-GPU case).
         qsv_device = (options.get("qsv_device") or os.environ.get("BABA_QSV_DEVICE", "")).strip()
-
-        # fps before scale_qsv so we skip the media-engine resize for dropped
-        # frames. Order: fps → scale_qsv → hwdownload → format=nv12. QSV
-        # surfaces are NV12, so hwdownload lands them in host memory as they are.
-        vf_chain = []
-        if target_fps > 0:
-            vf_chain.append(f"fps={target_fps}")
-        vf_chain.append(f"scale_qsv={out_w}:{out_h}")
-        vf_chain.append("hwdownload")
-        vf_chain.append("format=nv12")
-
-        args = [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "warning",
-            "-fflags",
-            "+nobuffer",
-            "-probesize",
-            "1000000",
-            "-analyzeduration",
-            "1000000",
-            "-filter_threads",
-            "2",
-            "-rtsp_transport",
-            rtsp_transport,
-            "-timeout",
-            socket_timeout_us,
-        ]
         # -qsv_device must precede -hwaccel qsv so the hwaccel picks it up.
-        if qsv_device:
-            args += ["-qsv_device", qsv_device]
-        args += [
-            "-hwaccel",
-            "qsv",
-            "-hwaccel_output_format",
-            "qsv",
-            "-c:v",
-            hw_decoder,
-            "-i",
-            url,
-            "-an",
-            "-vf",
-            ",".join(vf_chain),
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "nv12",
-            "pipe:1",
-        ]
-        return args
+        device = ["-qsv_device", qsv_device] if qsv_device else []
+        return [*device, "-hwaccel", "qsv", "-hwaccel_output_format", "qsv", "-c:v", hw_decoder]
 
+    def _scale_filters(self, out_w: int, out_h: int) -> list[str]:
+        # QSV surfaces are NV12, so hwdownload lands them in host memory as
+        # they are.
+        return [f"scale_qsv={out_w}:{out_h}", "hwdownload"]
 
 
 # ---------------------------------------------------------------------------
@@ -192,66 +136,18 @@ class FFmpegVaapiNV12Decoder(FFmpegSubprocessDecoder):
     def _decoder_for_codec(self, codec: str) -> str | None:
         return _VAAPI_CODECS.get(codec)
 
-    def _build_ffmpeg_args(
-        self,
-        *,
-        url: str,
-        hw_decoder: str,
-        options: dict[str, str],
-        target_fps: int,
-        out_w: int,
-        out_h: int,
-    ) -> list[str]:
-        rtsp_transport = options.get("rtsp_transport", "tcp")
-        socket_timeout_us = options.get("timeout") or options.get("stimeout") or "5000000"
+    def _hwaccel_args(self, *, hw_decoder: str, options: dict[str, str]) -> list[str]:
         device = (
             options.get("vaapi_device")
             or os.environ.get("BABA_VAAPI_DEVICE", "")
             or _DEFAULT_VAAPI_DEVICE
         ).strip()
+        return [
+            "-hwaccel", "vaapi", "-hwaccel_device", device,
+            "-hwaccel_output_format", "vaapi", "-c:v", hw_decoder,
+        ]
 
-        vf_chain = []
-        if target_fps > 0:
-            vf_chain.append(f"fps={target_fps}")
+    def _scale_filters(self, out_w: int, out_h: int) -> list[str]:
         # scale_vaapi resizes on the media engine and downconverts a possible
         # 10-bit HEVC (p010) surface to 8-bit NV12 in one step.
-        vf_chain.append(f"scale_vaapi={out_w}:{out_h}:format=nv12")
-        vf_chain.append("hwdownload")
-        vf_chain.append("format=nv12")
-
-        return [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "warning",
-            "-fflags",
-            "+nobuffer",
-            "-probesize",
-            "1000000",
-            "-analyzeduration",
-            "1000000",
-            "-filter_threads",
-            "2",
-            "-rtsp_transport",
-            rtsp_transport,
-            "-timeout",
-            socket_timeout_us,
-            "-hwaccel",
-            "vaapi",
-            "-hwaccel_device",
-            device,
-            "-hwaccel_output_format",
-            "vaapi",
-            "-c:v",
-            hw_decoder,
-            "-i",
-            url,
-            "-an",
-            "-vf",
-            ",".join(vf_chain),
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "nv12",
-            "pipe:1",
-        ]
+        return [f"scale_vaapi={out_w}:{out_h}:format=nv12", "hwdownload"]

@@ -3,14 +3,16 @@
 Runs on the recording host inside the ingestor image (it carries ffmpeg),
 with the segment archive at /seg:
 
-    docker run --rm -i -v <media>/segments:/seg:ro -v <out>:/out \\
+    docker run --rm -i -v <media>/segments:/seg:ro -v <out>:/out -v <starts.txt>:/starts.txt:ro \\
         -v $PWD/tools/detector_finetune:/t:ro --entrypoint python \\
-        ghcr.io/bacinac/baba/ingestor:intel /t/extract.py /out [--accurate] \\
-        [--exclude <held-out frames dir>] [--segments 350] < moments.txt
+        ghcr.io/bacinac/baba/ingestor:intel /t/extract.py /out --starts /starts.txt \\
+        [--accurate] [--exclude <held-out frames dir>] [--segments 350] < moments.txt
 
 Each line of stdin is cam|kind|epoch; the frame is written as
 <cam>__<kind>__<epoch>.jpg, the name every later step reads the camera from.
-Segment files are named by their UTC start, YYYY-MM-DD_HH-MM-SS.mp4.
+--starts is starts.sql's output, cam|file|epoch: when each segment's first
+frame arrived (`recordings.started_at`). A file's name, YYYY-MM-DD_HH-MM-SS.mp4
+in UTC, only holds the second it was opened in.
 
 --accurate decodes to the exact moment (held-out frames); without it the
 nearest preceding keyframe is taken, which is ten times faster and what the
@@ -63,13 +65,21 @@ def main() -> int:
     ap.add_argument("--accurate", action="store_true")
     ap.add_argument("--exclude", type=Path)
     ap.add_argument("--segments", type=int, default=0)
+    ap.add_argument("--starts", type=Path, required=True)
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     excl = held_out(args.exclude)
     moments = [ln.strip().split("|") for ln in sys.stdin if ln.strip()]
     cams = sorted({m[0] for m in moments} | ({c.name for c in SEG.iterdir()} if args.segments else set()))
     segs = {c: sorted(f for f in os.listdir(SEG / c) if f.endswith(".mp4")) for c in cams}
-    starts = {c: [stamp(f) for f in segs[c]] for c in cams}
+    indexed: dict[str, list[tuple[float, str]]] = {c: [] for c in cams}
+    for ln in args.starts.read_text().splitlines():
+        cam, name, at = ln.split("|")
+        if cam in indexed and (SEG / cam / name).exists():
+            indexed[cam].append((float(at), name))
+    for rows in indexed.values():
+        rows.sort()
+    starts = {c: [at for at, _ in indexed[c]] for c in cams}
 
     def near_held_out(cam: str, ts: int) -> bool:
         return any(abs(ts - e) < EXCLUDE_S for e in excl.get(cam, ()))
@@ -82,7 +92,7 @@ def main() -> int:
             skip += 1
             continue
         dst = args.out / f"{cam}__{kind}__{ts}.jpg"
-        if dst.exists() or grab(SEG / cam / segs[cam][i], ts - starts[cam][i], dst, args.accurate):
+        if dst.exists() or grab(SEG / cam / indexed[cam][i][1], ts - starts[cam][i], dst, args.accurate):
             ok += 1
         else:
             fail += 1

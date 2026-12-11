@@ -12,11 +12,11 @@ Pipeline (all stages in the ffmpeg process):
               →  hwdownload + format=nv12 (GPU→host, no colour conversion)
               →  rawvideo on stdout
 
-fps filtering and downscaling happen inside the ffmpeg pipeline; the caller
+Rate limiting and downscaling happen inside the ffmpeg pipeline; the caller
 doesn't need to re-do that work. YUV→RGB happens in the detector's nv12-baked
-graph on the GPU. All the vendor-neutral machinery (ffprobe, subprocess
-lifecycle, frame reads) lives in baba_core.ffmpeg_decoder — this module only
-supplies the CUDA-specific argv and codec map.
+graph on the GPU. All the vendor-neutral machinery (ffprobe, the argv, frame
+times, subprocess lifecycle, frame reads) lives in baba_core.ffmpeg_decoder —
+this module only supplies the CUDA hwaccel options, scaler and codec map.
 """
 
 from __future__ import annotations
@@ -73,71 +73,8 @@ class FFmpegNvdecNV12Decoder(FFmpegSubprocessDecoder):
     def _decoder_for_codec(self, codec: str) -> str | None:
         return _CUVID_DECODERS.get(codec)
 
-    def _build_ffmpeg_args(
-        self,
-        *,
-        url: str,
-        hw_decoder: str,
-        options: dict[str, str],
-        target_fps: int,
-        out_w: int,
-        out_h: int,
-    ) -> list[str]:
-        rtsp_transport = options.get("rtsp_transport", "tcp")
-        # See ffprobe_stream for the -stimeout → -timeout rename rationale.
-        socket_timeout_us = options.get("timeout") or options.get("stimeout") or "5000000"
+    def _hwaccel_args(self, *, hw_decoder: str, options: dict[str, str]) -> list[str]:
+        return ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-c:v", hw_decoder]
 
-        # fps filter runs in CUDA frame context — it only drops/keeps based
-        # on PTS, no pixel work, so doing it BEFORE scale_cuda means we skip
-        # the GPU resize for frames we'd throw away. Order in -vf matters:
-        # fps → scale_cuda → hwdownload → format=nv12.
-        vf_chain = []
-        if target_fps > 0:
-            vf_chain.append(f"fps={target_fps}")
-        vf_chain.append(f"scale_cuda={out_w}:{out_h}")
-        vf_chain.append("hwdownload")
-        vf_chain.append("format=nv12")
-
-        return [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "warning",
-            # nobuffer + low probe size keeps RTSP DESCRIBE→first frame
-            # latency at <1s instead of the default ~5s.
-            "-fflags",
-            "+nobuffer",
-            "-probesize",
-            "1000000",
-            "-analyzeduration",
-            "1000000",
-            # Two filter threads per camera: several ffmpeg subprocesses
-            # already contend for the CPU, so more would just add context
-            # switching.
-            "-filter_threads",
-            "2",
-            "-rtsp_transport",
-            rtsp_transport,
-            "-timeout",
-            socket_timeout_us,
-            "-hwaccel",
-            "cuda",
-            "-hwaccel_output_format",
-            "cuda",
-            "-c:v",
-            hw_decoder,
-            "-i",
-            url,
-            # -an drops audio at demuxer level — avoids depacketising AAC only
-            # to discard it later. Cameras typically send audio over RTSP
-            # whether we asked for it or not.
-            "-an",
-            "-vf",
-            ",".join(vf_chain),
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "nv12",
-            "pipe:1",
-        ]
-
+    def _scale_filters(self, out_w: int, out_h: int) -> list[str]:
+        return [f"scale_cuda={out_w}:{out_h}", "hwdownload"]

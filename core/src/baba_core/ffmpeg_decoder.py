@@ -3,15 +3,16 @@
 Both the NVIDIA (NVDEC/cuvid) and Intel (QSV/VAAPI) hardware decoders run an
 ffmpeg subprocess that demuxes RTSP, decodes on vendor silicon, downscales in
 the vendor's frame context, downloads to host memory and writes fixed-size raw
-frames (RGB24 or flat NV12) to a pipe. Everything except the vendor-specific
-ffmpeg argv is identical between them: RTSP ffprobe, aspect-preserving
-downscale maths, subprocess lifecycle, the fixed-size read loop with the
-RGB/NV12 reshape, stderr draining, and restart-safe teardown.
+frames (RGB24 or flat NV12) to a pipe. Everything except the vendor's hwaccel
+options and scaler is identical between them: RTSP ffprobe, aspect-preserving
+downscale maths, the argv around the vendor's part, each frame's time,
+subprocess lifecycle, the fixed-size read loop with the RGB/NV12 reshape,
+stderr draining, and restart-safe teardown.
 
 That common machinery lives here so a new hardware decoder is just:
   - a codec → hardware-decoder-name map (`_decoder_for_codec`)
   - an `is_available()` probe
-  - `_build_ffmpeg_args()` returning the vendor argv
+  - `_hwaccel_args()` and `_scale_filters()`, the vendor's part of the argv
 
 See backends/decoder-ffmpeg-nvdec (CUDA) and backends/decoder-qsv (Intel) for
 the two concrete implementations.
@@ -23,6 +24,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import time
 from abc import abstractmethod
 from collections.abc import AsyncIterator
@@ -34,6 +36,11 @@ from baba_core.url import mask_credentials
 from baba_core.video import DecoderConfig, VideoDecoder
 
 log = logging.getLogger(__name__)
+
+# showinfo's line for one frame: its index among the frames kept and its PTS,
+# which the chain's settb has put in microseconds.
+_SHOWINFO_FRAME_RE = re.compile(r"\bn: *(\d+) pts: *(\d+) ")
+_FRAME_TIME_WAIT_S = 5.0
 
 # A reader joins a live stream mid-GOP, and the decoder reports every picture
 # before the next keyframe as missing its references — HEVC by name, H.264 under
@@ -126,6 +133,34 @@ async def ffprobe_stream(
     return codec, width, height
 
 
+def rate_filter(target_fps: int) -> str:
+    """The filter that thins the stream to `target_fps`, every k-th frame.
+
+    Not the fps filter: it re-stamps what it keeps onto its own grid, and the
+    packet's arrival time is the thing to carry out. Not a pick by that time
+    either: frames arrive in bursts (26 to 491 ms apart for a 250 ms step,
+    measured on production), and a pick by arrival would look at the scene as
+    unevenly. So it counts. Frames arrive at the camera's rate on average
+    whatever the bursts, so the mean gap between arrivals is the camera's frame
+    time; each frame adds target_fps of those to a credit, and a whole credit
+    lets one frame through.
+
+    Registers: 0 this gap, 1 the previous arrival, 2 the mean gap over the last
+    hundred frames (a camera that changes its rate at dusk is followed within
+    seconds), 3 the credit. A gap counts for a second at most and never for
+    less than nothing, so a stall or a stepped clock bends the mean by a
+    hundredth of that. select only keeps or drops, so it runs on the hardware
+    frame, before the resize."""
+    return (
+        "select='"
+        "st(0,if(n,clip(t-ld(1),0,1),0));"
+        "st(1,t);"
+        "if(n,st(2,ld(2)+(ld(0)-ld(2))/min(n,100)),0);"
+        f"st(3,min(ld(3)+if(n,{target_fps}*ld(2),1),2));"
+        "if(gte(ld(3),1),st(3,ld(3)-1)*0+1,0)'"
+    )
+
+
 class FFmpegSubprocessDecoder(VideoDecoder):
     """Vendor-neutral ffmpeg-subprocess decoder. Subclasses supply the codec
     map, availability probe and argv; this base owns everything else.
@@ -149,18 +184,14 @@ class FFmpegSubprocessDecoder(VideoDecoder):
         'h264' → 'h264_qsv'), or None if this backend can't decode it."""
 
     @abstractmethod
-    def _build_ffmpeg_args(
-        self,
-        *,
-        url: str,
-        hw_decoder: str,
-        options: dict[str, str],
-        target_fps: int,
-        out_w: int,
-        out_h: int,
-    ) -> list[str]:
-        """Return the full ffmpeg argv (list) for this backend's hw path, with
-        NV12 rawvideo on stdout."""
+    def _hwaccel_args(self, *, hw_decoder: str, options: dict[str, str]) -> list[str]:
+        """The input options that put the decode on this backend's hardware,
+        `-c:v` included; they go right before `-i`."""
+
+    @abstractmethod
+    def _scale_filters(self, out_w: int, out_h: int) -> list[str]:
+        """The filters that resize on the hardware and bring the frame to host
+        memory, e.g. ['scale_cuda=WxH', 'hwdownload']."""
 
     # ---------- shared machinery ----------
 
@@ -171,12 +202,13 @@ class FFmpegSubprocessDecoder(VideoDecoder):
         self._out_w: int = 0
         self._out_h: int = 0
         self._frame_bytes: int = 0
-        self._t0_ns: int = 0
+        self._frame_times: asyncio.Queue[tuple[int, int]] = asyncio.Queue()
         self._decoding: bool = False
 
     async def open(self, config: DecoderConfig) -> None:
         self._config = config
         self._decoding = False
+        self._frame_times = asyncio.Queue()
         options = dict(config.options or {})
 
         codec, in_w, in_h = await ffprobe_stream(config.url, options)
@@ -215,8 +247,6 @@ class FFmpegSubprocessDecoder(VideoDecoder):
             name=f"{self.capabilities.name}-stderr-{mask_credentials(config.url)}",
             log=log,
         )
-        self._t0_ns = time.monotonic_ns()
-
         log.info(
             "%s opened: codec=%s decoder=%s in=%dx%d out=%dx%d target_fps=%d",
             self.capabilities.name,
@@ -229,6 +259,94 @@ class FFmpegSubprocessDecoder(VideoDecoder):
             config.target_fps,
         )
 
+    def _build_ffmpeg_args(
+        self,
+        *,
+        url: str,
+        hw_decoder: str,
+        options: dict[str, str],
+        target_fps: int,
+        out_w: int,
+        out_h: int,
+    ) -> list[str]:
+        """The whole argv, NV12 rawvideo on stdout. One place for every
+        backend, so a frame's time means the same on all of them."""
+        vf_chain = []
+        if target_fps > 0:
+            vf_chain.append(rate_filter(target_fps))
+        # The time is read here, off the hardware frame, and not at the end:
+        # scale_qsv re-stamps frames onto the camera's nominal frame grid (28 ms
+        # off, measured on the N305). Everything after is one frame in, one
+        # frame out, so the n-th line is still the n-th frame on stdout.
+        vf_chain += ["settb=1/1000000", "showinfo=checksum=0"]
+        vf_chain += self._scale_filters(out_w, out_h)
+        vf_chain.append("format=nv12")
+        return [
+            "ffmpeg",
+            "-hide_banner",
+            # showinfo speaks at info level; it is how a frame's time leaves
+            # ffmpeg, rawvideo having no room for one.
+            "-loglevel",
+            "info",
+            "-nostats",
+            # nobuffer + low probe size keeps RTSP DESCRIBE→first frame
+            # latency at <1s instead of the default ~5s.
+            "-fflags",
+            "+nobuffer",
+            "-probesize",
+            "1000000",
+            "-analyzeduration",
+            "1000000",
+            # Two filter threads per camera: several ffmpeg subprocesses
+            # already contend for the CPU, so more would just add context
+            # switching.
+            "-filter_threads",
+            "2",
+            "-rtsp_transport",
+            options.get("rtsp_transport", "tcp"),
+            # See ffprobe_stream for the -stimeout → -timeout rename rationale.
+            "-timeout",
+            options.get("timeout") or options.get("stimeout") or "5000000",
+            # A frame's time is the server's wall clock when its packet
+            # arrived: the clock the recorder stamps segments with, so a time
+            # taken from a frame finds that frame in the recording. -copyts
+            # keeps it absolute instead of counted from the first packet.
+            "-use_wallclock_as_timestamps",
+            "1",
+            "-copyts",
+            *self._hwaccel_args(hw_decoder=hw_decoder, options=options),
+            "-i",
+            url,
+            # -an drops audio at demuxer level — avoids depacketising AAC only
+            # to discard it later. Cameras typically send audio over RTSP
+            # whether we asked for it or not.
+            "-an",
+            "-vf",
+            ",".join(vf_chain),
+            # Frames leave as select kept them; the default would pad the
+            # stream back to a constant rate with copies.
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "nv12",
+            "pipe:1",
+        ]
+
+    async def _frame_time_ns(self, index: int) -> int:
+        """When the packet of the `index`-th frame on stdout arrived. showinfo
+        sees the frame before the pipe does, so its line is at most a turn of
+        the stderr reader away; a frame without one has no time, and that ends
+        the session rather than stamping a guess."""
+        try:
+            n, pts_us = await asyncio.wait_for(self._frame_times.get(), timeout=_FRAME_TIME_WAIT_S)
+        except TimeoutError:
+            raise RuntimeError(f"FFmpeg did not report the time of frame {index}") from None
+        if n != index:
+            raise RuntimeError(f"FFmpeg reported the time of frame {n}, expected frame {index}")
+        return pts_us * 1000
+
     async def frames(
         self,
         stop: asyncio.Event,
@@ -238,7 +356,7 @@ class FFmpegSubprocessDecoder(VideoDecoder):
         proc = self._proc
         out_w, out_h = self._out_w, self._out_h
         frame_bytes = self._frame_bytes
-        t0_ns = self._t0_ns
+        index = 0
 
         frame_deadline = time.monotonic() + 60.0
         while not stop.is_set():
@@ -271,8 +389,8 @@ class FFmpegSubprocessDecoder(VideoDecoder):
             self._decoding = True
             frame_deadline = time.monotonic() + 10.0
             array = np.frombuffer(buf, dtype=np.uint8).reshape(out_h + out_h // 2, out_w).copy()
-            pts_ns = time.monotonic_ns() - t0_ns
-            yield array, pts_ns
+            yield array, await self._frame_time_ns(index)
+            index += 1
 
     async def _drain_stderr(self) -> None:
         """Read ffmpeg's stderr line-by-line so the pipe buffer never fills
@@ -288,6 +406,10 @@ class FFmpegSubprocessDecoder(VideoDecoder):
                     return
                 msg = line.decode(errors="replace").rstrip()
                 if not msg:
+                    continue
+                if "Parsed_showinfo" in msg:
+                    if m := _SHOWINFO_FRAME_RE.search(msg):
+                        self._frame_times.put_nowait((int(m.group(1)), int(m.group(2))))
                     continue
                 lowered = msg.lower()
                 if not self._decoding and any(m in lowered for m in _JOINED_MID_GOP):

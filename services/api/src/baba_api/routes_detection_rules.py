@@ -63,12 +63,16 @@ class GlobalRule(BaseModel):
     # Minimum bbox size as % of the frame (max of w/frame_w, h/frame_h).
     # 0 = no size floor.
     min_box_pct: float = Field(0.0, ge=0.0, le=100.0)
+    # Maximum bbox size as % of the frame (min of w/frame_w, h/frame_h).
+    # 0 = no ceiling.
+    max_box_pct: float = Field(0.0, ge=0.0, le=100.0)
 
 
 class GlobalRuleIn(BaseModel):
     min_confidence: float = Field(..., ge=0.0, le=1.0)
     enabled: bool = True
     min_box_pct: float = Field(0.0, ge=0.0, le=100.0)
+    max_box_pct: float = Field(0.0, ge=0.0, le=100.0)
 
 
 class EffectiveRule(BaseModel):
@@ -84,6 +88,7 @@ class EffectiveRule(BaseModel):
     enabled: bool
     min_confidence: float
     min_box_pct: float
+    max_box_pct: float
     source: str  # unconfigured | global | override | not-allowed
 
 
@@ -97,12 +102,14 @@ class CameraRule(BaseModel):
     min_confidence: float | None = Field(None, ge=0.0, le=1.0)
     enabled: bool | None = None
     min_box_pct: float | None = Field(None, ge=0.0, le=100.0)
+    max_box_pct: float | None = Field(None, ge=0.0, le=100.0)
 
 
 class CameraRuleIn(BaseModel):
     min_confidence: float | None = Field(None, ge=0.0, le=1.0)
     enabled: bool | None = None
     min_box_pct: float | None = Field(None, ge=0.0, le=100.0)
+    max_box_pct: float | None = Field(None, ge=0.0, le=100.0)
 
 
 # --- COCO class catalogue ---------------------------------------------------
@@ -164,7 +171,7 @@ async def list_classes() -> list[DetectionClass]:
 @detection_rules_router.get("/detection-rules/global", response_model=list[GlobalRule])
 async def list_global_rules(request: Request) -> list[GlobalRule]:
     rows = await _pool(request).fetch(
-        "SELECT class_name, min_confidence, enabled, min_box_pct "
+        "SELECT class_name, min_confidence, enabled, min_box_pct, max_box_pct "
         "FROM detector_global_rules ORDER BY class_name"
     )
     return [
@@ -173,6 +180,7 @@ async def list_global_rules(request: Request) -> list[GlobalRule]:
             min_confidence=float(r["min_confidence"]),
             enabled=bool(r["enabled"]),
             min_box_pct=float(r["min_box_pct"] or 0.0),
+            max_box_pct=float(r["max_box_pct"] or 0.0),
         )
         for r in rows
     ]
@@ -188,18 +196,21 @@ async def upsert_global_rule(
     _validate_class_name(class_name)
     row = await _pool(request).fetchrow(
         """
-        INSERT INTO detector_global_rules (class_name, min_confidence, enabled, min_box_pct)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO detector_global_rules
+            (class_name, min_confidence, enabled, min_box_pct, max_box_pct)
+        VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (class_name) DO UPDATE
         SET min_confidence = EXCLUDED.min_confidence,
             enabled        = EXCLUDED.enabled,
-            min_box_pct    = EXCLUDED.min_box_pct
-        RETURNING class_name, min_confidence, enabled, min_box_pct
+            min_box_pct    = EXCLUDED.min_box_pct,
+            max_box_pct    = EXCLUDED.max_box_pct
+        RETURNING class_name, min_confidence, enabled, min_box_pct, max_box_pct
         """,
         class_name,
         payload.min_confidence,
         payload.enabled,
         payload.min_box_pct,
+        payload.max_box_pct,
     )
     await write_audit(
         _pool(request),
@@ -212,6 +223,7 @@ async def upsert_global_rule(
             "min_confidence": payload.min_confidence,
             "enabled": payload.enabled,
             "min_box_pct": payload.min_box_pct,
+            "max_box_pct": payload.max_box_pct,
         },
     )
     return GlobalRule(
@@ -219,6 +231,7 @@ async def upsert_global_rule(
         min_confidence=float(row["min_confidence"]),
         enabled=bool(row["enabled"]),
         min_box_pct=float(row["min_box_pct"] or 0.0),
+        max_box_pct=float(row["max_box_pct"] or 0.0),
     )
 
 
@@ -255,7 +268,7 @@ async def list_camera_rules(
 ) -> list[CameraRule]:
     rows = await _pool(request).fetch(
         """
-        SELECT camera_id, class_name, min_confidence, enabled, min_box_pct
+        SELECT camera_id, class_name, min_confidence, enabled, min_box_pct, max_box_pct
         FROM camera_detection_rules
         WHERE camera_id = $1
         ORDER BY class_name
@@ -273,6 +286,9 @@ async def list_camera_rules(
             min_box_pct=(
                 float(r["min_box_pct"]) if r["min_box_pct"] is not None else None
             ),
+            max_box_pct=(
+                float(r["max_box_pct"]) if r["max_box_pct"] is not None else None
+            ),
         )
         for r in rows
     ]
@@ -289,19 +305,24 @@ async def list_camera_rules_effective(
     """Resolved rules for this camera, through the detector's own code path."""
     pool = _pool(request)
     globals_ = await pool.fetch(
-        "SELECT class_name, min_confidence, enabled, min_box_pct FROM detector_global_rules"
+        "SELECT class_name, min_confidence, enabled, min_box_pct, max_box_pct "
+        "FROM detector_global_rules"
     )
     overrides = await pool.fetch(
-        "SELECT class_name, min_confidence, enabled, min_box_pct "
+        "SELECT class_name, min_confidence, enabled, min_box_pct, max_box_pct "
         "FROM camera_detection_rules WHERE camera_id = $1",
         camera_id,
     )
     g_by_class = {
-        r["class_name"]: ClassRule(r["enabled"], r["min_confidence"], r["min_box_pct"])
+        r["class_name"]: ClassRule(
+            r["enabled"], r["min_confidence"], r["min_box_pct"], r["max_box_pct"]
+        )
         for r in globals_
     }
     o_by_class = {
-        r["class_name"]: ClassRule(r["enabled"], r["min_confidence"], r["min_box_pct"])
+        r["class_name"]: ClassRule(
+            r["enabled"], r["min_confidence"], r["min_box_pct"], r["max_box_pct"]
+        )
         for r in overrides
     }
     out: list[EffectiveRule] = []
@@ -313,6 +334,7 @@ async def list_camera_rules_effective(
                 enabled=eff.enabled,
                 min_confidence=eff.min_confidence,
                 min_box_pct=eff.min_box_pct,
+                max_box_pct=eff.max_box_pct,
                 source=eff.source,
             )
         )
@@ -331,10 +353,15 @@ async def upsert_camera_rule(
     user: AuthUser = Depends(current_user),
 ) -> CameraRule:
     _validate_class_name(class_name)
-    if payload.min_confidence is None and payload.enabled is None and payload.min_box_pct is None:
+    if (
+        payload.min_confidence is None
+        and payload.enabled is None
+        and payload.min_box_pct is None
+        and payload.max_box_pct is None
+    ):
         raise HTTPException(
             400,
-            "at least one of min_confidence, enabled or min_box_pct must be set",
+            "at least one of min_confidence, enabled, min_box_pct or max_box_pct must be set",
         )
     cam = await _pool(request).fetchrow(
         "SELECT id FROM cameras WHERE id = $1",
@@ -343,26 +370,29 @@ async def upsert_camera_rule(
     if cam is None:
         raise HTTPException(404, "camera not found")
     before_rule_row = await _pool(request).fetchrow(
-        "SELECT min_confidence, enabled, min_box_pct FROM camera_detection_rules "
+        "SELECT min_confidence, enabled, min_box_pct, max_box_pct FROM camera_detection_rules "
         "WHERE camera_id = $1 AND class_name = $2",
         camera_id,
         class_name,
     )
     row = await _pool(request).fetchrow(
         """
-        INSERT INTO camera_detection_rules (camera_id, class_name, min_confidence, enabled, min_box_pct)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO camera_detection_rules
+            (camera_id, class_name, min_confidence, enabled, min_box_pct, max_box_pct)
+        VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT (camera_id, class_name) DO UPDATE
         SET min_confidence = EXCLUDED.min_confidence,
             enabled        = EXCLUDED.enabled,
-            min_box_pct    = EXCLUDED.min_box_pct
-        RETURNING camera_id, class_name, min_confidence, enabled, min_box_pct
+            min_box_pct    = EXCLUDED.min_box_pct,
+            max_box_pct    = EXCLUDED.max_box_pct
+        RETURNING camera_id, class_name, min_confidence, enabled, min_box_pct, max_box_pct
         """,
         camera_id,
         class_name,
         payload.min_confidence,
         payload.enabled,
         payload.min_box_pct,
+        payload.max_box_pct,
     )
     await write_audit(
         _pool(request),
@@ -375,6 +405,7 @@ async def upsert_camera_rule(
             "min_confidence": payload.min_confidence,
             "enabled": payload.enabled,
             "min_box_pct": payload.min_box_pct,
+            "max_box_pct": payload.max_box_pct,
         },
     )
     await journal_rule_change(
@@ -393,6 +424,9 @@ async def upsert_camera_rule(
         min_box_pct=(
             float(row["min_box_pct"]) if row["min_box_pct"] is not None else None
         ),
+        max_box_pct=(
+            float(row["max_box_pct"]) if row["max_box_pct"] is not None else None
+        ),
     )
 
 
@@ -408,7 +442,7 @@ async def delete_camera_rule(
 ) -> None:
     _validate_class_name(class_name)
     before_rule_row = await _pool(request).fetchrow(
-        "SELECT min_confidence, enabled, min_box_pct FROM camera_detection_rules "
+        "SELECT min_confidence, enabled, min_box_pct, max_box_pct FROM camera_detection_rules "
         "WHERE camera_id = $1 AND class_name = $2",
         camera_id,
         class_name,

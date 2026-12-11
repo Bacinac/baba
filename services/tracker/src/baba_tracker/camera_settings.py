@@ -60,6 +60,8 @@ class CameraSettings:
         self._listener: ResilientListener | None = None
         self._tasks = TaskOwner("tracker-camera-settings", log)
         self._by_slug: dict[str, CameraMotion] = {}
+        # slug → (turned away on purpose, when home was last saved in ns)
+        self._ptz: dict[str, tuple[bool, int | None]] = {}
         # app_settings.tracking_defaults — None until loaded (fall through
         # to the env defaults the callers pass in).
         self._globals: dict[str, Any] = {}
@@ -122,6 +124,13 @@ class CameraSettings:
     def reid_lost_seconds(self, slug: str, default: float) -> float:
         return self._resolve(slug, "reid_lost_seconds", "reid_lost_seconds", default)
 
+    def turned_away(self, slug: str) -> bool:
+        """BABA itself ordered this camera off its home position."""
+        return self._ptz.get(slug, (False, None))[0]
+
+    def home_set_ns(self, slug: str) -> int | None:
+        return self._ptz.get(slug, (False, None))[1]
+
     def disabled_slugs(self) -> set[str]:
         return {s for s, cam in self._by_slug.items() if not cam.enabled}
 
@@ -152,6 +161,18 @@ class CameraSettings:
             )
             self._by_slug = {}
             return
+        try:
+            self._ptz = {
+                r["slug"]: (r["away"], r["home_ns"])
+                for r in await self._pool.fetch(
+                    "SELECT slug, ptz_away_since IS NOT NULL AS away, "
+                    "(extract(epoch FROM ptz_home_set_at) * 1e9)::bigint AS home_ns "
+                    "FROM cameras"
+                )
+            }
+        except asyncpg.UndefinedColumnError:
+            # Before migration 113 no camera has a home to be away from.
+            self._ptz = {}
         try:
             raw = await self._pool.fetchval(
                 "SELECT value FROM app_settings WHERE key = $1", _GLOBALS_KEY

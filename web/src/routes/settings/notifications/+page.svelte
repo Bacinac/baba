@@ -34,7 +34,7 @@
 
   let ruleName = $state("");
   let ruleEnabled = $state(true);
-  const RULE_KINDS = ["track_finalized", "zone_enter", "zone_exit", "zone_dwell", "lens_obstructed", "lens_cleared", "camera_offline", "camera_online"];
+  const RULE_KINDS = ["track_finalized", "zone_enter", "zone_exit", "zone_dwell", "lens_obstructed", "lens_cleared", "camera_offline", "camera_online", "camera_moved", "camera_returned"];
   const eventKindLabel = (kind: string) => t(`events_kind_${kind}` as MessageKey);
   let ruleEventKind = $state<string>("track_finalized");
   let ruleCameraIds = $state<string[]>([]);

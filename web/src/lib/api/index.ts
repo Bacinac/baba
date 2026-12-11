@@ -20,13 +20,14 @@ import type {
   ReferenceSources,
   IncidentAnalyzeResult, IncidentReplay, NotificationChannel, NotificationChannelIn,
   NotificationRule, NotificationRuleIn, NotificationTestResult, ProbeResult,
+  PtzMove, PtzState,
   PurgeRecordingsResult, PurgeScope, Recording, RecordingSettings, RecordingSettingsIn,
   RecordingsFilter, ReferencePhotoUploadResult, SceneCaptureResult, SceneEvalResult,
   SceneRegion, SceneRegionIn, SceneRegionPatch, SearchResult,
   SegmentAtPointRequest, SegmentAtPointResult, Sighting, SightingsFilter,
   SuppressedTrack,
   Stats, StorageUsage, StreamPreset, Tunable, SuggestZonesResult, SystemInfo,
-  VersionInfo, SystemHealth, SystemMetrics, TelemetryIncident, TelemetrySettings,
+  VersionInfo, Site, SystemHealth, SystemMetrics, TelemetryIncident, TelemetrySettings,
   TelemetryUsage, LiveOverlay, LiveStatus, TestConnectionResult,
   TrackingDefaults, TuneZoneRulesRequest, TuneZoneRulesResult, UserPreferences,
   Zone, ZoneIn, ZonePatch,
@@ -121,6 +122,42 @@ export const api = {
     }).then(jsonOrThrow) as Promise<Camera>,
   deleteCamera: (id: string) =>
     request(`/cameras/${id}`, { method: "DELETE" }).then(jsonOrThrow),
+
+  getPtz: (id: string) =>
+    request(`/cameras/${id}/ptz`).then(jsonOrThrow) as Promise<PtzState>,
+  ptzMove: (id: string, move: PtzMove) =>
+    request(`/cameras/${id}/ptz/move`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ move }),
+    }).then(jsonOrThrow),
+  ptzStop: (id: string) =>
+    request(`/cameras/${id}/ptz/stop`, { method: "POST" }).then(jsonOrThrow),
+  ptzGoto: (id: string, preset: number) =>
+    request(`/cameras/${id}/ptz/goto`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ preset }),
+    }).then(jsonOrThrow),
+  ptzSavePreset: (id: string, name: string) =>
+    request(`/cameras/${id}/ptz/presets`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name }),
+    }).then(jsonOrThrow) as Promise<{ id: number; name: string }>,
+  ptzSetHome: (id: string) =>
+    request(`/cameras/${id}/ptz/home`, { method: "POST" }).then(jsonOrThrow) as Promise<{
+      preset: number;
+      guard: boolean;
+    }>,
+  ptzGoHome: (id: string) =>
+    request(`/cameras/${id}/ptz/home/goto`, { method: "POST" }).then(jsonOrThrow),
+  ptzSetTracking: (id: string, on: boolean) =>
+    request(`/cameras/${id}/ptz/tracking`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ on }),
+    }).then(jsonOrThrow),
 
   streamPresets: (): Promise<StreamPreset[]> =>
     request(`/stream-presets`).then(jsonOrThrow) as Promise<StreamPreset[]>,
@@ -575,7 +612,7 @@ export const api = {
 
   putGlobalDetectionRule: (
     className: string,
-    body: { min_confidence: number; enabled: boolean; min_box_pct?: number },
+    body: { min_confidence: number; enabled: boolean; min_box_pct: number; max_box_pct: number },
   ): Promise<GlobalDetectionRule> =>
     request(`/detection-rules/global/${encodeURIComponent(className)}`, {
       method: "PUT",
@@ -616,6 +653,7 @@ export const api = {
       min_confidence?: number | null;
       enabled?: boolean | null;
       min_box_pct?: number | null;
+      max_box_pct?: number | null;
     },
   ): Promise<CameraDetectionRule> =>
     request(`/cameras/${cameraId}/detection-rules/${encodeURIComponent(className)}`, {
@@ -680,6 +718,16 @@ export const api = {
 
   getSystemHealth: (): Promise<SystemHealth> =>
     request(`/system/health`).then(jsonOrThrow) as Promise<SystemHealth>,
+
+  getSite: (): Promise<Site | null> =>
+    request(`/system/site`).then(jsonOrThrow) as Promise<Site | null>,
+
+  putSite: (body: Site): Promise<Site> =>
+    request(`/system/site`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }).then(jsonOrThrow) as Promise<Site>,
 
   // --- notification channels (Settings → Notifications) ---
 

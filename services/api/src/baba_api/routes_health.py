@@ -21,7 +21,9 @@ run means the timer stopped firing. Both are reported as such, never as fine.
 Beside them, every enabled camera: whether it sends a picture. The verdict is
 the event-manager's (`camera_offline` / `camera_online` in Activity, the same
 clock as `online` on `baba.state.*`), read here rather than decided twice. West
-lay dark for 38 hours with every container healthy and nothing said so.
+lay dark for 38 hours with every container healthy and nothing said so. And
+whether it still looks where it did (`camera_moved` / `camera_returned`): South
+faced a bush for six days with a sharp picture.
 """
 
 from __future__ import annotations
@@ -37,6 +39,8 @@ from uuid import UUID
 from baba_core.task_owner import TaskOwner
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
+
+from baba_api.camera_ctl import site_of
 
 log = logging.getLogger(__name__)
 
@@ -89,12 +93,23 @@ class CameraHealth(BaseModel):
     # When the current state began: the last frame before an offline, the
     # first frame back for an online. None: never offline since we watch.
     since: datetime | None = None
+    moved: bool = False
+    moved_since: datetime | None = None
+
+
+class LampHealth(BaseModel):
+    # night: every floodlight's device timer is sunset to sunrise at the site.
+    # open: the site's position was never entered, so the timer stays open
+    #       across the day and a lamp nobody disarms burns in daylight.
+    # none: no camera here has a floodlight this system switches.
+    state: Literal["night", "open", "none"]
 
 
 class SystemHealth(BaseModel):
     at: datetime
     ok: bool
     cameras: list[CameraHealth]
+    lamps: LampHealth
     watchdog: WatchdogHealth
     backup: BackupHealth
 
@@ -141,35 +156,62 @@ def backup_health(report: dict[str, Any] | None, now: datetime) -> BackupHealth:
 async def read_cameras(pool) -> list[CameraHealth]:
     rows = await pool.fetch(
         """
-        SELECT c.id, c.name, ev.kind, ev.at
+        SELECT c.id, c.name, ev.kind, ev.at, mv.kind AS view, mv.at AS view_at
           FROM cameras c
           LEFT JOIN LATERAL (
                 SELECT e.kind, e.at FROM events e
                  WHERE e.camera_id = c.id
                    AND e.kind IN ('camera_offline', 'camera_online')
                  ORDER BY e.at DESC LIMIT 1) ev ON true
+          LEFT JOIN LATERAL (
+                SELECT e.kind, e.at FROM events e
+                 WHERE e.camera_id = c.id
+                   AND e.kind IN ('camera_moved', 'camera_returned')
+                 ORDER BY e.at DESC LIMIT 1) mv ON true
          WHERE c.enabled
          ORDER BY c.name
         """
     )
     return [
-        CameraHealth(id=r["id"], name=r["name"], online=r["kind"] != "camera_offline", since=r["at"])
+        CameraHealth(
+            id=r["id"],
+            name=r["name"],
+            online=r["kind"] != "camera_offline",
+            since=r["at"],
+            moved=r["view"] == "camera_moved",
+            moved_since=r["view_at"] if r["view"] == "camera_moved" else None,
+        )
         for r in rows
     ]
 
 
+async def read_lamps(pool) -> LampHealth:
+    lamps = await pool.fetchval(
+        "SELECT count(*) FROM cameras WHERE enabled AND light_armed_mode IS NOT NULL"
+    )
+    if not lamps:
+        return LampHealth(state="none")
+    return LampHealth(state="night" if await site_of(pool) else "open")
+
+
 def system_health(
-    state_dir: Path, cameras: list[CameraHealth], now: datetime | None = None
+    state_dir: Path,
+    cameras: list[CameraHealth],
+    now: datetime | None = None,
+    lamps: LampHealth | None = None,
 ) -> SystemHealth:
     now = now or datetime.now(UTC)
     watchdog = watchdog_health(_read_report(state_dir / WATCHDOG_REPORT), now)
     backup = backup_health(_read_report(state_dir / BACKUP_REPORT), now)
+    lamps = lamps or LampHealth(state="none")
     return SystemHealth(
         at=now,
         ok=watchdog.state in ("ok", "restarting")
         and backup.state == "ok"
-        and all(c.online for c in cameras),
+        and all(c.online and not c.moved for c in cameras)
+        and lamps.state != "open",
         cameras=cameras,
+        lamps=lamps,
         watchdog=watchdog,
         backup=backup,
     )
@@ -177,8 +219,11 @@ def system_health(
 
 @health_router.get("/system/health", response_model=SystemHealth)
 async def get_system_health(request: Request) -> SystemHealth:
+    pool = request.app.state.pool
     return system_health(
-        request.app.state.config.state_dir, await read_cameras(request.app.state.pool)
+        request.app.state.config.state_dir,
+        await read_cameras(pool),
+        lamps=await read_lamps(pool),
     )
 
 
@@ -198,7 +243,11 @@ class HealthBridge:
     async def _loop(self) -> None:
         while True:
             try:
-                snapshot = system_health(self._state_dir, await read_cameras(self._pool))
+                snapshot = system_health(
+                    self._state_dir,
+                    await read_cameras(self._pool),
+                    lamps=await read_lamps(self._pool),
+                )
                 await self._nc.publish(SUBJECT, snapshot.model_dump_json().encode())
             except Exception:
                 log.exception("health bridge: publish failed")

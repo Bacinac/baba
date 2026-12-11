@@ -64,11 +64,11 @@ class Snapshot:
 
     async def update_vision(self, camera_id, camera_name, tracks, zones_open, ts_ns, identities,
                             identity_sources, identity_since=None, object_identities=None,
-                            object_identity_kinds=None, lens_obstructed=False):
+                            object_identity_kinds=None, lens_obstructed=False, view_moved_ns=None):
         self.frames.append({
             "tracks": [t.track_id for t in tracks], "zones": zones_open, "identities": identities,
             "sources": identity_sources, "objects": object_identities, "kinds": object_identity_kinds,
-            "lens": lens_obstructed,
+            "lens": lens_obstructed, "view": view_moved_ns,
         })
 
 
@@ -94,12 +94,13 @@ class World:
             await self.em._resolver.refresh(conn)
             await self.em._zones.refresh(conn)
 
-    async def tick(self, *tracks, at_s: float | None = None, epoch=EPOCH, lens=()) -> None:
+    async def tick(self, *tracks, at_s: float | None = None, epoch=EPOCH, lens=(), view=None) -> None:
         self.seq += 1
         ts = T0 + int((self.seq if at_s is None else at_s) * S)
         await self.em._observe(TracksMessage(
             camera_id="gate", sequence=self.seq, timestamp_ns=ts, tracks=list(tracks),
             frame_width=1000, frame_height=1000, epoch=epoch, lens_obstructions=list(lens),
+            view_moved_ns=view,
         ))
 
     def rec(self, tid):
@@ -218,15 +219,16 @@ def test_a_parking_zone_hears_only_a_moving_vehicle(pg, tmp_path):
 def test_a_vehicle_at_rest_files_parked_and_its_visit_is_due_a_departure_is_a_new_visit(pg, tmp_path):
     """A car born standing still — a static-clutter phantom, an IR re-birth —
     never arrived, so it files no object_parked; one that drives off after
-    that is a departure all the same."""
+    that is a departure all the same. A box that shifts on the spot is
+    neither: leaving and parking again both take half the object's own size."""
     async def body(w):
-        await w.tick(track(1, 300, cls=CAR))
+        await w.tick(track(1, 100, cls=CAR))
         await w.tick(track(1, 320, cls=CAR, motion="stationary"))
         await w.tick(track(1, 320, cls=CAR, motion="parked"))
         assert w.rec(1).park_finalize_due and w.rec(1).came_to_rest
         first = w.rec(1).db_track_id
         w.rec(1).parked_finalized = True
-        await w.tick(track(1, 340, cls=CAR))
+        await w.tick(track(1, 500, cls=CAR))
         assert w.rec(1).db_track_id != first and not w.rec(1).parked_finalized
         await w.tick(track(2, 0, cls=CAR))
         await w.tick(track(2, 0, cls=CAR, motion="stationary"))
@@ -234,6 +236,9 @@ def test_a_vehicle_at_rest_files_parked_and_its_visit_is_due_a_departure_is_a_ne
         await w.tick(track(3, 500, cls=CAR, motion="parked"))
         await w.tick(track(3, 520, cls=CAR))
         await w.tick(track(3, 520, cls=CAR, motion="stationary"))
+        assert not w.rec(3).park_finalize_due
+        await w.tick(track(3, 800, cls=CAR))
+        await w.tick(track(3, 800, cls=CAR, motion="stationary"))
         await w.tick(track(4, 700, cls=CAR, motion="stationary"))
         await w.tick(track(4, 700, cls=CAR, motion="parked"))
         assert [e[:3] for e in await w.events()] == [
@@ -244,6 +249,34 @@ def test_a_vehicle_at_rest_files_parked_and_its_visit_is_due_a_departure_is_a_ne
         ]
         assert not w.rec(2).park_finalize_due
         assert w.rec(3).park_finalize_due
+
+    run(pg, tmp_path, body)
+
+
+def test_a_parked_box_that_flips_files_nothing_until_the_subject_leaves_it(pg, tmp_path):
+    async def body(w):
+        await w.tick(track(1, 100, cls=CAR))
+        await w.tick(track(1, 400, cls=CAR, motion="parked"))
+        for _ in range(3):
+            await w.tick(track(1, 440, cls=CAR))
+            await w.tick(track(1, 400, cls=CAR, motion="parked"))
+        assert [e[0] for e in await w.events()] == ["object_parked"]
+        await w.tick(track(1, 440, cls=CAR))
+        await w.tick(track(1, 600, cls=CAR))
+        await w.tick(track(1, 800, cls=CAR))
+        assert [e[0] for e in await w.events()] == ["object_parked", "object_unparked"]
+
+    run(pg, tmp_path, body)
+
+
+def test_a_hold_on_the_spot_someone_left_is_not_them_coming_to_rest(pg, tmp_path):
+    async def body(w):
+        await w.tick(track(1, 100))
+        await w.tick(track(1, 600))
+        for _ in range(3):
+            await w.tick(track(1, 600, motion="parked", held=True))
+        assert await w.events() == []
+        assert w.rec(1).last_motion_state == "active" and not w.rec(1).came_to_rest
 
     run(pg, tmp_path, body)
 
@@ -341,6 +374,33 @@ def test_something_on_the_lens_is_told_once_and_so_is_its_clearing(pg, tmp_path)
         w.em._lens_state.clear()
         await w.tick()
         assert await w.pool.fetchval("SELECT count(*) FROM events") == 2
+
+    run(pg, tmp_path, body)
+
+
+def test_a_moved_camera_is_told_once_dated_to_the_move_and_so_is_its_return(pg, tmp_path):
+    moved = T0 - 600 * S
+
+    async def body(w):
+        await w.tick()
+        await w.tick(view=0)
+        for _ in range(3):
+            await w.tick(view=moved)
+        await w.tick()
+        w.em._view_state.clear()
+        await w.tick(view=moved)
+        await w.tick(view=0, at_s=40)
+        await w.tick(view=0)
+        rows = await w.pool.fetch(
+            "SELECT kind, at FROM events WHERE kind LIKE 'camera_%' ORDER BY at"
+        )
+        assert [(r["kind"], r["at"].timestamp()) for r in rows] == [
+            ("camera_moved", moved / S),
+            ("camera_returned", (T0 + 40 * S) / S),
+        ]
+        assert [f["view"] for f in w.em._snapshot.frames] == [
+            None, 0, moved, moved, moved, None, moved, 0, 0,
+        ]
 
     run(pg, tmp_path, body)
 

@@ -86,6 +86,7 @@ class TelemetryAccumulator:
                 cls: DroppedWindowStats(
                     conf=reasons.get("conf", 0),
                     size=reasons.get("size", 0),
+                    oversize=reasons.get("oversize", 0),
                     disabled=reasons.get("disabled", 0),
                 )
                 for cls, reasons in self._dropped.get(cam, {}).items()

@@ -28,7 +28,7 @@ from baba_api.auth import (
     require_role,
     require_role_for_writes,
 )
-from baba_api.camera_ctl import serve_profile_requests, sweep_overrides
+from baba_api.camera_ctl import keep_lamp_rails, serve_profile_requests, sweep_overrides
 from baba_api.config import ApiConfig
 from baba_api.db import apply_migrations
 from baba_api.deliveries_sweeper import run_sweeper as run_deliveries_sweeper
@@ -46,6 +46,7 @@ from baba_api.routes_analytics import analytics_router
 from baba_api.routes_audit import audit_router
 from baba_api.routes_auth import auth_router
 from baba_api.routes_camera_light import camera_light_router
+from baba_api.routes_camera_ptz import camera_ptz_router
 from baba_api.routes_detection_rules import detection_rules_router
 from baba_api.routes_discovery import discovery_router
 from baba_api.routes_events import events_router
@@ -59,6 +60,7 @@ from baba_api.routes_rules import rules_router
 from baba_api.routes_scene_states import scene_states_router
 from baba_api.routes_search import search_router
 from baba_api.routes_sightings import sightings_router
+from baba_api.routes_site import site_router
 from baba_api.routes_stats import stats_router
 from baba_api.routes_telemetry import telemetry_router
 from baba_api.routes_thumbnails import thumbnails_router
@@ -89,6 +91,24 @@ async def _camera_override_sweeper(pool, stop: asyncio.Event) -> None:
             log.exception("camera override sweep failed — continuing")
         with suppress(TimeoutError, asyncio.TimeoutError):
             await asyncio.wait_for(stop.wait(), timeout=_OVERRIDE_SWEEP_S)
+
+
+# How often an armed floodlight's device timer is checked against tonight.
+# Sunset moves two minutes a day, so this is generous; a new site position does
+# not wait for it (`lamp_rails_wake`).
+_LAMP_RAIL_S = 1800.0
+
+
+async def _lamp_rail_keeper(pool, stop: asyncio.Event, wake: asyncio.Event) -> None:
+    """Keep every armed floodlight's device timer on the night at the site."""
+    while not stop.is_set():
+        wake.clear()
+        try:
+            await keep_lamp_rails(pool)
+        except Exception:
+            log.exception("floodlight timer round failed — continuing")
+        with suppress(TimeoutError, asyncio.TimeoutError):
+            await asyncio.wait_for(wake.wait(), timeout=_LAMP_RAIL_S)
 
 
 async def _started(start: Awaitable[object], failure: str) -> bool:
@@ -260,6 +280,11 @@ async def lifespan(app: FastAPI):
         name="camera-override-sweeper",
         log=log,
     )
+    lamp_rail_task = spawn(
+        _lamp_rail_keeper(pool, camera_override_stop, app.state.lamp_rails_wake),
+        name="lamp-rail-keeper",
+        log=log,
+    )
 
     # Deliveries retention sweeper. Keeps notification_deliveries from
     # growing unbounded over months. Disabled with
@@ -319,8 +344,11 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await face_recompute_task
         camera_override_stop.set()
+        app.state.lamp_rails_wake.set()
         with suppress(asyncio.CancelledError, Exception):
             await camera_override_task
+        with suppress(asyncio.CancelledError, Exception):
+            await lamp_rail_task
         # Hand every held camera back on the way out. The next start would
         # recover them anyway, but a clean shutdown should not leave the
         # operator's night view swapped out for however long that takes.
@@ -376,6 +404,7 @@ def build_app(config: ApiConfig) -> FastAPI:
     )
     app.state.config = config
     app.state.background_tasks = TaskOwner("api-background", log)
+    app.state.lamp_rails_wake = asyncio.Event()
 
     # CORS only matters when the UI is on a different origin. In dev the
     # SvelteKit proxy is same-origin (everything goes through :5173), so the
@@ -464,6 +493,7 @@ def build_app(config: ApiConfig) -> FastAPI:
     # admin gate for writes, same policy as the rest of the AI surface.
     app.include_router(telemetry_router, dependencies=admin_writes)
     app.include_router(health_router, dependencies=admin_writes)
+    app.include_router(site_router, dependencies=admin_writes)
     app.include_router(notifications_router, dependencies=admin_writes)
     app.include_router(rules_router, dependencies=admin_writes)
 
@@ -471,6 +501,7 @@ def build_app(config: ApiConfig) -> FastAPI:
     # to read as well as write.
     app.include_router(users_router, dependencies=admin_only)
     app.include_router(audit_router, dependencies=admin_only)
+    app.include_router(camera_ptz_router, dependencies=admin_only)
 
     app.include_router(sse_router)  # SSE feeds; each route auths via current_user
     app.include_router(live_router)  # live grid stills; auths via current_user (cookie)

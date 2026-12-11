@@ -25,17 +25,21 @@ import contextlib
 import json
 import logging
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from baba_core.light_profiles import record_change
+from baba_core.localtime import LOCAL_TZ, local_today
+
+from baba_api.sun import sun_times
 
 log = logging.getLogger(__name__)
 
 __all__ = [
     "PLATE_PROFILE",
+    "SITE_KEY",
     "CameraCreds",
     "NotThisApi",
     "apply_profile",
@@ -43,11 +47,14 @@ __all__ = [
     "creds_for",
     "get_light",
     "has_no_light",
+    "keep_lamp_rails",
+    "lamp_rail",
     "note_armed_mode",
     "read_settings",
     "restore",
     "serve_profile_requests",
     "set_light",
+    "site_of",
     "sweep_overrides",
     "write_settings",
 ]
@@ -260,29 +267,61 @@ async def get_light(creds: CameraCreds) -> dict:
 _MODE_ARMED = 3
 _MODE_OFF = 0
 
-# The device's own timer, opened all the way, because the MODE is the switch and
-# the timer is only in its way. Measured on west at 21:04 on 03.09, reading the
-# lamp back after each write: mode 3 burns for as long as the timer allows and
-# mode 1 does not burn at all — so what decides whether the yard is lit is which
-# mode we write, and the window only decides whether that write is allowed to
-# mean anything.
+# The device's own timer is the only thing that still decides when neither this
+# system nor the house is running, so it is set to the night: sunset to sunrise
+# at the site, written again on every arming and kept current by
+# `keep_lamp_rails()`.
 #
-# Left at the factory 21:00-05:00 it silently overruled everything. Proved from
-# the archive on 26.08: at 20:48 a car with headlights and two people in frame,
-# the camera armed, the lamp off; at 21:00:45 the luma jumped to 108 and the
-# picture went colour. Moving the decision to DIDA, which measures the dark, was
-# the whole point, and a fixed clock underneath it cannot be right twice in a
-# row — an hour late in August, four and a half in December.
+# Measured on west, reading the lamp back after each write: mode 3 burns for as
+# long as the timer allows — at 21:04 on 03.09 and equally at 13:02 on 11.12, in
+# full daylight — and mode 1 does not burn at all. So inside the window the MODE
+# is the switch, and the house (which measures the dark, about half an hour
+# inside this window at either end) turns it on and off. Outside the window a
+# lamp nobody disarmed goes out on its own, and comes back at sunset.
 #
-# So: open the window, and let on and off be on and off.
+# The window is never a fixed clock. The factory 21:00-05:00 overruled the house
+# every evening (26.08: a car and two people at 20:48, armed, lamp off until
+# 21:00:45), and no fixed pair of hours is right in both December and June.
 #
-# The device cannot express a whole day: its end minute is exclusive, so
-# 00:00-23:59 left the lamp off from 23:59:00 to 00:00:00 every night, and in
-# colour night view that minute is a black frame — every west region went
-# `blinded` at 23:59:20, 13 nights of 14 (luma 135 → 7 → 137 in the 8.12. archive).
-# The window crosses midnight (the factory 21:00-05:00 does), so the one minute
-# it cannot cover is put at noon, where no lamp is needed.
-_LAMP_RAIL = {"StartHour": 12, "StartMin": 0, "EndHour": 11, "EndMin": 59}
+# Nor is it the whole day. The device cannot express one — its end minute is
+# exclusive, so 00:00-23:59 put the lamp out from 23:59:00 to 00:00:00 every
+# night, a black frame in colour night view (luma 135 → 7 → 137 in the 8.12.
+# archive) — and 12:00-11:59, which moved that minute to noon, let a lamp the
+# house failed to disarm burn through the day. It remains only for a site whose
+# position nobody has entered, which the health report says, or where the sun
+# does not set.
+_LAMP_RAIL_OPEN = {"StartHour": 12, "StartMin": 0, "EndHour": 11, "EndMin": 59}
+_RAIL_KEYS = ("StartHour", "StartMin", "EndHour", "EndMin")
+
+
+# Where the site is: `app_settings['site']`, {"lat", "lon"} in degrees, north
+# and east positive. The operator sets it in Settings → System.
+SITE_KEY = "site"
+
+
+async def site_of(pool: Any) -> tuple[float, float] | None:
+    """The site's latitude and longitude, or None while nobody has entered them."""
+    raw = await pool.fetchval("SELECT value FROM app_settings WHERE key = $1", SITE_KEY)
+    if raw is None:
+        return None
+    value = json.loads(raw) if isinstance(raw, str) else raw
+    return float(value["lat"]), float(value["lon"])
+
+
+def lamp_rail(site: tuple[float, float] | None, day: date | None = None) -> dict:
+    """The device timer for `day`: from sunset to sunrise at `site`, on the
+    camera's clock (local time). Open across the day where there is no night to
+    name — no site, or a sun that does not set."""
+    times = sun_times(day or local_today(), *site) if site else None
+    if times is None:
+        return dict(_LAMP_RAIL_OPEN)
+    rise, sset = (t.astimezone(LOCAL_TZ) for t in times)
+    # Outwards to the whole minute: the end minute is exclusive on the device.
+    rise += timedelta(minutes=1)
+    return {
+        "StartHour": sset.hour, "StartMin": sset.minute,
+        "EndHour": rise.hour, "EndMin": rise.minute,
+    }
 
 
 async def set_light(
@@ -291,6 +330,7 @@ async def set_light(
     on: bool,
     bright: int | None = None,
     armed_mode: int | None = None,
+    site: tuple[float, float] | None = None,
 ) -> tuple[dict, int | None]:
     """Arm or disarm the floodlight, optionally setting brightness.
 
@@ -298,8 +338,7 @@ async def set_light(
     is the only record of how this lamp is meant to be armed, and switching it
     off is what destroys it.
 
-    Arming also widens the device's own timer to `_LAMP_RAIL`. Left alone it is
-    a second opinion about darkness, checked after ours and quietly winning.
+    Arming also sets the device's own timer to `lamp_rail(site)`, tonight.
 
     Callers say on/off; which vendor field carries that is this module's
     problem and must not leak to them.
@@ -309,7 +348,7 @@ async def set_light(
     mode = (armed_mode or was or _MODE_ARMED) if on else _MODE_OFF
     body = {**led, "channel": 0, "mode": int(mode)}
     if on:
-        body["LightingSchedule"] = dict(_LAMP_RAIL)
+        body["LightingSchedule"] = lamp_rail(site)
     if bright is not None:
         body["bright"] = max(0, min(100, int(bright)))
     await _call(
@@ -318,6 +357,46 @@ async def set_light(
         [{"cmd": "SetWhiteLed", "action": 0, "param": {"WhiteLed": body}}],
     )
     return body, (int(was) if was else None)
+
+
+async def keep_lamp_rails(pool: Any) -> int:
+    """Put tonight's window on every armed lamp whose device timer is not it.
+
+    Arming writes the window, but a lamp can stay armed for weeks without being
+    armed again — the house down, or its rule reading "already on" — while
+    sunset moves two minutes a day, and the vendor's app can rewrite the timer
+    at any time. An unarmed lamp is left alone: arming will set it.
+    """
+    rail = lamp_rail(await site_of(pool))
+    rows = await pool.fetch(
+        "SELECT slug, stream_url FROM cameras"
+        " WHERE enabled AND light_armed_mode IS NOT NULL"
+    )
+    moved = 0
+    for row in rows:
+        creds = creds_for(row["stream_url"])
+        if creds is None:
+            continue
+        try:
+            led = await get_light(creds)
+            sched = led.get("LightingSchedule") or {}
+            if not led.get("mode") or all(sched.get(k) == rail[k] for k in _RAIL_KEYS):
+                continue
+            await _call(
+                creds,
+                "SetWhiteLed",
+                [{"cmd": "SetWhiteLed", "action": 0, "param": {"WhiteLed": {
+                    **led, "channel": 0, "LightingSchedule": rail}}}],
+            )
+        except Exception:
+            log.exception("camera %s: the floodlight timer was not checked", row["slug"])
+            continue
+        moved += 1
+        log.info(
+            "camera %s: floodlight timer %s -> %02d:%02d-%02d:%02d",
+            row["slug"], sched, *(rail[k] for k in _RAIL_KEYS),
+        )
+    return moved
 
 
 async def armed_mode_of(pool: Any, camera_id: Any) -> int | None:

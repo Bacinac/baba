@@ -174,9 +174,9 @@ class CameraWorker:
         Rate selection: full `target_fps` while the tracker's activity feed is
         fresh and reported something active within the ACTIVE_HOLD window (or
         whenever the feed is stale/absent — fail toward coverage); `idle_fps`
-        otherwise. Pacing uses decoder PTS when available so the kept-frame
-        cadence is stream-time-accurate; a PTS that jumps backwards (camera
-        reconnect) resets the pacing baseline."""
+        otherwise. Pacing goes by the frames' own times, so the kept-frame
+        cadence follows the stream and not the decode; a time that jumps
+        backwards (the clock was stepped) resets the pacing baseline."""
         now_ns = time.time_ns()
         if self._last_signal_ns == 0 or now_ns - self._last_signal_ns > int(
             _ACTIVITY_STALE_S * 1e9
@@ -211,7 +211,7 @@ class CameraWorker:
             )
             if self._stats is not None:
                 self._stats.incr("fps_transitions")
-        ref_ns = pts_ns if pts_ns > 0 else now_ns
+        ref_ns = pts_ns
         if self._last_kept_ref_ns and ref_ns < self._last_kept_ref_ns:
             self._last_kept_ref_ns = 0
         if not idle:
@@ -340,9 +340,13 @@ class CameraWorker:
                 self.spec.slug,
                 decoder.capabilities.name,
             )
-            # Fresh decoder → fresh PTS timeline; restart idle pacing.
+            # Fresh decoder; restart idle pacing.
             self._last_kept_ref_ns = 0
             async for frame_array, pts_ns in decoder.frames(self._stop):
+                if pts_ns <= 0:
+                    raise RuntimeError(
+                        f"decoder {decoder.capabilities.name} gave a frame without its time"
+                    )
                 if adaptive and not self._keep_frame(pts_ns):
                     self._tel_dropped_idle += 1
                     if self._stats is not None:
@@ -420,9 +424,11 @@ class CameraWorker:
             )
         self._sample_light(frame_array, fmt, h)
         ring.push(frame_array, sequence=self._sequence, pts_ns=pts_ns)
+        # The frame's time, not the time of this publish: everything
+        # downstream stamps what it saw with it, and cuts the recording by it.
         await publisher.publish(
             sequence=self._sequence,
-            timestamp_ns=time.time_ns(),
+            timestamp_ns=pts_ns,
             pixels=frame_array,
             pts_ns=pts_ns,
         )

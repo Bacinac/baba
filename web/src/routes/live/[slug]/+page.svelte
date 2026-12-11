@@ -14,6 +14,8 @@
     type Feed,
   } from "#lib/api/index.js";
   import LiveStream from "#lib/LiveStream.svelte";
+  import PtzPanel from "#lib/PtzPanel.svelte";
+  import { auth } from "#lib/auth.svelte.js";
 
   let slug = $derived(page.params.slug as string);
   let camera = $state<Camera | null>(null);
@@ -328,3 +330,7 @@
     </div>
   {/if}
 </div>
+
+{#if camera && auth.user?.role === "admin"}
+  <PtzPanel cameraId={camera.id} />
+{/if}

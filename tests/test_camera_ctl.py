@@ -8,6 +8,7 @@ starts up afterwards.
 
 import asyncio
 import json
+from datetime import date
 
 from baba_api.camera_ctl import apply_profile, creds_for, restore, set_light
 
@@ -148,16 +149,109 @@ def test_on_and_off_are_the_field_that_persists(monkeypatch):
     assert "state" in sent["body"], "the rest of the object goes back untouched"
     assert sent["body"]["LightingSchedule"] == {"StartHour": 21}, \
         "switching off changes nothing but the mode"
-    asyncio.run(set_light(CREDS, on=True, bright=250))
+    asyncio.run(set_light(CREDS, on=True, bright=250, site=ZAGREB))
     assert sent["body"]["mode"] == 3
     assert sent["body"]["bright"] == 100, "brightness is clamped, not passed through"
-    assert sent["body"]["LightingSchedule"] == {
-        "StartHour": 12, "StartMin": 0, "EndHour": 11, "EndMin": 59}, \
-        "arming opens the device's own timer all the way — the mode is the switch"
-    sched = sent["body"]["LightingSchedule"]
-    gap = (sched["EndHour"] * 60 + sched["EndMin"]) % (24 * 60)
-    assert 9 * 60 <= gap <= 15 * 60, \
-        "the one minute the device timer cannot cover must fall in daylight, never at night"
+    assert sent["body"]["LightingSchedule"] == mod.lamp_rail(ZAGREB), \
+        "arming sets the device's own timer to tonight"
+
+
+ZAGREB = (45.81, 15.98)
+
+
+def _minutes(rail, which):
+    return rail[f"{which}Hour"] * 60 + rail[f"{which}Min"]
+
+
+def test_the_device_timer_is_the_night_at_the_site():
+    """Measured on west 11.12 at 13:02: mode 3 burns in full daylight for as long
+    as the device timer allows. With the timer open across the day, the only
+    thing that put the lamp out was the house disarming it at dawn. The window
+    is sunset to sunrise, so a lamp nobody disarmed goes out by itself — and it
+    follows the season, because no fixed clock is right in December and June."""
+    import baba_api.camera_ctl as mod
+
+    # Zagreb, by the almanac: 11.12. 07:27-16:10 CET, 21.06. 05:05-20:50 CEST.
+    for day, rise, sset in ((date(2026, 12, 11), 7 * 60 + 27, 16 * 60 + 10),
+                            (date(2026, 6, 21), 5 * 60 + 5, 20 * 60 + 50)):
+        rail = mod.lamp_rail(ZAGREB, day)
+        assert abs(_minutes(rail, "Start") - sset) <= 4, (day, rail)
+        assert abs(_minutes(rail, "End") - rise) <= 4, (day, rail)
+        assert _minutes(rail, "Start") > _minutes(rail, "End"), \
+            "the window crosses midnight, so the minute the device cannot cover is never at night"
+
+
+def test_a_site_without_a_position_keeps_the_lamp_usable():
+    """Not knowing where the site is must not cost the yard its light at night:
+    the timer stays open, with its gap at noon. The health report is what says
+    so (`lamps: open`)."""
+    import baba_api.camera_ctl as mod
+
+    rail = mod.lamp_rail(None, date(2026, 12, 11))
+    assert 9 * 60 <= _minutes(rail, "End") <= 15 * 60
+    assert _minutes(rail, "Start") == (_minutes(rail, "End") + 1) % 1440
+    # Midsummer at 70 N: the sun does not set, and there is no night to name.
+    assert mod.lamp_rail((70.0, 25.0), date(2026, 6, 21)) == rail
+
+
+def test_the_site_is_the_operators_row():
+    import baba_api.camera_ctl as mod
+
+    class Pool:
+        def __init__(self, value):
+            self.value = value
+
+        async def fetchval(self, sql, key):
+            assert "app_settings" in sql and key == "site"
+            return self.value
+
+    assert asyncio.run(mod.site_of(Pool(None))) is None
+    # asyncpg hands jsonb back as text unless a codec is set.
+    assert asyncio.run(mod.site_of(Pool('{"lat": 45.81, "lon": 15.98}'))) == ZAGREB
+    assert asyncio.run(mod.site_of(Pool({"lat": 45.81, "lon": 15.98}))) == ZAGREB
+
+
+class LampPool:
+    def __init__(self, urls):
+        self.urls = urls
+
+    async def fetchval(self, _sql, *_args):
+        return {"lat": ZAGREB[0], "lon": ZAGREB[1]}
+
+    async def fetch(self, _sql, *_args):
+        return [{"slug": f"cam{i}", "stream_url": u} for i, u in enumerate(self.urls)]
+
+
+def test_an_armed_lamp_is_kept_on_tonights_window(monkeypatch):
+    """Arming writes the window, but a lamp can stay armed for weeks without
+    being armed again while sunset moves two minutes a day, and the vendor's app
+    can rewrite the timer. Only an armed lamp with another window is written,
+    and nothing but the window changes."""
+    import baba_api.camera_ctl as mod
+
+    tonight = mod.lamp_rail(ZAGREB)
+    stale = {"StartHour": 12, "StartMin": 0, "EndHour": 11, "EndMin": 59}
+    leds = {
+        "10.0.0.1": {"mode": 3, "state": 1, "bright": 50, "LightingSchedule": stale},
+        "10.0.0.2": {"mode": 3, "state": 1, "bright": 50, "LightingSchedule": dict(tonight)},
+        "10.0.0.3": {"mode": 0, "state": 0, "bright": 50, "LightingSchedule": stale},
+    }
+    sent = {}
+
+    async def _call(creds, cmd, body):
+        if creds.host == "10.0.0.4":
+            raise TimeoutError
+        if cmd == "GetWhiteLed":
+            return {"WhiteLed": leds[creds.host]}
+        sent[creds.host] = body[0]["param"]["WhiteLed"]
+        return {}
+
+    monkeypatch.setattr(mod, "_call", _call)
+    pool = LampPool([f"rtsp://admin:pw@10.0.0.{n}:554/x" for n in (4, 1, 2, 3)])
+    assert asyncio.run(mod.keep_lamp_rails(pool)) == 1, \
+        "a camera that is away does not stop the others"
+    assert list(sent) == ["10.0.0.1"]
+    assert sent["10.0.0.1"] == {**leds["10.0.0.1"], "channel": 0, "LightingSchedule": tonight}
 
 
 def test_the_login_is_found_in_the_query_string_too():

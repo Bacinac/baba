@@ -415,6 +415,31 @@
     ]
   },
   "fixtures": {
+    "/cameras/f7e71244-3878-451d-984a-0e94d16b52d8/ptz": {
+      "pan_tilt": true,
+      "zoom": true,
+      "can_preset": true,
+      "presets": [
+        {
+          "id": 0,
+          "name": "Parking",
+          "home": false
+        },
+        {
+          "id": 1,
+          "name": "Door",
+          "home": false
+        },
+        {
+          "id": 2,
+          "name": "BABA",
+          "home": true
+        }
+      ],
+      "home": true,
+      "away_since": null,
+      "tracking": false
+    },
     "/system/health": {
       "at": "2026-11-23T20:00:00Z",
       "ok": true,

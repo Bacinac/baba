@@ -28,6 +28,7 @@
   // Live-drag buffer for the min-size slider — same pattern as `drag` for
   // confidence: oninput updates locally, onchange persists.
   let dragSize = $state<Record<string, number>>({});
+  let dragMaxSize = $state<Record<string, number>>({});
 
   async function refresh() {
     loading = true;
@@ -71,6 +72,7 @@
     enabled: boolean;     // effective on this camera
     confidence: number;   // effective on this camera
     minBoxPct: number;    // effective on this camera
+    maxBoxPct: number;    // effective on this camera
     overridden: boolean;  // a per-camera row actually changes the outcome
     source: string;       // unconfigured | global | override | not-allowed
   };
@@ -89,9 +91,10 @@
         const enabled = e?.enabled ?? false;
         const confidence = e?.min_confidence ?? 1;
         const minBoxPct = e?.min_box_pct ?? 0;
+        const maxBoxPct = e?.max_box_pct ?? 0;
         const source = e?.source ?? "not-allowed";
         return {
-          cls, global: g, override: o, enabled, confidence, minBoxPct,
+          cls, global: g, override: o, enabled, confidence, minBoxPct, maxBoxPct,
           overridden: source === "override", source,
         };
       });
@@ -124,6 +127,9 @@
         min_box_pct: patch.min_box_pct !== undefined
           ? patch.min_box_pct
           : existing?.min_box_pct ?? null,
+        max_box_pct: patch.max_box_pct !== undefined
+          ? patch.max_box_pct
+          : existing?.max_box_pct ?? null,
       };
       // Don't persist a row that changes nothing. Two ways that happens:
       // it resolves to the global default, or there IS no global row — in
@@ -132,14 +138,17 @@
       const effConf = next.min_confidence ?? g?.min_confidence ?? 0;
       const effEnabled = next.enabled ?? g?.enabled ?? false;
       const effMinBox = next.min_box_pct ?? g?.min_box_pct ?? 0;
+      const effMaxBox = next.max_box_pct ?? g?.max_box_pct ?? 0;
       const gConf = g?.min_confidence ?? 0;
       const gEnabled = g?.enabled ?? false;
       const gMinBox = g?.min_box_pct ?? 0;
+      const gMaxBox = g?.max_box_pct ?? 0;
       const inert =
         g == null ||
         (effEnabled === gEnabled &&
           Math.abs(effConf - gConf) < 0.005 &&
-          Math.abs(effMinBox - gMinBox) < 0.05);
+          Math.abs(effMinBox - gMinBox) < 0.05 &&
+          Math.abs(effMaxBox - gMaxBox) < 0.05);
       if (inert) {
         if (existing) {
           await api.deleteCameraDetectionRule(cameraId, cls);
@@ -163,6 +172,7 @@
       savingClass = null;
       delete drag[cls];
       delete dragSize[cls];
+      delete dragMaxSize[cls];
     }
   }
 
@@ -178,6 +188,7 @@
       savingClass = null;
       delete drag[cls];
       delete dragSize[cls];
+      delete dragMaxSize[cls];
     }
   }
 
@@ -205,7 +216,7 @@
   {:else}
     <div class="space-y-2">
       <div
-        class="flex flex-wrap gap-x-4 gap-y-1 md:grid md:grid-cols-[11rem_1fr_3.5rem_1fr_4.5rem_7.5rem_auto] items-center md:gap-3 px-3 text-2xs [&>span:empty]:max-md:hidden font-medium uppercase tracking-wide text-baba-text-faint"
+        class="flex flex-wrap gap-x-4 gap-y-1 md:grid md:grid-cols-[11rem_1fr_3.5rem_1fr_4.5rem_1fr_4.5rem_7.5rem_auto] items-center md:gap-3 px-3 text-2xs [&>span:empty]:max-md:hidden font-medium uppercase tracking-wide text-baba-text-faint"
         aria-hidden="true"
       >
         <span></span>
@@ -219,12 +230,17 @@
           {t("detection_rules_min_size")}
         </span>
         <span></span>
+        <span class="flex items-center gap-1.5">
+          <span class="inline-block h-1.5 w-1.5 rounded-full bg-amber-500/80"></span>
+          {t("detection_rules_max_size")}
+        </span>
+        <span></span>
         <span></span>
         <span></span>
       </div>
       {#each rows as r (r.cls)}
         <div
-          class="grid grid-cols-[1fr_auto_auto] md:grid-cols-[11rem_1fr_3.5rem_1fr_4.5rem_7.5rem_auto] items-center gap-x-3 gap-y-1 md:gap-3 rounded border bg-baba-bg/40 px-3 py-2"
+          class="grid grid-cols-[1fr_auto_auto] md:grid-cols-[11rem_1fr_3.5rem_1fr_4.5rem_1fr_4.5rem_7.5rem_auto] items-center gap-x-3 gap-y-1 md:gap-3 rounded border bg-baba-bg/40 px-3 py-2"
           class:border-baba-accent={r.overridden}
           class:border-baba-border={!r.overridden}
         >
@@ -277,6 +293,26 @@
             title={t("detection_rules_min_size")}
           >
             {formatNumber(dragSize[r.cls] ?? r.minBoxPct, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
+          </div>
+          <input
+            type="range"
+            min="0" max="100" step="1"
+            value={dragMaxSize[r.cls] ?? r.maxBoxPct}
+            disabled={!r.enabled || savingClass === r.cls}
+            oninput={(e) => {
+              dragMaxSize[r.cls] = parseFloat((e.target as HTMLInputElement).value);
+            }}
+            onchange={(e) => saveOverride(r.cls, {
+              max_box_pct: parseFloat((e.target as HTMLInputElement).value),
+            })}
+            class="w-full accent-amber-500 max-md:row-start-4 max-md:col-span-2"
+            class:opacity-40={!r.enabled}
+          />
+          <div
+            class="text-right font-mono text-s text-baba-text-faint max-md:row-start-4 max-md:col-start-3"
+            title={t("detection_rules_max_size")}
+          >
+            {formatNumber(dragMaxSize[r.cls] ?? r.maxBoxPct, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
           </div>
           <label class="inline-flex items-center gap-2 text-s max-md:row-start-1 max-md:col-start-2">
             <Toggle size="small" checked={r.enabled} disabled={savingClass === r.cls} onclick={() => saveOverride(r.cls, { enabled: !r.enabled })} />

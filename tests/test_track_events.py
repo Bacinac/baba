@@ -11,21 +11,21 @@ def test_parked_and_departure_events_link_their_separate_visits(pg, tmp_path, co
     from test_observe import CAR, run, track
 
     async def body(w):
-        await w.tick(track(1, 300, cls=CAR))
+        await w.tick(track(1, 100, cls=CAR))
         await w.tick(track(1, 320, cls=CAR, motion="parked"))
         arrival = w.rec(1)
         w.em._finalizations.enqueue("gate", 1, arrival, parked=True)
         if commit_arrival:
             await w.em._finalizations.drain(w.em._finalize)
             assert arrival.parked_finalized
-        await w.tick(track(1, 450, cls=CAR))
+        await w.tick(track(1, 500, cls=CAR))
         departure = w.rec(1)
         rows = await w.pool.fetch("SELECT kind,track_id,payload FROM events ORDER BY at")
         assert [r["kind"] for r in rows] == ["object_parked", "object_unparked"]
         assert [r["track_id"] for r in rows] == [arrival.db_track_id, departure.db_track_id]
         assert departure.db_track_id != arrival.db_track_id
         assert all(json.loads(row["payload"])["class_id"] == 2 for row in rows)
-        await w.tick(track(1, 480, cls=CAR))
+        await w.tick(track(1, 530, cls=CAR))
         assert await w.pool.fetchval("SELECT count(*) FROM events WHERE kind='object_unparked'") == 1
         await w.em._finalizations.drain(w.em._finalize)
         assert arrival.parked_finalized and w.rec(1) is departure

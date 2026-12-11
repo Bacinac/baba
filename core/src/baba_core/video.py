@@ -88,9 +88,10 @@ class VideoDecoder(ABC):
         ends. The iterator honours target_fps either at the pipeline level
         (if capabilities say so) or by skipping frames in Python.
 
-        pts_ns is the source-side monotonic timestamp (PyAV `frame.time`
-        converted to ns). Zero is acceptable when the source provides no PTS
-        (rare; some MJPEG-over-HTTP cameras)."""
+        pts_ns is when the frame's packet arrived: this host's wall clock in
+        ns since the epoch, the clock the recorder stamps its segments with.
+        It is not the time the decoded frame came out, which is later by the
+        decode. A decoder that cannot tell raises; it never yields a guess."""
 
     @abstractmethod
     async def close(self) -> None:

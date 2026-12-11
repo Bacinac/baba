@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import signal
+import time
 import uuid
 from pathlib import Path
 
@@ -15,8 +16,11 @@ writers = []
 
 async def local_source(*args, **kwargs):
     if args[0] == 'ffmpeg' and '-rtsp_transport' in args:
-        suffix = args[args.index('-c'):]
-        args = ('ffmpeg', '-hide_banner', '-loglevel', 'warning', '-re', '-stream_loop', '-1', '-i', '/tmp/source.mp4', *suffix)
+        # The file stands in for the camera under the recorder's own logging;
+        # its timestamps are shifted onto the wall clock, where
+        # -use_wallclock_as_timestamps puts a live stream's.
+        args = (*args[:args.index('-rtsp_transport')], '-re', '-stream_loop', '-1', '-i', '/tmp/source.mp4',
+                '-output_ts_offset', f'{time.time():.6f}', *args[args.index('-c'):])
     proc = await real_exec(*args, **kwargs)
     if args[0] == 'ffmpeg' and '-re' in args:
         writers.append(proc)

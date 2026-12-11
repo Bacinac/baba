@@ -8,6 +8,7 @@ restart (E1.21, E1.22).
 """
 
 import asyncio
+import logging
 import os
 from datetime import UTC, datetime, timedelta
 
@@ -23,6 +24,7 @@ class _Pool:
         self.closed = set(closed)
         self.fetches = 0
         self.writes: list[dict[str, datetime | None]] = []
+        self.started: dict[str, datetime] = {}
         self.fail = False
 
     async def fetch(self, _sql, *_args):
@@ -32,8 +34,11 @@ class _Pool:
     async def execute(self, _sql, *args):
         if self.fail:
             raise ConnectionError("database down")
-        _camera, _started, ended, _durations, paths, _sizes, _codec = args
-        self.writes.append(dict(zip((p.rsplit("/", 1)[1] for p in paths), ended, strict=True)))
+        _camera, started, ended, _durations, paths, _sizes, _codec = args
+        names = [p.rsplit("/", 1)[1] for p in paths]
+        self.writes.append(dict(zip(names, ended, strict=True)))
+        for name, at in zip(names, started, strict=True):
+            self.started.setdefault(name, at)
 
 
 def _segments(out, first, count):
@@ -137,3 +142,64 @@ def test_the_listing_is_segment_names_in_time_order(tmp_path):
     names = _segments(out, 0, 3)
     assert _list_segment_names(out) == names
     assert _list_segment_names(out / "missing") == []
+
+
+# A segment's file name holds the second the muxer opened it in; its first
+# frame arrived up to a second later (A1.21). ffmpeg reports that time, and the
+# index holds it.
+
+def _session(tmp_path, pool, count):
+    worker, out = _worker(tmp_path, pool)
+    worker._session_started_at = BASE
+    return worker, out, _segments(out, 0, count)
+
+
+def _first_frame(name: str) -> datetime:
+    return datetime.strptime(name, "%Y-%m-%d_%H-%M-%S.mp4").replace(tzinfo=UTC) + timedelta(seconds=0.7)
+
+
+def test_a_segment_is_indexed_from_its_first_frame_not_its_name(tmp_path):
+    pool = _Pool()
+    worker, out, names = _session(tmp_path, pool, 3)
+    worker._first_frame_at = {n: _first_frame(n) for n in names}
+
+    _pass(worker, out)
+
+    assert pool.started == {n: _first_frame(n) for n in names}
+
+
+def test_the_open_segment_waits_for_its_first_frame(tmp_path):
+    pool = _Pool()
+    worker, out, names = _session(tmp_path, pool, 3)
+    worker._first_frame_at = {n: _first_frame(n) for n in names[:2]}
+
+    _pass(worker, out)
+    assert list(pool.writes[-1]) == names[:2], "a start written from the name would never be corrected"
+
+    worker._first_frame_at[names[2]] = _first_frame(names[2])
+    _pass(worker, out)
+    assert pool.started[names[2]] == _first_frame(names[2])
+
+
+def test_a_segment_ffmpeg_never_reported_is_indexed_by_name_and_said_once(tmp_path, caplog):
+    pool = _Pool()
+    worker, out, names = _session(tmp_path, pool, 3)
+
+    with caplog.at_level(logging.ERROR, logger="baba_recorder.worker"):
+        _pass(worker, out, closing=True)
+        _pass(worker, out, closing=True)
+
+    assert pool.started[names[-1]] == BASE + timedelta(seconds=600)
+    assert len(caplog.records) == 1 and "did not report" in caplog.text
+
+
+def test_what_an_earlier_process_recorded_is_indexed_by_name_in_silence(tmp_path, caplog):
+    pool = _Pool()
+    worker, out = _worker(tmp_path, pool)
+    names = _segments(out, 0, 3)
+    worker._session_started_at = BASE + timedelta(hours=1)
+
+    with caplog.at_level(logging.ERROR, logger="baba_recorder.worker"):
+        _pass(worker, out)
+
+    assert pool.started[names[0]] == BASE and caplog.records == []

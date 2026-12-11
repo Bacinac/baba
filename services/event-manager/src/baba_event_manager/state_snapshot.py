@@ -30,6 +30,10 @@ That contract shapes everything here:
   back, or the last frame before the silence). Without it a mirror cannot tell
   a still camera from a dead one: west's body sat at the morning's
   `light_condition: normal` through the night after it went dark.
+* `moved` says the camera no longer looks where it has looked before (the
+  tracker's camera_view.py), and `moved_since` since when. It is about where
+  the camera points, not about what it sees, so it holds through an offline
+  spell: a camera that rebooted into a bush is still facing the bush.
 
 Only fields we actually own are sent; what we omit, the consumer does not
 mirror. `scenes` therefore appears only once a region has an evaluated state;
@@ -116,6 +120,9 @@ class StateSnapshotPublisher:
         self._since_ns: dict[str, int | None] = {}
         # Kept beside the body: it travels only while the camera is not offline.
         self._light: dict[str, str] = {}
+        # camera_uuid → ns since which the view is elsewhere, 0 = where it
+        # belongs; absent = the tracker has not said yet
+        self._moved: dict[str, int] = {}
         # camera_uuid → current body (the thing we publish)
         self._cur: dict[str, dict] = {}
         # camera_uuid → last published serialization, for change detection
@@ -142,6 +149,7 @@ class StateSnapshotPublisher:
         object_identities: dict[str, str] | None = None,
         object_identity_kinds: dict[str, str] | None = None,
         lens_obstructed: bool = False,
+        view_moved_ns: int | None = None,
     ) -> Liveness | None:
         """Fold one tracks message into the snapshot; returns the camera's
         coming online when this frame is the first since a silence (or since we
@@ -181,6 +189,8 @@ class StateSnapshotPublisher:
         # Something sits on the lens (tracker's lens_objects): this camera's
         # picture is partly blind, and whatever it reports there is withheld.
         body["lens_obstructed"] = lens_obstructed
+        if view_moved_ns is not None:
+            self._moved[camera_id] = view_moved_ns
         # Named people recognised on screen RIGHT NOW. Keyed by identity UUID
         # (the stable entity key — a rename must not churn the consumer's
         # entity), but UNLIKE zones/scenes the NAME travels INLINE as the value
@@ -220,7 +230,7 @@ class StateSnapshotPublisher:
 
     def seed(
         self, camera_id: str, camera_name: str, *, offline_since: datetime | None,
-        last_frame: datetime | None,
+        last_frame: datetime | None, moved_since: datetime | None = None,
     ) -> None:
         """What a restart cannot see for itself. `offline_since` is the last
         `camera_offline` still standing in Activity — the camera stays offline
@@ -233,6 +243,8 @@ class StateSnapshotPublisher:
             body["camera_name"] = camera_name
         if last_frame is not None:
             self._seen_ns[camera_id] = int(last_frame.timestamp() * 1e9)
+        if moved_since is not None:
+            self._moved[camera_id] = int(moved_since.timestamp() * 1e9)
         if offline_since is not None:
             self._online[camera_id] = False
             self._since_ns[camera_id] = int(offline_since.timestamp() * 1e9)
@@ -341,7 +353,7 @@ class StateSnapshotPublisher:
         clean instead of diffing against a stale body."""
         for state in (
             self._cur, self._last, self._motion_until, self._seen_ns,
-            self._online, self._since_ns, self._light,
+            self._online, self._since_ns, self._light, self._moved,
         ):
             state.pop(camera_id, None)
 
@@ -354,6 +366,10 @@ class StateSnapshotPublisher:
         # A band read off a picture we no longer get is yesterday's band.
         if online is not False and camera_id in self._light:
             out["light_condition"] = self._light[camera_id]
+        moved = self._moved.get(camera_id)
+        if moved is not None:
+            out["moved"] = bool(moved)
+            out["moved_since"] = _iso(moved or None)
         return json.dumps(out, sort_keys=True)
 
     async def _flush(self, camera_id: str) -> None:

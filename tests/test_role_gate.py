@@ -22,11 +22,13 @@ from baba_api.routes import router as cameras_router
 from baba_api.routes_ai import ai_router
 from baba_api.routes_audit import audit_router
 from baba_api.routes_camera_light import camera_light_router
+from baba_api.routes_camera_ptz import camera_ptz_router
 from baba_api.routes_detection_rules import detection_rules_router
 from baba_api.routes_discovery import discovery_router
 from baba_api.routes_notifications import notifications_router
 from baba_api.routes_probe import probe_router
 from baba_api.routes_rules import rules_router
+from baba_api.routes_site import site_router
 from baba_api.routes_telemetry import telemetry_router
 from baba_api.routes_tunables import tunables_router
 from baba_api.routes_users import users_router
@@ -53,9 +55,9 @@ SELF_SERVICE = {
 ADMIN_WRITES = (
     cameras_router, discovery_router, probe_router, detection_rules_router,
     tunables_router, ai_router, ai_settings_router(settings_of), telemetry_router,
-    notifications_router, rules_router,
+    notifications_router, rules_router, site_router,
 )
-ADMIN_ONLY = (users_router, audit_router)
+ADMIN_ONLY = (users_router, audit_router, camera_ptz_router)
 # Admin-only one route at a time, inside routers an operator otherwise writes
 # to: the stored API keys of the photo sources, and wiping the whole archive.
 ADMIN_ROUTES = {

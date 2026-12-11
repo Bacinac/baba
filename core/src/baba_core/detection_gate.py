@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["GateRules", "classify", "size_pct"]
+__all__ = ["GateRules", "classify", "size_pct", "small_side_pct"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +27,7 @@ class GateRules:
     enabled: bool
     min_confidence: float
     min_box_pct: float
+    max_box_pct: float
 
 
 def size_pct(box_width: float, box_height: float, frame_width: int, frame_height: int) -> float:
@@ -38,11 +39,24 @@ def size_pct(box_width: float, box_height: float, frame_width: int, frame_height
     return 100.0 * max(box_width / frame_width, box_height / frame_height)
 
 
+def small_side_pct(
+    box_width: float, box_height: float, frame_width: int, frame_height: int
+) -> float:
+    """Detection size as % of frame — the SMALLER relative dimension, the
+    measure of the ceiling. A person close to the camera fills the frame's
+    height and stays narrow; a web or a drop on the lens is big both ways, so
+    only the smaller side tells them apart."""
+    if frame_width <= 0 or frame_height <= 0:
+        return 0.0
+    return 100.0 * min(box_width / frame_width, box_height / frame_height)
+
+
 def classify(
     rules: GateRules,
     *,
     confidence: float,
     size_pct: float,
+    small_side_pct: float,
     maintain_conf: float | None,
 ) -> tuple[str | None, bool]:
     """`(drop_reason | None, birth_eligible)` for one detection.
@@ -61,6 +75,8 @@ def classify(
         return "disabled", False
     if rules.min_box_pct > 0 and size_pct < rules.min_box_pct:
         return "size", False
+    if rules.max_box_pct > 0 and small_side_pct > rules.max_box_pct:
+        return "oversize", False
     floor = (
         rules.min_confidence
         if maintain_conf is None

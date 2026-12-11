@@ -594,3 +594,26 @@ def test_clip_rechecks_codec_after_the_encoding_window_is_capped(tmp_path, monke
                                                   user=AuthUser(id=uuid4(), username="op", role="operator"))
         assert cuts == [(240, codecs[0] == "hevc", 1)]
     asyncio.run(main())
+
+
+def test_a_departure_opens_where_the_car_began_moving_not_a_person(pg):
+    from datetime import UTC, datetime, timedelta
+
+    from baba_api.routes_sightings import _walk_to_drive_off
+
+    left = datetime(2026, 12, 11, 9, 0, tzinfo=UTC)
+
+    async def main():
+        pool = await asyncpg.create_pool(pg)
+        try:
+            cam = await pool.fetchval("INSERT INTO cameras(name,slug,stream_url) VALUES('west','west','rtsp://x') RETURNING id")
+            for cls, before in (("car", 90), ("person", 20)):
+                await pool.execute(
+                    "INSERT INTO events(camera_id,track_id,kind,at,payload) VALUES($1,$2,'object_unparked',$3,$4::jsonb)",
+                    cam, uuid4(), left - timedelta(seconds=before), json.dumps({"class_name": cls}))
+            row = {"camera_id": cam, "at": left, "event_id": "e"}
+            spans = await _walk_to_drive_off(pool, [row], [{"vehicle_gid": str(uuid4())}])
+            assert spans["e"] == (left - timedelta(seconds=90), left)
+        finally:
+            await pool.close()
+    asyncio.run(main())

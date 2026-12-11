@@ -12,7 +12,7 @@ from baba_api import routes_health
 from baba_api.__main__ import build_app
 from baba_api.auth import AuthUser, current_user
 from baba_api.config import ApiConfig
-from baba_api.routes_health import CameraHealth, HealthBridge, system_health
+from baba_api.routes_health import CameraHealth, HealthBridge, LampHealth, read_lamps, system_health
 from fastapi.testclient import TestClient
 
 NOW = datetime(2026, 11, 23, 20, 0, tzinfo=UTC)
@@ -115,6 +115,73 @@ def test_a_camera_without_a_picture_is_not_fine(tmp_path):
     assert system_health(tmp_path, cameras, NOW).ok
 
 
+def test_a_camera_that_looks_elsewhere_is_not_fine(tmp_path):
+    """South faced a bush for six days with a sharp picture and every frame
+    arriving: online, and still a fault of the whole."""
+    _watchdog(tmp_path, NOW - timedelta(seconds=40))
+    _backup(tmp_path, ok=True, next_at=NOW + timedelta(hours=4))
+    since = NOW - timedelta(days=6)
+    south = CameraHealth(id=UUID(int=3), name="South", online=True, moved=True, moved_since=since)
+    assert not system_health(tmp_path, [south], NOW).ok
+    assert system_health(tmp_path, [CameraHealth(id=UUID(int=3), name="South", online=True)], NOW).ok
+
+
+def test_a_floodlight_without_a_site_is_not_fine(tmp_path):
+    """Measured on west 11.12: its lamp burns in daylight for as long as the
+    device timer allows, and the timer can only be the night once the site's
+    position is known. Until then it is open across the day, and that is a
+    state somebody has to see — not a line in a log."""
+    _watchdog(tmp_path, NOW - timedelta(seconds=40))
+    _backup(tmp_path, ok=True, next_at=NOW + timedelta(hours=4))
+    assert not system_health(tmp_path, [], NOW, LampHealth(state="open")).ok
+    assert system_health(tmp_path, [], NOW, LampHealth(state="night")).ok
+    assert system_health(tmp_path, [], NOW, LampHealth(state="none")).ok
+
+    class Pool:
+        def __init__(self, lamps, site):
+            self.lamps, self.site = lamps, site
+
+        async def fetchval(self, sql, *_args):
+            return self.site if "app_settings" in sql else self.lamps
+
+    site = {"lat": 45.81, "lon": 15.98}
+    assert asyncio.run(read_lamps(Pool(0, None))).state == "none"
+    assert asyncio.run(read_lamps(Pool(2, None))).state == "open"
+    assert asyncio.run(read_lamps(Pool(2, site))).state == "night"
+
+
+class _SitePool:
+    def __init__(self) -> None:
+        self.rows: dict[str, str] = {}
+        self.audit: list[tuple] = []
+
+    async def fetchval(self, _sql, key):
+        return self.rows.get(key)
+
+    async def execute(self, sql, *args):
+        if "app_settings" in sql:
+            self.rows[args[0]] = args[1]
+        else:
+            self.audit.append(args)
+
+
+def test_the_site_is_entered_by_an_admin_and_reaches_the_lamps_at_once(monkeypatch):
+    monkeypatch.setenv("POSTGRES_PASSWORD", "unused")
+    app = build_app(ApiConfig.from_env())
+    app.state.pool = _SitePool()
+    app.dependency_overrides[current_user] = lambda: AuthUser(
+        id=UUID(int=1), username="admin", role="admin"
+    )
+    client = TestClient(app)
+    assert client.get("/system/site").json() is None
+    assert client.put("/system/site", json={"lat": 91, "lon": 15.98}).status_code == 422
+    assert not app.state.lamp_rails_wake.is_set()
+    r = client.put("/system/site", json={"lat": 45.81, "lon": 15.98})
+    assert r.status_code == 200, r.text
+    assert app.state.lamp_rails_wake.is_set(), "the keeper is woken, not left to its next round"
+    assert client.get("/system/site").json() == {"lat": 45.81, "lon": 15.98}
+
+
 def test_an_unreadable_report_counts_as_missing(tmp_path):
     (tmp_path / "backup.json").write_text("{half")
     assert system_health(tmp_path, [], NOW).backup.state == "none"
@@ -126,10 +193,15 @@ class _Pool:
     async def fetch(self, sql, *args):
         assert "WHERE c.enabled" in sql
         return [
-            {"id": UUID(int=1), "name": "Gate", "kind": None, "at": None},
+            {"id": UUID(int=1), "name": "Gate", "kind": None, "at": None,
+             "view": "camera_returned", "view_at": datetime(2026, 12, 8, tzinfo=UTC)},
             {"id": UUID(int=2), "name": "West", "kind": "camera_offline",
-             "at": datetime(2026, 12, 9, 6, 33, 51, tzinfo=UTC)},
+             "at": datetime(2026, 12, 9, 6, 33, 51, tzinfo=UTC), "view": None, "view_at": None},
         ]
+
+    async def fetchval(self, sql, *_args):
+        # Two floodlights, and nobody has entered where the site is.
+        return None if "app_settings" in sql else 2
 
 
 class _Bus:
@@ -164,6 +236,7 @@ def test_the_bridge_publishes_the_snapshot_at_start(tmp_path, monkeypatch):
     assert body["backup"]["state"] == "none"
     assert [(c["name"], c["online"]) for c in body["cameras"]] == [("Gate", True), ("West", False)]
     assert body["cameras"][1]["since"].startswith("2026-12-09T06:33:51")
+    assert body["lamps"]["state"] == "open"
     assert body["ok"] is False
 
 

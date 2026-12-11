@@ -9,6 +9,8 @@ muxer made up, which is the same burst, not a clock going back.
 
 import asyncio
 import logging
+import time
+from datetime import UTC
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +19,7 @@ from baba_recorder.worker import CameraRecorder
 
 
 def _dts(previous: int, current: int) -> str:
-    return (f"[segment @ 0x5e0] Non-monotonic DTS in output stream 0:0; previous: {previous}, "
+    return (f"[segment @ 0x5e0] [warning] Non-monotonic DTS in output stream 0:0; previous: {previous}, "
             f"current: {current}; changing to {previous + 1}. This may result in incorrect timestamps")
 
 
@@ -25,13 +27,18 @@ SAME_TICK = _dts(931687, 931687)
 BURST = [_dts(931688, 931687), _dts(931689, 931688), _dts(931690, 931690)]
 STEP_BACK = _dts(931691, 900000)
 BACKWARDS = _dts(931800, 931600)
-PROBE = ("[rtsp @ 0x5e0] DTS discontinuity in stream 0: packet 3 with DTS 161123158764567, "
+PROBE = ("[rtsp @ 0x5e0] [warning] DTS discontinuity in stream 0: packet 3 with DTS 161123158764567, "
          "packet 4 with DTS 161123158771001")
-UNSET = "[segment @ 0x5e0] Timestamps are unset in a packet for stream 0."
-OTHER = "[hevc @ 0x5e0] Error constructing the frame RPS."
+UNSET = "[segment @ 0x5e0] [warning] Timestamps are unset in a packet for stream 0."
+OTHER = "[hevc @ 0x5e0] [error] Error constructing the frame RPS."
+QUIET = [
+    "[segment @ 0x5e0] [info] Opening '/media/segments/west/2026-12-11_12-00-01.mp4' for writing",
+    "[AVIOContext @ 0x5e0] [verbose] Statistics: 88137 bytes written, 0 seeks, 2 writeouts",
+    "a=rtpmap:96 H264/90000",
+]
 
 
-def _levels(caplog, *lines: str) -> dict[str, int]:
+def _forward(*lines: str) -> CameraRecorder:
     async def main():
         stderr = asyncio.StreamReader()
         stderr.feed_data("".join(f"{line}\n" for line in lines).encode())
@@ -44,9 +51,14 @@ def _levels(caplog, *lines: str) -> dict[str, int]:
             pool=None,
         )
         await worker._forward_stderr(SimpleNamespace(stderr=stderr))
+        return worker
 
+    return asyncio.run(main())
+
+
+def _levels(caplog, *lines: str) -> dict[str, int]:
     with caplog.at_level(logging.DEBUG, logger="baba_recorder.worker"):
-        asyncio.run(main())
+        _forward(*lines)
     return {r.getMessage(): r.levelno for r in caplog.records}
 
 
@@ -61,3 +73,32 @@ def test_a_burst_the_muxer_spreads_is_debug_and_everything_else_stays_a_warning(
         f"[ffmpeg west] {UNSET}": logging.WARNING,
         f"[ffmpeg west] {OTHER}": logging.WARNING,
     }
+
+
+def test_what_ffmpeg_says_below_a_warning_is_not_repeated(caplog):
+    assert _levels(caplog, *QUIET, OTHER) == {f"[ffmpeg west] {OTHER}": logging.WARNING}
+
+
+# The muxer counts in its own tick: 90000 a second on ffmpeg 7, 12800 on 6.1
+# at 25 fps, as production's recorder image has it.
+def _starts(name: str, arrived: float, hz: int) -> str:
+    return (f"[segment @ 0x5e0] [verbose] segment:'/media/segments/west/{name}' starts with packet "
+            f"stream:0 pts:{round(arrived * hz)} pts_time:1.79699e+09 frame:250")
+
+
+def test_a_segment_starts_when_ffmpeg_says_its_first_frame_arrived(caplog):
+    arrived = time.time() - 1.25
+    with caplog.at_level(logging.DEBUG, logger="baba_recorder.worker"):
+        worker = _forward(_starts("a.mp4", arrived, 90_000), _starts("b.mp4", arrived + 60, 12_800))
+    assert caplog.records == []
+    assert abs(worker._first_frame_at["a.mp4"].timestamp() - arrived) < 1e-4
+    assert abs(worker._first_frame_at["b.mp4"].timestamp() - (arrived + 60)) < 1e-4
+    assert worker._first_frame_at["a.mp4"].tzinfo is UTC
+
+
+def test_a_first_packet_that_is_not_the_wall_clock_is_said_and_not_used(caplog):
+    with caplog.at_level(logging.DEBUG, logger="baba_recorder.worker"):
+        worker = _forward(_starts("a.mp4", 12.5, 90_000))
+    assert worker._first_frame_at == {}
+    assert [r.levelno for r in caplog.records] == [logging.ERROR]
+    assert "is not the wall clock" in caplog.text

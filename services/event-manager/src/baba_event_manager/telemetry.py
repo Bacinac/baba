@@ -348,9 +348,13 @@ class TelemetrySink:
                 for cls, reasons in p.get("dropped", {}).items():
                     # Disabled-class drops are by design (the operator turned
                     # that class off) — a permanent stream of them on a static
-                    # scene must not hold drop_spike open. Only conf/size
-                    # drops can silently blind a class someone wants.
-                    n = reasons.get("conf", 0) + reasons.get("size", 0)
+                    # scene must not hold drop_spike open. Only conf/size/
+                    # oversize drops can silently blind a class someone wants.
+                    n = (
+                        reasons.get("conf", 0)
+                        + reasons.get("size", 0)
+                        + reasons.get("oversize", 0)
+                    )
                     m["dropped"] += n
                     if n:
                         m["dropped_by_class"][cls] = m["dropped_by_class"].get(cls, 0) + n

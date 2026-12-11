@@ -56,6 +56,7 @@ class Cameras:
         self.on_change = on_change
         self.lost: float | None = None
         self.disabled: set[str] = set()
+        self.away: set[str] = set()
         Cameras.live = self
 
     async def start(self):
@@ -81,6 +82,36 @@ class Cameras:
 
     def disabled_slugs(self):
         return set(self.disabled)
+
+    def turned_away(self, slug):
+        return slug in self.away
+
+    def home_set_ns(self, slug):
+        return None
+
+
+class Views:
+    """The reference bank: what the camera had learned before this start."""
+
+    bank: tuple = ()
+
+    def __init__(self, dsn) -> None:
+        pass
+
+    async def start(self):
+        pass
+
+    async def stop(self):
+        pass
+
+    async def load(self, slug):
+        return list(Views.bank)
+
+    async def apply(self, slug, change):
+        pass
+
+    async def drop(self, slug, keys):
+        pass
 
 
 class NoSpots:
@@ -172,6 +203,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(tm, "IdentityStamp", NoIdentities)
     monkeypatch.setattr(tm, "OSNetOnnxBackend", OneLook)
     monkeypatch.setattr(tm, "FrameRingReader", Ring)
+    monkeypatch.setattr(tm, "ViewStore", Views)
     monkeypatch.setattr(tm.HealthMarker, "touch", lambda self: None)
     return bus
 
@@ -374,3 +406,36 @@ def test_a_car_seen_once_ramps_the_camera_and_one_below_birth_does_not(world):
     assert [s for s, (_, a) in out.items() if a.active] == [6, 7]
     assert out[6][1].n_incoming == 1
     assert all(m.tracks == [] for m, _ in out.values())
+
+
+def _yard(seed):
+    rng = np.random.default_rng(seed)
+    y = np.full((H, W), 120, dtype=np.uint8)
+    for _ in range(40):
+        x0, y0 = int(rng.integers(0, W - 80)), int(rng.integers(0, H - 60))
+        y[y0 : y0 + int(rng.integers(40, 300)), x0 : x0 + int(rng.integers(60, 420))] = rng.integers(20, 235)
+    return y
+
+
+def test_a_camera_facing_elsewhere_says_so_on_its_tracks_and_not_when_turned_on_purpose(
+    world, monkeypatch
+):
+    from baba_tracker.camera_view import MOVED_AFTER_NS, Reference, signature
+
+    learned = T0 - 2 * 86_400_000_000_000
+    monkeypatch.setattr(Views, "bank", [Reference(learned, learned, signature(_yard(1)))])
+    monkeypatch.setattr(Frame, "pixels", np.dstack([_yard(2)] * 3))
+    ticks = MOVED_AFTER_NS // STEP_NS + 30
+
+    async def script(feed):
+        for _ in range(ticks):
+            await feed.send()
+        Cameras.live.away.add(CAM)
+        await feed.send()
+
+    drive(world, script)
+    said = [m.view_moved_ns for m in world.tracks]
+    assert said[0] is None, "ten minutes away come before the word"
+    assert said[ticks - 1] == T0 + STEP_NS
+    assert said.index(T0 + STEP_NS) * STEP_NS >= MOVED_AFTER_NS
+    assert said[-1] is None

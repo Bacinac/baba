@@ -128,6 +128,11 @@ class TrackState:
     # edge, so "did we say it yet" is what decides, not which state we came
     # from. Cleared when the object moves again.
     parked_emitted: bool = False
+    # Where the subject last stood still, and whether it has since been seen
+    # `active` without yet having left that box. A parked object's box flips
+    # between two shapes often enough that the state alone is no departure.
+    rest_bbox: tuple[float, float, float, float] | None = None
+    unpark_pending: bool = False
     # Whether the object ever came to rest during this visit. Persisted so the
     # presence sweep can tell a car that parked (an arrival) from one that
     # drove out of frame (a departure).

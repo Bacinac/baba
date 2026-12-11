@@ -64,6 +64,9 @@ class SoftwareDecoder(VideoDecoder):
         options: dict[str, str] = {
             "rtsp_transport": "tcp",
             "stimeout": "5000000",
+            # A frame's time is the wall clock when its packet arrived, as in
+            # the ffmpeg-subprocess decoders and the recorder.
+            "use_wallclock_as_timestamps": "1",
         }
         options.update(config.options or {})
         self._container = await asyncio.to_thread(av.open, config.url, options=options)
@@ -87,7 +90,9 @@ class SoftwareDecoder(VideoDecoder):
             frame = await asyncio.to_thread(_next_frame)
             if frame is None:
                 break
-            now_ns = int(frame.time * 1e9) if frame.time else 0
+            if frame.pts is None:
+                raise RuntimeError("decoded frame carries no timestamp")
+            now_ns = int(frame.pts * frame.time_base * 1_000_000_000)
             if frame_interval_ns and now_ns - last_emit_ns < frame_interval_ns:
                 continue
             last_emit_ns = now_ns

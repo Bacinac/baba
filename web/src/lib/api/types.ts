@@ -918,6 +918,9 @@ export interface GlobalDetectionRule {
   /** Minimum bbox size as % of the frame (max of w/frame_w, h/frame_h).
    *  0 = no size floor. */
   min_box_pct: number;
+  /** Maximum bbox size as % of the frame (min of w/frame_w, h/frame_h).
+   *  0 = no ceiling. */
+  max_box_pct: number;
 }
 
 /** Resolved detection rule for one camera + class, computed server-side by
@@ -930,6 +933,7 @@ export interface EffectiveDetectionRule {
   enabled: boolean;
   min_confidence: number;
   min_box_pct: number;
+  max_box_pct: number;
   source: "unconfigured" | "global" | "override" | "not-allowed";
 }
 
@@ -957,6 +961,8 @@ export interface CameraDetectionRule {
   enabled: boolean | null;
   /** null means "inherit global". */
   min_box_pct: number | null;
+  /** null means "inherit global". */
+  max_box_pct: number | null;
 }
 
 export interface SearchHit {
@@ -1249,12 +1255,24 @@ export interface CameraHealth {
   name: string;
   online: boolean;
   since: string | null;
+  moved: boolean;
+  moved_since: string | null;
+}
+
+export interface LampHealth {
+  state: "night" | "open" | "none";
+}
+
+export interface Site {
+  lat: number;
+  lon: number;
 }
 
 export interface SystemHealth {
   at: string;
   ok: boolean;
   cameras: CameraHealth[];
+  lamps: LampHealth;
   watchdog: WatchdogHealth;
   backup: BackupHealth;
 }
@@ -1521,4 +1539,24 @@ export interface ParkedVehicle {
   place: string;
   name: string;
   since: string;
+}
+
+export type PtzMove = "left" | "right" | "up" | "down" | "zoom_in" | "zoom_out";
+
+export interface PtzPreset {
+  id: number;
+  name: string;
+  home: boolean;
+}
+
+/** What a camera with a motor can do and where it stands, read off the device. */
+export interface PtzState {
+  pan_tilt: boolean;
+  zoom: boolean;
+  can_preset: boolean;
+  presets: PtzPreset[];
+  home: boolean;
+  away_since: string | null;
+  /** The camera's own auto-tracking; null on a camera that has none. */
+  tracking: boolean | null;
 }

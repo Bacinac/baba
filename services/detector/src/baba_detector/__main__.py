@@ -24,9 +24,9 @@ from baba_core import (
     drain_quietly,
     setup_logging,
 )
-from baba_core.detection_gate import GateRules
 from baba_core.detection_gate import classify as gate_classify
 from baba_core.detection_gate import size_pct as gate_size_pct
+from baba_core.detection_gate import small_side_pct as gate_small_side_pct
 from baba_core.native import run_native
 from baba_core.nats_conn import connect as nats_connect
 from baba_core.runtime import run_service
@@ -176,6 +176,7 @@ def _classify(
     camera_slug: str,
     detection,
     size_pct: float,
+    small_side_pct: float,
     maintain_conf: float | None,
 ) -> tuple[str | None, bool]:
     """`(drop_reason | None, birth_eligible)` for one detection.
@@ -183,11 +184,11 @@ def _classify(
     Resolves this camera+class to its thresholds, then defers the decision to
     `baba_core.detection_gate.classify` — shared with the incident replay so
     what the operator is shown is produced by the same code that runs live."""
-    enabled, min_conf, min_box_pct = rules.effective(camera_slug, detection.class_name)
     return gate_classify(
-        GateRules(enabled=enabled, min_confidence=min_conf, min_box_pct=min_box_pct),
+        rules.effective(camera_slug, detection.class_name),
         confidence=detection.confidence,
         size_pct=size_pct,
+        small_side_pct=small_side_pct,
         maintain_conf=maintain_conf,
     )
 
@@ -555,7 +556,10 @@ class _Pipeline:
         cam_maintain = rules.maintain(pf.camera_id)  # per-camera, no global fallback
         for d in detections:
             size_pct = gate_size_pct(d.bbox.width, d.bbox.height, orig_w, orig_h)
-            reason, birth = _classify(rules, pf.camera_id, d, size_pct, cam_maintain)
+            small_side_pct = gate_small_side_pct(d.bbox.width, d.bbox.height, orig_w, orig_h)
+            reason, birth = _classify(
+                rules, pf.camera_id, d, size_pct, small_side_pct, cam_maintain
+            )
             # A seam-clipped tile-partial is a fragment of an object
             # continuing past the seam — let it KEEP a track alive but
             # never BIRTH its own id (the west parked-car double box:

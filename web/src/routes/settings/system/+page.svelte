@@ -9,7 +9,8 @@
     type ServiceMetrics,
     type ServiceTiming,
   } from "#lib/api/index.js";
-  import { formatBytes, formatNumber } from "#lib/kit/index.js";
+  import { formatBytes, formatNumber, Button } from "#lib/kit/index.js";
+  import { auth } from "#lib/auth.svelte.js";
   import { dt } from "#lib/datetime.svelte.js";
   import { t } from "#lib/i18n/index.js";
   import { formatMetric, formatUptime } from "#lib/format.js";
@@ -59,10 +60,40 @@
     }
   }
 
+  let site = $state<{ lat: number | null; lon: number | null }>({ lat: null, lon: null });
+  let siteBusy = $state(false);
+  let siteError = $state<string | null>(null);
+  const isAdmin = $derived(auth.user?.role === "admin");
+
+  async function loadSite() {
+    try {
+      const s = await api.getSite();
+      if (s) site = s;
+    } catch {
+      /* the fields stay empty */
+    }
+  }
+
+  async function saveSite(e: SubmitEvent) {
+    e.preventDefault();
+    if (site.lat === null || site.lon === null) return;
+    siteBusy = true;
+    siteError = null;
+    try {
+      site = await api.putSite({ lat: site.lat, lon: site.lon });
+      await loadHealth();
+    } catch (err) {
+      siteError = err instanceof Error ? err.message : String(err);
+    } finally {
+      siteBusy = false;
+    }
+  }
+
   onMount(() => {
     loadInfo();
     loadMetrics();
     loadHealth();
+    loadSite();
     const id = setInterval(loadMetrics, 5000);
     const hid = setInterval(loadHealth, 30000);
     return () => {
@@ -217,7 +248,7 @@
   {#if health?.watchdog && health.backup}
     {@const wd = health.watchdog}
     {@const bk = health.backup}
-    {@const dark = health.cameras.filter((c) => !c.online)}
+    {@const dark = health.cameras.filter((c) => !c.online || c.moved)}
     <section class="rounded-lg border border-baba-border bg-baba-panel">
       <header class="border-b border-baba-border px-4 py-2">
         <h3 class="text-m font-medium">{t("system_health_section")}</h3>
@@ -232,9 +263,14 @@
               {#each dark as c (c.id)}
                 <li class="text-red-400">
                   ⚠ <span class="font-medium">{c.name}</span>
-                  · {c.since
-                    ? t("system_health_camera_offline", { at: dt.short(c.since) })
-                    : t("system_health_camera_offline_unknown")}
+                  {#if !c.online}
+                    · {c.since
+                      ? t("system_health_camera_offline", { at: dt.short(c.since) })
+                      : t("system_health_camera_offline_unknown")}
+                  {/if}
+                  {#if c.moved && c.moved_since}
+                    · {t("system_health_camera_moved", { at: dt.short(c.moved_since) })}
+                  {/if}
                 </li>
               {/each}
             </ul>
@@ -266,6 +302,17 @@
           {/if}
         </dd>
 
+        {#if health.lamps && health.lamps.state !== "none"}
+          <dt class="text-baba-text-muted">{t("system_health_lamps")}</dt>
+          <dd>
+            {#if health.lamps.state === "night"}
+              <span class="text-emerald-400">●</span> {t("system_health_lamps_night")}
+            {:else}
+              <span class="text-amber-400">⚠ {t("system_health_lamps_open")}</span>
+            {/if}
+          </dd>
+        {/if}
+
         <dt class="text-baba-text-muted">{t("system_health_backup")}</dt>
         <dd class="space-y-1">
           {#if bk.state === "ok"}
@@ -296,6 +343,34 @@
       </dl>
     </section>
   {/if}
+
+  <section class="rounded-lg border border-baba-border bg-baba-panel">
+    <header class="border-b border-baba-border px-4 py-2">
+      <h3 class="text-m font-medium">{t("system_site_section")}</h3>
+    </header>
+    <form class="flex flex-wrap items-end gap-3 p-4" onsubmit={saveSite}>
+      <label class="block">
+        <span class="block text-s text-baba-text-muted">{t("system_site_lat")}</span>
+        <input
+          type="number" min="-90" max="90" step="any" required
+          bind:value={site.lat}
+          disabled={!isAdmin || siteBusy}
+          class="w-40 rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
+        />
+      </label>
+      <label class="block">
+        <span class="block text-s text-baba-text-muted">{t("system_site_lon")}</span>
+        <input
+          type="number" min="-180" max="180" step="any" required
+          bind:value={site.lon}
+          disabled={!isAdmin || siteBusy}
+          class="w-40 rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
+        />
+      </label>
+      <Button tone="primary" type="submit" disabled={!isAdmin || siteBusy}>{t("system_site_save")}</Button>
+      {#if siteError}<span class="text-s text-red-400">{siteError}</span>{/if}
+    </form>
+  </section>
 
   <!-- Live pipeline health — one card per service, fed by baba.stats.*
        (no Prometheus/Grafana; in-app at single-box scale). Polls every 5s. -->

@@ -381,3 +381,51 @@ def test_a_disk_full_of_pinned_person_footage_alarms_instead_of_eating_it(pg, me
     with caplog.at_level(logging.ERROR):
         _run(pg, media, arrange)
     assert "refusing to delete them" in caplog.text
+
+
+def test_a_segments_duration_follows_the_start_its_row_holds(pg, media):
+    """The row's start is the first frame's arrival, written once (A1.21). A
+    later pass that only has the file name to go by must neither move it nor
+    measure the segment from the name."""
+    import os
+    from datetime import UTC, datetime
+
+    from baba_recorder.config import CameraSpec
+    from baba_recorder.worker import CameraRecorder
+
+    named = datetime(2026, 11, 22, 5, 0, tzinfo=UTC)
+    first_frame = named + timedelta(seconds=0.7)
+    ended = named + timedelta(seconds=60)
+
+    async def main():
+        pool = await asyncpg.create_pool(pg, min_size=1, max_size=1)
+        try:
+            cam = await _Scene(pool, media).camera()
+            out = media / "segments" / "yard"
+            out.mkdir(parents=True)
+            segment = out / named.strftime("%Y-%m-%d_%H-%M-%S.mp4")
+            segment.write_bytes(b"segment")
+            os.utime(segment, (ended.timestamp(), ended.timestamp()))
+            worker = CameraRecorder(
+                CameraSpec(id=str(cam), slug="yard", stream_url="rtsp://unused"),
+                RecorderConfig(dsn="", media_path=media, segment_seconds=60, rtsp_timeout_us=1,
+                               poll_seconds=1, retention_check_seconds=1, go2rtc_rtsp_base="rtsp://unused"),
+                pool,
+            )
+            worker._session_started_at = named
+            worker._first_frame_at = {segment.name: first_frame}
+            await worker._index_once(out, also_close_pending=False)
+            opened = await pool.fetchrow("SELECT started_at, ended_at, duration_s FROM recordings")
+
+            worker._session_started_at = ended
+            worker._first_frame_at = {}
+            await worker._index_once(out, also_close_pending=True)
+            closed = await pool.fetchrow("SELECT started_at, ended_at, duration_s FROM recordings")
+        finally:
+            await pool.close()
+        return opened, closed
+
+    opened, closed = asyncio.run(main())
+    assert tuple(opened) == (first_frame, None, None)
+    assert (closed["started_at"], closed["ended_at"]) == (first_frame, ended)
+    assert closed["duration_s"] == pytest.approx(59.3)

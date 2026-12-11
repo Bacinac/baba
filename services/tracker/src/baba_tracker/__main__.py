@@ -77,6 +77,7 @@ from norfair.distances import VectorizedDistance
 
 from baba_tracker.anchor_hold import AnchorHold
 from baba_tracker.camera_settings import CameraSettings
+from baba_tracker.camera_view import CameraViews, ViewStore, luma
 from baba_tracker.config import TrackerConfig
 from baba_tracker.identity_stamp import IdentityStamp
 from baba_tracker.lens_objects import LensObjects
@@ -1529,6 +1530,7 @@ class _Camera:
     reader: FrameRingReader | None = None
     telemetry: _Telemetry = field(default_factory=_Telemetry)
     no_crop_warned_ns: int = 0
+    view_load_tried_ns: int = 0
     class_drop_warned_ns: dict[str, int] = field(default_factory=dict)
 
 
@@ -1609,6 +1611,8 @@ class TrackerService:
         self._encoder = msgspec.msgpack.Encoder()
         self._decoder = msgspec.msgpack.Decoder(DetectionsMessage)
         self._lens = LensObjects()
+        self._views = CameraViews()
+        self._view_store: ViewStore | None = None
         self._trackers = PerCameraTrackers(cfg, reid, self._tunables, self._reset_tracks)
         # The hold and the identity stamp are appearance comparisons in OSNet
         # space, so without ReID both stay off rather than degrade to
@@ -1657,6 +1661,16 @@ class TrackerService:
             log.exception("ignore zones failed to load — no camera is masked")
         else:
             self._zones = zones
+        # Without its reference bank the view check has nothing to compare
+        # with, and learning afresh would call wherever the camera looks now
+        # home. It says nothing instead; tracking is untouched.
+        views = ViewStore(self._cfg.dsn)
+        try:
+            await views.start()
+        except Exception:
+            log.exception("view references failed to load — a moved camera is NOT reported")
+        else:
+            self._view_store = views
 
     def background(self, stop: asyncio.Event) -> list[asyncio.Task[None]]:
         return [
@@ -1664,6 +1678,7 @@ class TrackerService:
             spawn(self._evict_idle(stop), name="tracker-idle-cleanup", log=log),
             spawn(self._flush_telemetry(stop), name="tracker-telemetry", log=log),
             spawn(self._flush_spots(stop), name="tracker-spots-flush", log=log),
+            spawn(self._flush_views(stop), name="tracker-views-flush", log=log),
             spawn(self._ident_stamp.refresh_loop(), name="tracker-identity-refresh", log=log),
         ]
 
@@ -1678,6 +1693,8 @@ class TrackerService:
             await self._spots.stop()
         if self._zones is not None:
             await self._zones.stop()
+        if self._view_store is not None:
+            await self._view_store.stop()
         for cam in self._cameras.values():
             if cam.reader is not None:
                 with contextlib.suppress(Exception):
@@ -1740,6 +1757,7 @@ class TrackerService:
         self._reset_tracks(slug)
         self._ident_stamp.forget_camera(slug)
         self._lens.forget_camera(slug)
+        self._views.forget_camera(slug)
         self._intake.drop(slug)
         cam = self._cameras.pop(slug, None)
         if cam is not None and cam.reader is not None:
@@ -1817,6 +1835,7 @@ class TrackerService:
         tracks_out = self._lens.screen(
             slug, tracks_out, frame, wire.timestamp_ns, wire.frame_width, wire.frame_height, _crop
         )
+        view_moved_ns = await self._view(wire, cam, frame)
         appearance = self._appearances(tracked)
         if self._anchor_hold.enabled:
             tracks_out = await self._hold(wire, ts, tracks_out, arrived, appearance, frame, dets)
@@ -1851,6 +1870,7 @@ class TrackerService:
                     frame_height=wire.frame_height,
                     epoch=self._trackers.epoch(slug),
                     lens_obstructions=self._lens.obstructions(slug),
+                    view_moved_ns=view_moved_ns,
                 )
             ),
         )
@@ -1902,17 +1922,52 @@ class TrackerService:
         crops: list[np.ndarray | None] = [None] * len(dets)
         if self._reid is None or not (dets or self._anchor_hold.has(wire.camera_id)):
             return None, crops
-        try:
-            if cam.reader is None:
-                cam.reader = FrameRingReader(wire.camera_id)
-            frame = cam.reader.get_by_sequence(wire.sequence)
-        except Exception:
-            log.exception("frame ring lookup failed cam=%s", wire.camera_id)
-            return None, crops
+        frame = self._ring_frame(wire, cam)
         if frame is not None:
             for i, d in enumerate(dets):
                 crops[i] = _crop(frame, (d.x1, d.y1, d.x2, d.y2))
         return frame, crops
+
+    def _ring_frame(self, wire: DetectionsMessage, cam: _Camera) -> RingFrame | None:
+        try:
+            if cam.reader is None:
+                cam.reader = FrameRingReader(wire.camera_id)
+            return cam.reader.get_by_sequence(wire.sequence)
+        except Exception:
+            log.exception("frame ring lookup failed cam=%s", wire.camera_id)
+            return None
+
+    async def _view(
+        self, wire: DetectionsMessage, cam: _Camera, frame: RingFrame | None
+    ) -> int | None:
+        """Whether this camera still looks where it has looked before
+        (camera_view.py): one small luma picture every ten seconds, on the CPU."""
+        slug = wire.camera_id
+        store = self._view_store
+        if store is None:
+            return None
+        try:
+            if not self._views.loaded(slug):
+                if wire.timestamp_ns - cam.view_load_tried_ns < int(60e9):
+                    return None
+                cam.view_load_tried_ns = wire.timestamp_ns
+                self._views.load(slug, await store.load(slug))
+            if self._settings.turned_away(slug):
+                self._views.stand_down(slug)
+                return None
+            home_ns = self._settings.home_set_ns(slug)
+            if home_ns is not None:
+                await store.drop(slug, self._views.new_home(slug, home_ns))
+            if self._views.due(slug, wire.timestamp_ns):
+                if frame is None:
+                    frame = self._ring_frame(wire, cam)
+                if frame is not None:
+                    await store.apply(
+                        slug, self._views.observe(slug, luma(frame), wire.timestamp_ns)
+                    )
+        except Exception:
+            log.exception("view check failed cam=%s", slug)
+        return self._views.verdict(slug)
 
     def _warn_unusable(
         self,
@@ -2200,6 +2255,19 @@ class TrackerService:
                 await self._spots.prune()
                 total, sup = self._spots.stats()
                 log.info("phantom spots: %d tracked, %d suppressing", total, sup)
+
+
+    async def _flush_views(self, stop: asyncio.Event) -> None:
+        # Which reference a view last matched decides which one a full bank
+        # gives up; five minutes of that lost in a crash changes nothing.
+        async for _ in _every(stop, 300):
+            if self._view_store is None:
+                continue
+            for slug in self._views.slugs():
+                try:
+                    await self._view_store.touch(slug, self._views.matched(slug))
+                except Exception:
+                    log.exception("view references not saved cam=%s", slug)
 
 
 async def run(cfg: TrackerConfig) -> None:

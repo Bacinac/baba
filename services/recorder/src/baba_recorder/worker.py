@@ -35,6 +35,15 @@ _NON_MONOTONIC_DTS_RE = re.compile(
 # arrival looks like a jump of a thousand frame times. It says nothing about
 # the camera.
 _PROBE_DISCONTINUITY_RE = re.compile(r"DTS discontinuity in stream \d+: packet \d+ with DTS")
+# The segment muxer names each file's first packet as it opens the file. With
+# wall-clock stamping and -copyts that PTS is when the segment's first frame
+# arrived, counted in the muxer's ticks.
+_SEGMENT_START_RE = re.compile(r"segment:'([^']+)' starts with packet stream:\d+ pts:(\d+) ")
+# A first-frame time this far from the clock on the wall is not one.
+_SEGMENT_START_SANE_S = 300.0
+# ffmpeg tags each line with its level (`-loglevel level+verbose`); these are
+# the ones it would have printed at the `warning` level.
+_LOUD_LEVELS = ("[warning]", "[error]", "[fatal]", "[panic]")
 
 
 def _parse_segment_started_at(name: str) -> datetime | None:
@@ -88,7 +97,9 @@ _UPSERT_SEGMENTS = """
            AS t(started_at, ended_at, duration_s, path, size_bytes)
     ON CONFLICT (path) DO UPDATE
     SET ended_at   = COALESCE(EXCLUDED.ended_at,   recordings.ended_at),
-        duration_s = COALESCE(EXCLUDED.duration_s, recordings.duration_s),
+        duration_s = COALESCE(
+            EXTRACT(EPOCH FROM EXCLUDED.ended_at - recordings.started_at)::float8,
+            recordings.duration_s),
         size_bytes = COALESCE(EXCLUDED.size_bytes, recordings.size_bytes),
         codec      = COALESCE(EXCLUDED.codec,      recordings.codec)
 """
@@ -113,6 +124,10 @@ class CameraRecorder:
         # When the current ffmpeg started, so a probe can tell this session's
         # output from what retention happens to have kept.
         self._session_started_at: datetime | None = None
+        # When the first frame of each segment this session opened arrived,
+        # by file name, as ffmpeg reported it.
+        self._first_frame_at: dict[str, datetime] = {}
+        self._warned_no_first_frame = False
         # Newest segment name the index holds closed ("" for none); None until
         # the cold-start pass has reconciled the directory with the table.
         self._indexed_through: str | None = None
@@ -253,11 +268,17 @@ class CameraRecorder:
         self._probed_codec = None
         self._probed_size = None
         self._session_started_at = datetime.now(UTC)
+        self._first_frame_at = {}
+        self._warned_no_first_frame = False
         cmd = [
             "ffmpeg",
             "-hide_banner",
+            # The segment muxer reports each segment's first packet at
+            # `verbose`; the level tag lets _forward_stderr keep everything
+            # below `warning` out of the log.
             "-loglevel",
-            "warning",
+            "level+verbose",
+            "-nostats",
             "-rtsp_transport",
             "tcp",
             # Socket I/O timeout: a stalled stream makes ffmpeg exit (the run
@@ -283,6 +304,11 @@ class CameraRecorder:
             # keyframe is a decode error about a picture it never had.
             "-skip_frame",
             "nokey",
+            # Keep the wall-clock stamps absolute up to the muxer, which then
+            # reports when each segment's first frame arrived. The file's name
+            # only holds the second the muxer opened it in. Inside the file
+            # timestamps still start at zero (-reset_timestamps).
+            "-copyts",
             "-i",
             self._spec.stream_url,
             "-c",
@@ -408,6 +434,11 @@ class CameraRecorder:
             text = line.decode(errors="replace").rstrip()
             if not text:
                 continue
+            if m := _SEGMENT_START_RE.search(text):
+                self._note_first_frame(m.group(1), int(m.group(2)))
+                continue
+            if not any(tag in text for tag in _LOUD_LEVELS):
+                continue
             level = logging.WARNING
             if m := _NON_MONOTONIC_DTS_RE.search(text):
                 previous, current, assigned = map(int, m.groups())
@@ -422,6 +453,52 @@ class CameraRecorder:
             elif _PROBE_DISCONTINUITY_RE.search(text):
                 level = logging.DEBUG
             log.log(level, "[ffmpeg %s] %s", self._spec.slug, text)
+
+    def _note_first_frame(self, path: str, pts: int) -> None:
+        # The muxer's tick is a whole number per second that differs with the
+        # ffmpeg version and the stream (90000 on 7.x, 12800 on 6.1 at 25 fps),
+        # and the line prints it nowhere; its seconds are printed to six
+        # digits on 6.x. Counted since the epoch, the tick is the one that
+        # puts this packet at now: the next candidate is hours away.
+        now = time.time()
+        hz = round(pts / now)
+        arrived = pts / hz if hz > 0 else 0.0
+        if abs(arrived - now) > _SEGMENT_START_SANE_S:
+            log.error(
+                "recorder %s: segment %s reported a first packet at pts %d, which is not "
+                "the wall clock; it is indexed by its file name",
+                self._spec.slug, path, pts,
+            )
+            return
+        self._first_frame_at[os.path.basename(path)] = datetime.fromtimestamp(arrived, tz=UTC)
+
+    def _segment_started_at(self, name: str) -> datetime | None:
+        """When the segment's first frame arrived; for a file no ffmpeg of this
+        process reported, the second in its name."""
+        return self._first_frame_at.get(name) or _parse_segment_started_at(name)
+
+    def _first_frame_pending(self, name: str, *, is_open: bool) -> bool:
+        """Whether a segment of this session still waits for ffmpeg to say when
+        its first frame arrived. Only the open one waits: a closed one that was
+        never reported is indexed by its name, and that is said once."""
+        if self._session_started_at is None or name in self._first_frame_at:
+            return False
+        if name < self._session_started_at.strftime("%Y-%m-%d_%H-%M-%S"):
+            return False
+        if is_open:
+            return True
+        if not self._warned_no_first_frame:
+            self._warned_no_first_frame = True
+            log.error(
+                "recorder %s: ffmpeg did not report when the first frame of %s arrived; "
+                "this session's segments are indexed by file name, up to a second off",
+                self._spec.slug, name,
+            )
+        return False
+
+    def _forget_first_frames(self, *, before: str) -> None:
+        for name in [n for n in self._first_frame_at if n < before]:
+            del self._first_frame_at[name]
 
     async def _index_loop(self, out_dir: Path) -> None:
         try:
@@ -447,11 +524,30 @@ class CameraRecorder:
         )
         return {r["path"] for r in rows}
 
+    async def _pass_indices(
+        self, names: list[str], rel_dir: str, *, also_close_pending: bool,
+    ) -> list[int]:
+        """Which of `names` one index pass reads: see _index_once."""
+        last_idx = len(names) - 1
+        tail = {max(0, last_idx - 1), last_idx}
+        if self._indexed_through is not None:
+            wanted = set(range(bisect.bisect_right(names, self._indexed_through), len(names)))
+        elif also_close_pending:
+            wanted = set()
+        else:
+            closed = await self._closed_paths()
+            wanted = {i for i, n in enumerate(names) if rel_dir + n not in closed}
+        return sorted(wanted | tail)
+
     async def _index_once(self, out_dir: Path, *, also_close_pending: bool) -> None:
         """Bring the index up to the directory. The segment ffmpeg is writing
         goes in with ended_at NULL so events during it can link to it; it is
         closed the first time its successor shows up, or by the session's last
         pass (`also_close_pending`), which closes the newest file too.
+
+        A segment starts when its first frame arrived, which ffmpeg reports
+        as it opens the file; the open segment waits for that report, and a
+        row's `started_at` is written once and never moved.
 
         Steady state touches only the names past `_indexed_through` and the
         trailing two (the open one, whose size moves, and the one before it,
@@ -478,15 +574,7 @@ class CameraRecorder:
                 await self._probe_codec(out_dir / mine[-1])
                 await self._note_size()
 
-        tail = {max(0, last_idx - 1), last_idx}
-        if self._indexed_through is not None:
-            wanted = set(range(bisect.bisect_right(names, self._indexed_through), len(names)))
-        elif also_close_pending:
-            wanted = set()
-        else:
-            closed = await self._closed_paths()
-            wanted = {i for i, n in enumerate(names) if rel_dir + n not in closed}
-        indices = sorted(wanted | tail)
+        indices = await self._pass_indices(names, rel_dir, also_close_pending=also_close_pending)
         stats = await asyncio.to_thread(_stat_segments, out_dir, [names[i] for i in indices])
 
         started_ats: list[datetime] = []
@@ -496,7 +584,7 @@ class CameraRecorder:
         sizes: list[int | None] = []
         for i in indices:
             name = names[i]
-            started_at = _parse_segment_started_at(name)
+            started_at = self._segment_started_at(name)
             if started_at is None or name not in stats:
                 continue
             mtime_s, size = stats[name]
@@ -504,6 +592,8 @@ class CameraRecorder:
             if size == 0:
                 if not is_open:
                     log.warning("ignoring empty recording segment: %s", out_dir / name)
+                continue
+            if self._first_frame_pending(name, is_open=is_open):
                 continue
             if is_open:
                 ended_at = None
@@ -514,7 +604,7 @@ class CameraRecorder:
                 # segment's start matches that only when they are contiguous;
                 # across a reconnect it would stretch this one over the outage.
                 ended_at = datetime.fromtimestamp(mtime_s, tz=UTC)
-                if i < last_idx and (nxt := _parse_segment_started_at(names[i + 1])) is not None:
+                if i < last_idx and (nxt := self._segment_started_at(names[i + 1])) is not None:
                     ended_at = min(ended_at, nxt)
                 duration_s = (ended_at - started_at).total_seconds()
                 size_bytes = size
@@ -542,4 +632,5 @@ class CameraRecorder:
             # a pass closes it, so a failed closing pass is caught up later.
             closed_through = last_idx if also_close_pending else last_idx - 1
             self._indexed_through = names[closed_through] if closed_through >= 0 else ""
+            self._forget_first_frames(before=names[max(0, last_idx - 1)])
         self._index_ok_at = started

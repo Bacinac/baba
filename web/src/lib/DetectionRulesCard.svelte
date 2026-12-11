@@ -80,6 +80,7 @@
         min_confidence: next.min_confidence,
         enabled: next.enabled,
         min_box_pct: next.min_box_pct ?? 0,
+        max_box_pct: next.max_box_pct ?? 0,
       });
       rules = rules.map((r) =>
         r.class_name === saved.class_name ? saved : r,
@@ -120,6 +121,7 @@
         min_confidence: defaultConf,
         enabled: true,
         min_box_pct: 0,
+        max_box_pct: 0,
       });
       rules = [...rules, saved];
     } catch (e) {
@@ -138,7 +140,7 @@
   {:else}
     <div class="space-y-5">
       <div
-        class="flex flex-wrap gap-x-4 gap-y-1 md:grid md:grid-cols-[10rem_1fr_3.5rem_1fr_4.5rem_7.5rem_auto] items-center md:gap-3 px-3 text-2xs [&>span:empty]:max-md:hidden font-medium uppercase tracking-wide text-baba-text-faint"
+        class="flex flex-wrap gap-x-4 gap-y-1 md:grid md:grid-cols-[10rem_1fr_3.5rem_1fr_4.5rem_1fr_4.5rem_7.5rem_auto] items-center md:gap-3 px-3 text-2xs [&>span:empty]:max-md:hidden font-medium uppercase tracking-wide text-baba-text-faint"
         aria-hidden="true"
       >
         <span></span>
@@ -152,6 +154,11 @@
           {t("detection_rules_min_size")}
         </span>
         <span></span>
+        <span class="flex items-center gap-1.5">
+          <span class="inline-block h-1.5 w-1.5 rounded-full bg-amber-500/80"></span>
+          {t("detection_rules_max_size")}
+        </span>
+        <span></span>
         <span></span>
         <span></span>
       </div>
@@ -162,7 +169,7 @@
           </div>
           <div class="space-y-2">
             {#each section.items as r (r.class_name)}
-              <div class="grid grid-cols-[1fr_auto_auto] md:grid-cols-[10rem_1fr_3.5rem_1fr_4.5rem_7.5rem_auto] items-center gap-x-3 gap-y-1 md:gap-3 rounded border border-baba-border bg-baba-bg/40 px-3 py-2">
+              <div class="grid grid-cols-[1fr_auto_auto] md:grid-cols-[10rem_1fr_3.5rem_1fr_4.5rem_1fr_4.5rem_7.5rem_auto] items-center gap-x-3 gap-y-1 md:gap-3 rounded border border-baba-border bg-baba-bg/40 px-3 py-2">
                 <div class="text-m font-medium" class:opacity-50={!r.enabled}>
                   {classLabel(r.class_name)}
                 </div>
@@ -203,6 +210,26 @@
                   title={t("detection_rules_min_size")}
                 >
                   {formatNumber(r.min_box_pct ?? 0, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
+                </div>
+                <input
+                  type="range"
+                  min="0" max="100" step="1"
+                  value={r.max_box_pct ?? 0}
+                  oninput={(e) => {
+                    const v = parseFloat((e.target as HTMLInputElement).value);
+                    rules = rules.map((x) =>
+                      x.class_name === r.class_name
+                        ? { ...x, max_box_pct: v } : x,
+                    );
+                  }}
+                  onchange={() => save(r, { max_box_pct: r.max_box_pct ?? 0 })}
+                  class="w-full accent-amber-500 max-md:row-start-4 max-md:col-span-2"
+                />
+                <div
+                  class="text-right font-mono text-s text-baba-text-faint max-md:row-start-4 max-md:col-start-3"
+                  title={t("detection_rules_max_size")}
+                >
+                  {formatNumber(r.max_box_pct ?? 0, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
                 </div>
                 <label class="inline-flex items-center gap-2 text-s max-md:row-start-1 max-md:col-start-2">
                   <Toggle size="small" checked={r.enabled} onclick={() => save(r, { enabled: !r.enabled })} />

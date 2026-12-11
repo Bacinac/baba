@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import asyncpg
+from baba_core.detection_gate import GateRules
 from baba_core.pg_listen import ResilientListener
 from baba_core.rule_resolve import ClassRule, resolve
 from baba_core.task_owner import TaskOwner
@@ -40,6 +41,9 @@ class _GlobalRule:
     # h/frame_h. 0 disables the floor. Confidence can't separate a 25 px
     # hedge-phantom "person" from a real distant one; a size floor can.
     min_box_pct: float
+    # Maximum bbox size as % of the frame — the SMALLER of w/frame_w and
+    # h/frame_h. 0 disables the ceiling.
+    max_box_pct: float
 
 
 @dataclass(slots=True, frozen=True)
@@ -47,6 +51,7 @@ class _CameraRule:
     enabled: bool | None
     min_confidence: float | None
     min_box_pct: float | None
+    max_box_pct: float | None
 
 
 class DetectionRules:
@@ -111,8 +116,8 @@ class DetectionRules:
 
     # --- public API ------------------------------------------------------
 
-    def effective(self, camera_slug: str, class_name: str) -> tuple[bool, float, float]:
-        """`(enabled, min_confidence, min_box_pct)` for this camera + class.
+    def effective(self, camera_slug: str, class_name: str) -> GateRules:
+        """The gate's thresholds for this camera + class.
 
         Resolution lives in `baba_core.rule_resolve` so the api answers the
         same question with the same code — the camera rules card used to work
@@ -124,13 +129,25 @@ class DetectionRules:
         )
         gl = self._global.get(class_name)
         eff = resolve(
-            ClassRule(gl.enabled, gl.min_confidence, gl.min_box_pct) if gl else None,
-            ClassRule(override.enabled, override.min_confidence, override.min_box_pct)
+            ClassRule(gl.enabled, gl.min_confidence, gl.min_box_pct, gl.max_box_pct)
+            if gl
+            else None,
+            ClassRule(
+                override.enabled,
+                override.min_confidence,
+                override.min_box_pct,
+                override.max_box_pct,
+            )
             if override
             else None,
             any_global_rules=bool(self._global),
         )
-        return eff.enabled, eff.min_confidence, eff.min_box_pct
+        return GateRules(
+            enabled=eff.enabled,
+            min_confidence=eff.min_confidence,
+            min_box_pct=eff.min_box_pct,
+            max_box_pct=eff.max_box_pct,
+        )
 
     def maintain(self, camera_slug: str) -> float | None:
         """Per-camera maintain-confidence floor (`cameras.maintain_conf`), or
@@ -208,7 +225,7 @@ class DetectionRules:
         # finishes migrating + seeding.
         try:
             gl_rows = await conn.fetch(
-                "SELECT class_name, min_confidence, enabled, min_box_pct "
+                "SELECT class_name, min_confidence, enabled, min_box_pct, max_box_pct "
                 "FROM detector_global_rules"
             )
         except asyncpg.UndefinedTableError:
@@ -224,11 +241,12 @@ class DetectionRules:
                 enabled=bool(r["enabled"]),
                 min_confidence=float(r["min_confidence"]),
                 min_box_pct=float(r["min_box_pct"] or 0.0),
+                max_box_pct=float(r["max_box_pct"] or 0.0),
             )
             for r in gl_rows
         }
         cam_rows = await conn.fetch(
-            "SELECT camera_id, class_name, min_confidence, enabled, min_box_pct "
+            "SELECT camera_id, class_name, min_confidence, enabled, min_box_pct, max_box_pct "
             "FROM camera_detection_rules"
         )
         per_cam: dict[UUID, dict[str, _CameraRule]] = {}
@@ -240,6 +258,9 @@ class DetectionRules:
                 ),
                 min_box_pct=(
                     float(r["min_box_pct"]) if r["min_box_pct"] is not None else None
+                ),
+                max_box_pct=(
+                    float(r["max_box_pct"]) if r["max_box_pct"] is not None else None
                 ),
             )
         self._per_camera = per_cam

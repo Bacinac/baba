@@ -88,7 +88,7 @@ def test_aggregate_keeps_only_what_the_two_kinds_read():
             "payload": json.dumps(
                 {
                     "published": {"car": {"n": 7, "n_birth": 0}},
-                    "dropped": {"car": {"conf": 5, "size": 2, "disabled": 900}},
+                    "dropped": {"car": {"conf": 5, "size": 2, "oversize": 3, "disabled": 900}},
                 }
             ),
         },
@@ -101,7 +101,7 @@ def test_aggregate_keeps_only_what_the_two_kinds_read():
     m = TelemetrySink._aggregate(rows)["shed"]
     assert m["published"] == 7
     # Disabled-class drops are by design and must never hold drop_spike open.
-    assert m["dropped"] == 7
+    assert m["dropped"] == 10
     assert m["max_active"] == 2 and m["max_parked"] == 1
     # Births and flips belong to the tracker's own mechanisms now.
     assert "births" not in m and "flips" not in m and "published_by_class" not in m

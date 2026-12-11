@@ -35,15 +35,16 @@ Intel host.
 1. **Held-out frames**, on the recording host:
 
        docker exec -i baba-postgres psql -U baba -d baba -At < $T/eval.sql > eval.txt
-       docker run --rm -i -v <media>/segments:/seg:ro -v $W/eval/frames:/out -v $T:/t:ro \
-           --entrypoint python ghcr.io/bacinac/baba/ingestor:intel /t/extract.py /out --accurate < eval.txt
+       docker exec -i baba-postgres psql -U baba -d baba -At < $T/starts.sql > $W/starts.txt
+       docker run --rm -i -v <media>/segments:/seg:ro -v $W/eval/frames:/out -v $W/starts.txt:/starts.txt:ro -v $T:/t:ro \
+           --entrypoint python ghcr.io/bacinac/baba/ingestor:intel /t/extract.py /out --starts /starts.txt --accurate < eval.txt
 
 2. **Training frames**, the same way, away from every held-out frame:
 
        docker exec -i baba-postgres psql -U baba -d baba -At < $T/train.sql > train.txt
        docker run --rm -i -v <media>/segments:/seg:ro -v $W/train/frames:/out \
-           -v $W/eval/frames:/held:ro -v $T:/t:ro --entrypoint python \
-           ghcr.io/bacinac/baba/ingestor:intel /t/extract.py /out --exclude /held --segments 350 < train.txt
+           -v $W/eval/frames:/held:ro -v $W/starts.txt:/starts.txt:ro -v $T:/t:ro --entrypoint python \
+           ghcr.io/bacinac/baba/ingestor:intel /t/extract.py /out --starts /starts.txt --exclude /held --segments 350 < train.txt
 
 3. **Teacher labels** (GPU), then look at them before training on them:
 
