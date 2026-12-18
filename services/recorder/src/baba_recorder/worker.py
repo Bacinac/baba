@@ -137,6 +137,7 @@ class CameraRecorder:
         # When the first frame of each segment this session opened arrived,
         # by file name, as ffmpeg reported it.
         self._first_frame_at: dict[str, datetime] = {}
+        self._packet_end: dict[str, datetime] = {}
         self._warned_no_first_frame = False
         # Newest segment name the index holds closed ("" for none); None until
         # the cold-start pass has reconciled the directory with the table.
@@ -278,7 +279,6 @@ class CameraRecorder:
         self._probed_codec = None
         self._probed_size = None
         self._session_started_at = datetime.now(UTC)
-        self._first_frame_at = {}
         self._warned_no_first_frame = False
         cmd = [
             "ffmpeg",
@@ -340,6 +340,10 @@ class CameraRecorder:
             "mp4",
             "-segment_format_options",
             "movflags=+faststart+empty_moov",
+            "-segment_list_type",
+            "csv",
+            "-segment_list",
+            "pipe:1",
             "-reset_timestamps",
             "1",
             "-strftime",
@@ -349,13 +353,14 @@ class CameraRecorder:
 
         proc = await asyncio.create_subprocess_exec(
             *cmd,
-            stdout=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         # Background tasks while ffmpeg runs: an indexer that scans the
         # output dir periodically and a stderr forwarder for diagnostics.
         indexer = spawn(self._index_loop(out_dir), name=f"index-{self._spec.slug}", log=log)
         stderr_fwd = spawn(self._forward_stderr(proc), name=f"stderr-{self._spec.slug}", log=log)
+        ends = spawn(self._read_packet_ends(proc), name=f"ends-{self._spec.slug}", log=log)
 
         try:
             # Wait for either ffmpeg to exit or stop to be requested.
@@ -383,7 +388,7 @@ class CameraRecorder:
                 if not t.done():
                     t.cancel()
             indexer.cancel()
-            for t in (indexer, stderr_fwd):
+            for t in (indexer, stderr_fwd, ends):
                 with contextlib.suppress(asyncio.CancelledError):
                     await t
 
@@ -394,6 +399,17 @@ class CameraRecorder:
 
         if proc.returncode != 0 and not self._stop.is_set():
             raise RuntimeError(f"recording writer exited with status {proc.returncode}")
+
+    async def _read_packet_ends(self, proc: asyncio.subprocess.Process) -> None:
+        assert proc.stdout is not None
+        async for line in proc.stdout:
+            try:
+                # With -copyts the first CSV start is zero, but every end is
+                # absolute, even when the file closes after an RTSP timeout.
+                name, _, end = line.decode().strip().rsplit(",", 2)
+                self._packet_end[os.path.basename(name)] = datetime.fromtimestamp(float(end), tz=UTC)
+            except (ValueError, OverflowError, OSError):
+                log.exception("invalid segment end for %s: %r", self._spec.slug, line)
 
     async def _discard_failed_tail(self, out_dir: Path) -> None:
         names = await asyncio.to_thread(_list_segment_names, out_dir)
@@ -503,9 +519,18 @@ class CameraRecorder:
             )
         return False
 
-    def _forget_first_frames(self, *, before: str) -> None:
-        for name in [n for n in self._first_frame_at if n < before]:
-            del self._first_frame_at[name]
+    def _segment_end(self, name: str, started_at: datetime, mtime: float) -> datetime:
+        end = self._packet_end.get(name)
+        if end is not None:
+            if end > started_at:
+                return end
+            log.error("invalid packet end %s for %s starting at %s", end, name, started_at)
+        return datetime.fromtimestamp(mtime, tz=UTC)
+
+    def _forget_segment_times(self, *, before: str) -> None:
+        for times in (self._first_frame_at, self._packet_end):
+            for name in [n for n in times if n < before]:
+                del times[name]
 
     async def _index_loop(self, out_dir: Path) -> None:
         try:
@@ -607,10 +632,7 @@ class CameraRecorder:
                 duration_s = None
                 size_bytes = None
             else:
-                # A closed segment ends when ffmpeg last wrote it. The next
-                # segment's start matches that only when they are contiguous;
-                # across a reconnect it would stretch this one over the outage.
-                ended_at = datetime.fromtimestamp(mtime_s, tz=UTC)
+                ended_at = self._segment_end(name, started_at, mtime_s)
                 if i < last_idx and (nxt := self._segment_started_at(names[i + 1])) is not None:
                     ended_at = min(ended_at, nxt)
                 duration_s = (ended_at - started_at).total_seconds()
@@ -639,5 +661,5 @@ class CameraRecorder:
             # a pass closes it, so a failed closing pass is caught up later.
             closed_through = last_idx if also_close_pending else last_idx - 1
             self._indexed_through = names[closed_through] if closed_through >= 0 else ""
-            self._forget_first_frames(before=names[max(0, last_idx - 1)])
+            self._forget_segment_times(before=names[max(0, last_idx - 1)])
         self._index_ok_at = started

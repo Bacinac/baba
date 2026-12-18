@@ -13,6 +13,8 @@
    on a near-white page, so the light theme runs a darkened cyan (5.0:1 as text,
    5.4:1 under white) and .dark restores the literal brand value. */
 :root {
+  --fs-xs: 0.75rem;
+  --fs-2xs: var(--fs-xs);
   --bg:        oklch(98%   0.003 250);
   --surface:   oklch(96%   0.004 250);
   --surface-2: oklch(93%   0.005 250);
@@ -25,6 +27,15 @@
   --ok:        oklch(59.6% 0.145 163.225);
   --warn:      oklch(66.6% 0.179 58.318);
   --danger:    oklch(57.7% 0.245 27.325);
+}
+
+@media (min-width: 768px) and (pointer: fine) {
+  :root { --tap: 2rem; }
+}
+
+button {
+  min-height: var(--tap);
+  min-width: var(--tap);
 }
 
 .dark {

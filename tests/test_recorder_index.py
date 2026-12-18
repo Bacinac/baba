@@ -203,3 +203,27 @@ def test_what_an_earlier_process_recorded_is_indexed_by_name_in_silence(tmp_path
         _pass(worker, out)
 
     assert pool.started[names[0]] == BASE and caplog.records == []
+
+
+def test_reconnect_does_not_extend_video_through_the_rtsp_timeout(tmp_path):
+    from types import SimpleNamespace
+
+    pool = _Pool()
+    worker, out, (name,) = _session(tmp_path, pool, 1)
+    worker._first_frame_at[name] = _first_frame(name)
+    end = _first_frame(name) + timedelta(seconds=5.85)
+
+    async def close():
+        stream = asyncio.StreamReader()
+        stream.feed_data(f"{name},0.000000,{end.timestamp():.6f}\n".encode())
+        stream.feed_eof()
+        await worker._read_packet_ends(SimpleNamespace(stdout=stream))
+
+    asyncio.run(close())
+    _pass(worker, out, closing=True)
+    assert pool.writes[-1][name] == end
+
+    worker._session_started_at = BASE + timedelta(seconds=300)
+    _segments(out, 1, 1)
+    _pass(worker, out)
+    assert pool.writes[-1][name] == end
