@@ -32,7 +32,7 @@ from uuid import UUID
 import cv2
 import msgspec
 from baba_core import cap_long_edge
-from baba_core.frame_ring import PIXEL_FORMAT_NV12, FrameRingReader
+from baba_core.frame_ring import PIXEL_FORMAT_NV12, FrameRingReader, RingFrame
 from baba_core.parked import parked_assignments
 from baba_core.wire import TracksMessage
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -98,6 +98,9 @@ class TrackCache:
         self._arrivals: dict[str, deque[float]] = {}
         self._decoder = msgspec.msgpack.Decoder(TracksMessage)
         self._sub = None
+        # Set and replaced on every message for that camera: a still request
+        # waiting for the next frame sleeps on it instead of polling the ring.
+        self._frame_events: dict[str, asyncio.Event] = {}
 
     async def start(self, nc) -> None:
         self._sub = await nc.subscribe(_TRACKS_SUBJECT, cb=self._on_message)
@@ -115,6 +118,18 @@ class TrackCache:
             arr = deque(maxlen=30)
             self._arrivals[tm.camera_id] = arr
         arr.append(now)
+        ev = self._frame_events.pop(tm.camera_id, None)
+        if ev is not None:
+            ev.set()
+
+    async def next_frame(self, slug: str) -> None:
+        """Return once the tracker reports another processed frame of this
+        camera. The caller bounds it: the tracker may be down while the ring
+        still fills, so the caller looks at the ring either way."""
+        ev = self._frame_events.get(slug)
+        if ev is None:
+            ev = self._frame_events[slug] = asyncio.Event()
+        await ev.wait()
 
     def latest(self, slug: str) -> TracksMessage | None:
         entry = self._by_slug.get(slug)
@@ -204,30 +219,91 @@ def _draw_boxes(bgr, tm: TracksMessage | None) -> None:
         )
 
 
-def _encode_latest(slug: str, cache: TrackCache | None) -> bytes | None:
-    """Newest SHM frame for this camera as a JPEG, boxes optionally drawn on.
-
-    Attach, read, encode, detach: the grid asks once a second, so a
-    long-lived reader per open browser tab buys nothing."""
+def _read_latest(slug: str) -> RingFrame | None:
+    """Newest SHM frame for this camera. Attach, read, detach: a grid asks a
+    few times a second at most, so a long-lived reader per tab buys nothing."""
     reader = FrameRingReader(slug)
     try:
-        rf = reader.get_latest()
-        if rf is None:
-            return None
-        # NV12 → BGR (cv2.imencode wants BGR). RGB rings (dev/CPU) just need
-        # the channel swap.
-        if rf.pixel_format == PIXEL_FORMAT_NV12:
-            bgr = cv2.cvtColor(rf.pixels, cv2.COLOR_YUV2BGR_NV12)
-        else:
-            bgr = cv2.cvtColor(rf.pixels, cv2.COLOR_RGB2BGR)
-        bgr = cap_long_edge(bgr, _GRID_MAX_EDGE)
-        if cache is not None:
-            _draw_boxes(bgr, cache.latest(slug))
-        ok, jpg = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, _JPEG_QUALITY])
-        return jpg.tobytes() if ok else None
+        return reader.get_latest()
     finally:
         with contextlib.suppress(Exception):
             reader.detach()
+
+
+def _encode(rf: RingFrame, slug: str, cache: TrackCache | None) -> bytes | None:
+    """One ring frame as a JPEG capped for a tile, boxes optionally drawn on."""
+    # NV12 → BGR (cv2.imencode wants BGR). RGB rings (dev/CPU) just need
+    # the channel swap.
+    if rf.pixel_format == PIXEL_FORMAT_NV12:
+        bgr = cv2.cvtColor(rf.pixels, cv2.COLOR_YUV2BGR_NV12)
+    else:
+        bgr = cv2.cvtColor(rf.pixels, cv2.COLOR_RGB2BGR)
+    bgr = cap_long_edge(bgr, _GRID_MAX_EDGE)
+    if cache is not None:
+        _draw_boxes(bgr, cache.latest(slug))
+    ok, jpg = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, _JPEG_QUALITY])
+    return jpg.tobytes() if ok else None
+
+
+# The longest a still request may wait for a frame newer than the one the
+# client holds. Past it the answer is 204, and the client asks again.
+_WAIT_MAX_S = 5.0
+# How long to trust the tracker's wake-up before looking at the ring anyway:
+# with the tracker down the ring still fills, and the tile must not stall.
+_RING_RECHECK_S = 1.0
+# Frame times are the server's wall clock in ns (both decoders take the packet
+# arrival time); anything below this is a stream clock, not a time of day.
+_WALL_NS_FLOOR = 1_500_000_000 * 1_000_000_000
+
+
+# The last JPEG made of each camera's frame, per overlay choice: every tile
+# open on the camera — DIDA's wall on three phones, BABA's own grid — wants the
+# same frame, and it is encoded once rather than once per viewer.
+_last_jpeg: dict[tuple[str, bool], tuple[int, int, bytes]] = {}
+# Tiles asking for the same new frame at once wait for the first one's encode.
+_encode_locks: dict[tuple[str, bool], asyncio.Lock] = {}
+
+
+async def _jpeg_of(rf: RingFrame, slug: str, cache: TrackCache, boxes: bool) -> bytes | None:
+    key = (slug, boxes)
+    async with _encode_locks.setdefault(key, asyncio.Lock()):
+        hit = _last_jpeg.get(key)
+        if hit is not None and hit[0] == rf.sequence and hit[1] == rf.pts_ns:
+            return hit[2]
+        jpg = await asyncio.to_thread(_encode, rf, slug, cache if boxes else None)
+        if jpg is not None:
+            _last_jpeg[key] = (rf.sequence, rf.pts_ns, jpg)
+        return jpg
+
+
+def _frame_headers(rf: RingFrame) -> dict[str, str]:
+    headers = {"cache-control": "no-store", "x-frame-seq": str(rf.sequence)}
+    if rf.pts_ns > _WALL_NS_FLOOR:
+        headers["x-frame-age-ms"] = str(max(0, (time.time_ns() - rf.pts_ns) // 1_000_000))
+    return headers
+
+
+async def _frame_after(
+    slug: str, cache: TrackCache, after: int | None, wait: float
+) -> RingFrame | None:
+    """The newest ring frame, or — with `after` — the first one whose sequence
+    differs from `after`, waiting up to `wait` seconds for it. A sequence that
+    went backwards (a restarted ingestor) differs too, so it counts as new.
+    Returns the unchanged frame on timeout; None when the ring is empty."""
+    rf = await asyncio.to_thread(_read_latest, slug)
+    if after is None or wait <= 0:
+        return rf
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + min(wait, _WAIT_MAX_S)
+    while rf is not None and rf.sequence == after:
+        left = deadline - loop.time()
+        if left <= 0:
+            break
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(min(left, _RING_RECHECK_S)):
+                await cache.next_frame(slug)
+        rf = await asyncio.to_thread(_read_latest, slug)
+    return rf
 
 
 @live_router.get("/cameras/{camera_id}/live.jpg")
@@ -235,42 +311,52 @@ async def camera_live_jpeg(
     camera_id: UUID,
     request: Request,
     boxes: bool = Query(True, description="draw detection boxes on the frame"),
+    after: int | None = Query(None, description="sequence of the frame the client already has"),
+    wait: float = Query(
+        0.0, ge=0.0, le=_WAIT_MAX_S, description="seconds to wait for a newer frame"
+    ),
     _user: AuthUser = Depends(current_user),
 ) -> Response:
     """One frame: the newest downscaled SHM picture with detection boxes drawn
-    on. The grid asks each tile for one of these a second.
+    on. `X-Frame-Seq` names the ring frame it is, `X-Frame-Age-Ms` how long
+    ago its packet arrived.
 
     This replaced a Motion-JPEG stream, and the reason is the failure mode
     rather than the cost. An `<img>` fed `multipart/x-mixed-replace` keeps the
     last frame it received FOREVER once the stream ends — no error, no retry,
     no sign. One dead tile among seven read as live and was eight minutes old;
     every api restart froze the whole grid until someone reloaded the page.
-    A tile that re-asks every second cannot fail that way: a request that dies
-    is replaced by the next one, and the client knows the difference because it
-    sees each request succeed or fail.
+    A tile that re-asks cannot fail that way: a request that dies is replaced
+    by the next one, and the client sees each request succeed or fail.
 
     The stream also spent most of its work on nothing. It paced at 5 fps while
     the ring — decimated to the adaptive detection rate — delivers 1-4, so
     roughly two thirds of the JPEG encoding re-sent a byte-identical frame.
-    Asking once per second encodes once per second.
+    `after` + `wait` is the fix that lets a client follow the detector's own
+    rate: the request is held until a frame other than `after` is in the ring
+    and only then encoded, so every frame is encoded once and none twice.
+    Nothing new within `wait` is a 204 carrying the held frame's headers.
 
     `boxes=false` serves the clean frame (the UI's global overlay toggle).
     """
     row = await request.app.state.pool.fetchrow("SELECT slug FROM cameras WHERE id = $1", camera_id)
     if row is None:
         raise HTTPException(404, "camera not found")
+    slug = row["slug"]
     cache: TrackCache = request.app.state.track_cache
-    jpg = await asyncio.to_thread(_encode_latest, row["slug"], cache if boxes else None)
-    if jpg is None:
+    rf = await _frame_after(slug, cache, after, wait)
+    if rf is None:
         # No frame in the ring: the ingestor is down or still connecting. 503
         # rather than a placeholder image — the tile keeps its last good frame
         # and marks itself stale, which is the truth.
         raise HTTPException(503, "no frame available for this camera")
-    return Response(
-        content=jpg,
-        media_type="image/jpeg",
-        headers={"cache-control": "no-store"},
-    )
+    headers = _frame_headers(rf)
+    if after is not None and rf.sequence == after:
+        return Response(status_code=204, headers=headers)
+    jpg = await _jpeg_of(rf, slug, cache, boxes)
+    if jpg is None:
+        raise HTTPException(503, "no frame available for this camera")
+    return Response(content=jpg, media_type="image/jpeg", headers=headers)
 
 
 @live_router.get("/live/parked")

@@ -324,7 +324,7 @@ async def _fetch_confirmed_tracks(
     camera_id: UUID | None,
     since: datetime | None,
     until: datetime | None,
-    class_name: str | None,
+    class_name: list[str] | None,
     identity: UUID | None,
 ) -> list[Any]:
     # Fetch a window of tracks, then cluster client-side in Python.
@@ -338,8 +338,8 @@ async def _fetch_confirmed_tracks(
         flt.add("t.ended_at >= ?", since)
     if until is not None:
         flt.add("t.started_at < ?", until)
-    if class_name is not None:
-        flt.add("t.class_name = ?", class_name)
+    if class_name:
+        flt.add("t.class_name = ANY(?::text[])", class_name)
     if identity is not None:
         flt.add("t.global_id = ?", identity)
 
@@ -471,13 +471,13 @@ def _unclaimed_departures(
     want_cam: str | None,
     until: datetime | None,
     identity: UUID | None,
-    class_name: str | None,
+    class_name: list[str] | None,
 ) -> list[dict[str, Any]]:
     """A spot that emptied with no track to tell it still emptied — but it
     obeys the same filters as every other row in this feed. Emitted
     unfiltered, a departure from a place West watches turned up in a feed
     filtered to Patio and played West's footage."""
-    if class_name is not None and class_name not in VEHICLE_CLASSES:
+    if class_name and not VEHICLE_CLASSES.intersection(class_name):
         return []
     out: list[dict[str, Any]] = []
     for ep in episodes or []:
@@ -524,7 +524,9 @@ async def list_sightings(
     since: datetime | None = Query(default=None),
     until: datetime | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=1000),
-    class_name: str | None = Query(default=None, max_length=64),
+    class_name: list[str] | None = Query(
+        default=None, description="any of these classes; repeat the parameter"
+    ),
     identity: UUID | None = Query(default=None, description="Filter by global_id"),
 ) -> list[dict[str, Any]]:
     """Return sightings newest-first. A sighting clusters tracks of the

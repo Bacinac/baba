@@ -16,7 +16,7 @@
     "svelte": "^5.57.2",
     "tailwindcss": "^4.3.3",
     "typescript": "^6.0.3",
-    "vite": "^8.3.5"
+    "vite": "^8.4.4"
   },
   "//typescript": "typescript is held at ^6, NOT ^7: @sveltejs/kit 3.1.0 (latest) declares peerOptional typescript ^6.0.0, and svelte-check 4.7.7 ^5.0.0 || ^6.0.0, so TS 7 (the native compiler) fails to resolve. Nothing else blocks it — raise this the moment kit widens that peer range. Verified 2026-10-24.",
   "devDependencies": {

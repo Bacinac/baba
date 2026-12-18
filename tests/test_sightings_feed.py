@@ -11,7 +11,10 @@ from baba_api.routes_sightings import (
     _unclaimed_departures,
     _zone_dwell,
     _zone_events_by_sighting,
+    sightings_router,
 )
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 T0 = datetime(2026, 9, 1, 9, 0, tzinfo=UTC)
 PATIO, WEST = "cam-patio", "cam-west"
@@ -177,8 +180,9 @@ def test_unwitnessed_departures_obey_the_feeds_filters():
     assert places(until=at(50)) == ["P1", "P4"]
     assert places(want_cam=PATIO) == ["P1"]
     assert places(identity="car-ana") == ["P1", "P3"]
-    assert places(class_name="person") == []
-    assert places(class_name="truck") == ["P1", "P3", "P4"]
+    assert places(class_name=["person"]) == []
+    assert places(class_name=["truck"]) == ["P1", "P3", "P4"]
+    assert places(class_name=["person", "car"]) == ["P1", "P3", "P4"]
     (patio,) = _unclaimed_departures(eps, claimed, want_cam=PATIO, until=None, identity=None, class_name=None)
     assert patio["camera"]["id"] == PATIO
 
@@ -203,3 +207,33 @@ def test_a_person_leaving_with_no_car_row_gets_a_row_of_their_own():
     feed = [row(start=10.0, end=11.0)]
     _merge_left_with_vehicle(feed, walk)
     assert feed[-1] is walk
+
+
+class _RecordingPool:
+    """Answers every query with nothing and keeps what it was asked."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, tuple]] = []
+
+    async def fetch(self, sql, *args):
+        self.asked.append((sql, args))
+        return []
+
+    async def fetchrow(self, sql, *args):
+        self.asked.append((sql, args))
+
+    async def fetchval(self, sql, *args):
+        self.asked.append((sql, args))
+
+
+def test_a_kind_of_thing_is_several_classes_asked_at_once():
+    """A consumer filtering to "a vehicle" means car, truck, bus, motorcycle and
+    bicycle together. A single-valued parameter kept only the last one given."""
+    app = FastAPI()
+    app.include_router(sightings_router)
+    app.state.pool = pool = _RecordingPool()
+    r = TestClient(app).get("/sightings", params=[("class_name", "car"), ("class_name", "truck")])
+    assert r.status_code == 200, r.text
+    tracks_sql, args = pool.asked[0]
+    assert "t.class_name = ANY(" in tracks_sql
+    assert ["car", "truck"] in [list(a) for a in args if isinstance(a, list | tuple)]

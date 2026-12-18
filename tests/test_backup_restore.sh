@@ -117,6 +117,9 @@ fi
 exec "$BABA_TEST_DOCKER_BINARY" "$@"
 EOF
 chmod 755 "$WORK/docker-shim/docker"
+if [[ "$(PATH="$WORK/docker-shim:$PATH" command -v docker)" != "$WORK/docker-shim/docker" ]]; then
+    echo "the docker shim in $WORK does not run (noexec TMPDIR?) — set TMPDIR to an executable directory" >&2; exit 1
+fi
 if PATH="$WORK/docker-shim:$PATH" bash "$ROOT/scripts/restore.sh" "$ARCHIVE" --yes > "$WORK/stop.log" 2>&1; then
     echo 'service stop failure was accepted' >&2; exit 1
 fi
