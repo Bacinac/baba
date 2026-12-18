@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { theme, type Theme } from "#lib/kit/index.js";
+  import { Button, theme, type Theme } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { auth } from "#lib/auth.svelte.js";
   import { api } from "#lib/api/index.js";
@@ -28,12 +28,12 @@
   }
 </script>
 
-<button
-  type="button"
+<Button
+  square
+  size="small"
   onclick={cycle}
-  aria-label={t("theme_label")}
+  label={t("theme_label")}
   title="{t('theme_label')}: {currentLabel()}"
-  class="grid h-8 w-8 place-items-center rounded text-baba-text-muted hover:bg-baba-panel-2 hover:text-baba-text"
 >
   {#if theme.theme === "light"}
     <!-- sun -->
@@ -54,4 +54,4 @@
       <line x1="12" y1="17" x2="12" y2="21" />
     </svg>
   {/if}
-</button>
+</Button>
