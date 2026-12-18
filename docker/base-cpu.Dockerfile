@@ -27,7 +27,7 @@ RUN apt-sources && apt-get update && apt-get install -y --no-install-recommends 
     ca-certificates tini libgl1 libglib2.0-0 \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.18 /uv /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./

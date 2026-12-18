@@ -7,7 +7,7 @@
 # Build via `docker compose --profile bases build base-intel` before
 # building the services that depend on it.
 
-FROM openvino/ubuntu24_runtime:2026.4.0 AS base
+FROM openvino/ubuntu24_runtime:2026.5.1 AS base
 
 USER root
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -40,7 +40,7 @@ RUN apt-sources && apt-get update && apt-get install -y --no-install-recommends 
     ca-certificates tini libgl1 libglib2.0-0 \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.18 /uv /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./

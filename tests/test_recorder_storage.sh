@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NAME="baba-storage-test-$$"
 FIXTURE="$(mktemp -d "${TMPDIR:-/tmp}/baba-storage-test.XXXXXX")"
 IMAGE="${BABA_STORAGE_TEST_IMAGE:-ghcr.io/bacinac/baba/recorder:cpu}"
-PG_IMAGE="${BABA_TEST_PG_IMAGE:-postgres:18}"
+PG_IMAGE="${BABA_TEST_PG_IMAGE:-postgres:19}"
 cleanup() {
     docker stop "$NAME-runner" "$NAME-pg" >/dev/null 2>&1 || true
     docker rm "$NAME-runner" "$NAME-pg" >/dev/null 2>&1 || true

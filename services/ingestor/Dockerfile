@@ -11,12 +11,12 @@
 # the build cache, so every deploy re-fetched FFmpeg and could fail on a whim of
 # a remote we do not control. A tarball with a sha256 either builds the same
 # bytes or fails loudly; there is no third outcome.
-ARG FFMPEG_VERSION=8.1.3
-ARG FFMPEG_SHA256=7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3
+ARG FFMPEG_VERSION=9.1
+ARG FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 ARG NVCH_VERSION=n13.1.15.0
 ARG NVCH_SHA256=2255bc74d038b95aa4be30f5f66322c2176acbdb90ada1851db6993536fbeaf7
-ARG LLVM_VERSION=23.1.2
-ARG LLVM_SHA256=6382de1c1a210ce5a5cc49d18bc8444d137742e7cbf9b19f4ae602bb1ab52534
+ARG LLVM_VERSION=23.1.8
+ARG LLVM_SHA256=d14d3b1a4aa77813d489e79ea27c9dd8f9d560f6be416ece307dffaf8e3a4c0b
 
 # ubuntu:24.04 ships no CA bundle, so its apt cannot reach the HTTPS archive
 # that would carry ca-certificates to it. Lend it one; the cpu stage's image
@@ -46,7 +46,7 @@ RUN apt-sources && apt-get update && apt-get install -y --no-install-recommends 
     libglib2.0-0 \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.18 /uv /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/
 
 WORKDIR /app
 
@@ -72,7 +72,7 @@ CMD ["python", "-m", "baba_ingestor"]
 # Compile ffmpeg with CUDA NVDEC support; decoder-ffmpeg-nvdec runs it
 # as a subprocess. Distro ffmpeg builds carry no CUDA.
 
-# LLVM 23 supports CUDA through 13.2; the runtime stays on CUDA 13.4.
+# LLVM 23 supports CUDA through 13.2; the runtime stays on CUDA 13.5.
 FROM nvidia/cuda:13.2.1-devel-ubuntu24.04 AS nvidia-ffmpeg-builder
 ARG LLVM_VERSION
 ARG LLVM_SHA256
@@ -175,7 +175,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
  && rm -rf /tmp/ffmpeg
 
 
-FROM nvidia/cuda:13.4.1-runtime-ubuntu24.04 AS nvidia
+FROM nvidia/cuda:13.5.1-runtime-ubuntu24.04 AS nvidia
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -196,7 +196,7 @@ RUN apt-sources && apt-get update && apt-get install -y --no-install-recommends 
 COPY --from=nvidia-ffmpeg-builder /usr/local /usr/local/
 RUN ldconfig
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.18 /uv /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/
 
 WORKDIR /app
 
@@ -317,7 +317,7 @@ RUN apt-sources \
 COPY --from=intel-ffmpeg-builder /usr/local /usr/local/
 RUN ldconfig
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.18 /uv /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/
 
 WORKDIR /app
 

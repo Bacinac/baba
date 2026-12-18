@@ -6,7 +6,7 @@ import { defineConfig } from "vitest/config";
 // none of kit's SSR/routing machinery. `#lib/*` resolves through package.json
 // `imports`, not through kit.
 export default defineConfig({
-  plugins: [svelte({ compilerOptions: { dev: true } })],
+  plugins: [svelte({ configFile: false, compilerOptions: { dev: true } })],
   resolve: {
     conditions: ["browser"],
   },

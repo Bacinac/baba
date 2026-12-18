@@ -1,36 +1,32 @@
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { stripTypeScriptTypes } from "node:module";
+import { parse } from "svelte/compiler";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-const ts: typeof import("typescript") = createRequire(import.meta.url)("typescript");
 
 function source(file: string) {
   const text = readFileSync(new URL(file, import.meta.url), "utf8");
-  const script = text.match(/<script lang="ts">([\s\S]*?)<\/script>/)![1];
-  return ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true);
+  const statements = parse(text, { modern: true }).instance!.content.body;
+  return statements.map((node) => {
+    const { start, end } = node as typeof node & { start: number; end: number };
+    return { node, code: text.slice(start, end) };
+  });
 }
 
 function evaluate<T>(file: string, names: string[], scope: object): T {
-  const tree = source(file);
-  const functions = tree.statements.filter((node) =>
-    ts.isFunctionDeclaration(node) && names.includes(node.name?.text ?? ""),
+  const functions = source(file).filter(({ node }) =>
+    node.type === "FunctionDeclaration" && names.includes(node.id?.name ?? ""),
   );
   expect(functions).toHaveLength(names.length);
-  const code = ts.transpileModule(functions.map((node) => node.getText(tree)).join("\n"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText;
+  const code = stripTypeScriptTypes(functions.map((fn) => fn.code).join("\n"));
   return new Function("scope", `with (scope) { ${code}; return { ${names.join(",")} }; }`)(scope);
 }
 
 function lifecycle(file: string, needle: string, scope: object) {
-  const tree = source(file);
-  const statement = tree.statements.find((node) =>
-    ts.isExpressionStatement(node) && node.getText(tree).includes(needle),
+  const statement = source(file).find(({ node, code }) =>
+    node.type === "ExpressionStatement" && code.includes(needle),
   );
   expect(statement).toBeDefined();
-  const code = ts.transpileModule(statement!.getText(tree), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText;
+  const code = stripTypeScriptTypes(statement!.code);
   new Function("scope", `with (scope) { ${code} }`)(scope);
 }
 

@@ -51,7 +51,7 @@ restart: cameras, tracks, events, identities, recordings and settings.
 | `api` | REST and live updates (server-sent events), authentication, notification rules, zone drawing with SAM2, the AI assistant, database migrations |
 | `web` | SvelteKit interface; proxies the API and the live-view streams |
 | `nats` | Message bus |
-| `postgres` | Postgres 18 with pgvector |
+| `postgres` | Postgres 19 with pgvector |
 | `go2rtc` | Live view over WebRTC and snapshots |
 
 ## Data flow

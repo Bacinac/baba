@@ -4,7 +4,7 @@
 # and is therefore a separate base chain).
 #
 # Carries:
-#   nvidia/cuda:13.4.1-cudnn-runtime-ubuntu24.04 — CUDA 13 runtime libraries +
+#   nvidia/cuda:13.5.1-cudnn-runtime-ubuntu24.04 — CUDA 13 runtime libraries +
 #     cuDNN 9, the system libraries onnxruntime-gpu's CUDA provider loads.
 #     TensorRT is NOT taken from the image: it comes from uv.lock (tensorrt-cu13
 #     wheels, pulled in by the detector's nvidia extra), so its version is pinned
@@ -21,7 +21,7 @@
 # Build via `docker compose --profile bases build base-nvidia` before
 # building the services that depend on it.
 
-FROM nvidia/cuda:13.4.1-cudnn-runtime-ubuntu24.04 AS base
+FROM nvidia/cuda:13.5.1-cudnn-runtime-ubuntu24.04 AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -44,7 +44,7 @@ RUN apt-sources && apt-get update && apt-get install -y --no-install-recommends 
     ca-certificates tini libgl1 libglib2.0-0 \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.18 /uv /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./

@@ -48,7 +48,7 @@ echo "== building the demo at $(git -C "$ROOT" rev-parse --short HEAD) =="
 "$ROOT/web/build-demo.sh" "$WORK/fixtures.json" "$WORK/site"
 
 echo "== link card =="
-docker run --rm --user "$(id -u):$(id -g)" -v "$ROOT:$ROOT:ro" -v "$WORK/site:$WORK/site" node:24 \
+docker run --rm --user "$(id -u):$(id -g)" -v "$ROOT:$ROOT:ro" -v "$WORK/site:$WORK/site" node:26 \
     node "$ROOT/web/src/lib/kit/linkcard.mjs" "$WORK/site" https://demo-baba.boskovic.biz \
     "$ROOT/docs/screenshots/social-preview.png" "BABA — live demo" \
     "A self-hosted NVR that understands what it sees: transformer detection on every frame, person re-identification, face recognition and scene understanding, on your own hardware. A public demo over anonymised recordings."
@@ -59,7 +59,7 @@ echo "== deploying to $PROJECT =="
 printf 'CLOUDFLARE_API_TOKEN=%s\nCLOUDFLARE_ACCOUNT_ID=%s\n' \
     "$(tr -d ' \n' < "$CF_TOKEN_FILE")" "$CF_ACCOUNT" > "$WORK/cf.env"
 out=$(docker run --rm --env-file "$WORK/cf.env" -e npm_config_update_notifier=false \
-        -v "$WORK/site":/site:ro node:24 \
+        -v "$WORK/site":/site:ro node:26 \
         sh -c "npx -y wrangler@latest pages deploy /site --project-name $PROJECT --branch main 2>&1") \
     || { printf '%s\n' "$out" | tail -20 >&2; die "wrangler refused the deploy"; }
 printf '%s\n' "$out" | grep 'Deployment complete' \

@@ -5,7 +5,7 @@ export const hr = {
 	'about_acronym_html': '<strong>B</strong>udno <strong>A</strong>nalizira, <strong>B</strong>ilježi, <strong>A</strong>larmira.',
 	'about_what': 'Prati osobe i vozila u realnom vremenu, prepoznaje ih kad se vrate (čak i sutra, u drugoj jakni), bilježi sve prema zonama ucrtanim na slici kamere, snima isječke događaja i diže alarm. Zone i pravila ne moraš ni sam crtati — ugrađeni AI asistent (Anthropic ili OpenAI, po izboru) pogleda sliku kamere i sam predloži što gdje gleda. Bez konfiguracijskih ritualnih plesova i bez „motion gating“ šamanizma iz 2020.',
 	'about_why': 'Klasični NVR-ovi se i danas oslanjaju na motion detection i face-by-face pipeline koji puca čim subjekt okrene glavu. BABA koristi transformer detektore (RT-DETRv2 / D-FINE) i embeddinge cijelog tijela (DINOv2) — modele koji vide cijelu osobu, ne samo lice, pa rade i s kapuljačom, šeširom i sunčanim naočalama.',
-	'about_stack': 'RT-DETRv2 / D-FINE per-frame detekcija, Norfair + OSNet tracking, DINOv2 (tijelo) + AuraFace (lice) re-identifikacija. SvelteKit + Svelte 5 frontend, FastAPI backend, NATS messaging, Postgres 18 + pgvector. TensorRT na NVIDIA, OpenVINO na Intel Arc, ONNX Runtime kao fallback.',
+	'about_stack': 'RT-DETRv2 / D-FINE per-frame detekcija, Norfair + OSNet tracking, DINOv2 (tijelo) + AuraFace (lice) re-identifikacija. SvelteKit + Svelte 5 frontend, FastAPI backend, NATS messaging, Postgres 19 + pgvector. TensorRT na NVIDIA, OpenVINO na Intel Arc, ONNX Runtime kao fallback.',
 	'about_disclaimer': '„Jema uši ča i misli čuju / jema oči ča do srca ruju.“ Takva je i baba iz vruće dalmatinske noći. BABA tu funkcionalnost planira implementirat tek u idućim verzijama.',
 	'login_title': 'Prijava',
 	'login_subtitle': 'Prijavi se za pristup nadzoru',

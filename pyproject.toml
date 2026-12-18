@@ -2,7 +2,7 @@
 name = "baba-workspace"
 version = "0.0.0"
 description = "BABA monorepo workspace (dev-only; not published)"
-requires-python = ">=3.14"
+requires-python = ">=3.14,<3.15"
 
 [tool.uv.workspace]
 members = ["core", "backends/*", "services/*"]

@@ -201,7 +201,7 @@ services:
     build:
       context: .
       dockerfile: docker/postgres-upgrade.Dockerfile
-    image: baba/postgres-upgrade:pg18
+    image: baba/postgres-upgrade:pg19
     pull_policy: build
     container_name: baba-postgres-upgrade
     <<: *baba-svc
@@ -216,7 +216,7 @@ services:
     restart: "no"
 
   postgres:
-    image: pgvector/pgvector:pg18-trixie
+    image: pgvector/pgvector:pg19-trixie
     container_name: baba-postgres
     <<: *baba-svc
     depends_on:
@@ -250,7 +250,7 @@ services:
       start_period: 30s
 
   go2rtc:
-    image: alexxit/go2rtc:1.9.14
+    image: alexxit/go2rtc:1.11.0
     container_name: baba-go2rtc
     <<: *baba-svc
     network_mode: host
@@ -757,7 +757,7 @@ services:
   # Docker creates missing bind directories as root, including nested cache
   # mounts. PostgreSQL manages its own ownership separately.
   storage-init:
-    image: busybox:1.37
+    image: busybox:1.38.0
     container_name: baba-storage-init
     user: "0:0"
     environment:

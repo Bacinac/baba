@@ -194,8 +194,8 @@ def test_upgrade_generates_a_missing_go2rtc_password_and_keeps_an_existing_one(t
 
 @pytest.mark.parametrize(
     ("cluster", "major"),
-    [("postgresql/18/docker", "18"), ("postgres", "17")],
-    ids=["current", "before-pg18"],
+    [("postgresql/19/docker", "19"), ("postgresql/18/docker", "18"), ("postgres", "17")],
+    ids=["current", "pg18", "before-pg18"],
 )
 def test_a_new_admin_on_an_existing_database_is_refused(tmp_path, cluster, major):
     app = _tree(tmp_path)

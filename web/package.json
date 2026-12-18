@@ -11,22 +11,22 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
-    "@tailwindcss/vite": "^4.3.3",
-    "svelte": "^5.57.2",
-    "tailwindcss": "^4.3.3",
-    "typescript": "^6.0.3",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tailwindcss/vite": "^4.3.5",
+    "svelte": "^5.61.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
     "vite": "^8.4.4"
   },
-  "//typescript": "typescript is held at ^6, NOT ^7: @sveltejs/kit 3.1.0 (latest) declares peerOptional typescript ^6.0.0, and svelte-check 4.7.7 ^5.0.0 || ^6.0.0, so TS 7 (the native compiler) fails to resolve. Nothing else blocks it — raise this the moment kit widens that peer range. Verified 2026-10-24.",
   "devDependencies": {
-    "@sveltejs/adapter-node": "^6.0.5",
+    "@sveltejs/adapter-node": "^6.0.7",
     "@sveltejs/adapter-static": "^4.0.1",
-    "@sveltejs/kit": "^3.4.0",
-    "@types/node": "^26.6.5",
+    "@sveltejs/kit": "^3.5.3",
+    "@sveltejs/ts-content-mapper": "^0.2.1",
+    "@types/node": "^26.6.12",
     "happy-dom": "^21.0.4",
-    "svelte-check": "^4.7.7",
-    "vitest": "^5.0.5"
+    "svelte-check": "^4.8.1",
+    "vitest": "^5.1.2"
   },
   "imports": {
     "#lib/*": "./src/lib/*"
