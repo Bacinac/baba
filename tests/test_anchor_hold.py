@@ -272,6 +272,66 @@ def test_only_a_fresh_departure_at_the_edge_releases_an_old_seat():
     assert not hold.has("patio")
 
 
+def _at_door(*, existing=False):
+    import msgspec
+
+    hold = _anchored()[0] if existing else _registry()
+    wire = msgspec.structs.replace(_live(7, (893, 379, 1201, 573)), motion_state="stationary")
+    asyncio.run(hold.note("patio", wire, _axis(0), TS - 3 * S, 1280, 576, None, arrived=True))
+    return hold
+
+
+def test_settled_person_at_edge_can_continue_without_holding_an_empty_door():
+    import numpy as np
+
+    hold = _at_door(existing=True)
+    assert _sweep(hold, ts=TS - 2 * S) == ([], {})
+    successor = _live(8, (895, 368, 1190, 574), age_s=2.7)
+    evidence = {8: np.array([0.9, 0.43589, 0, 0])}
+    assert _sweep(hold, ts=TS - 2 * S, emitted=[successor], emb_by_tid=evidence) == ([], {})
+    out, cont = _sweep(hold, emitted=[successor], emb_by_tid=evidence)
+    assert not out and cont[8][0] == 7
+    assert not hold.has("patio")
+
+
+def test_door_handover_can_repeat_after_the_successor_settles():
+    import msgspec
+    import numpy as np
+
+    hold = _at_door()
+    successor = _live(8, (895, 368, 1190, 574), age_s=2.723)
+    _, cont = _sweep(hold, emitted=[successor], emb_by_tid={8: _axis(0)})
+    assert cont[8][0] == 7
+    settled = msgspec.structs.replace(successor, motion_state="parked", x1=992, y1=373)
+    asyncio.run(hold.note("patio", settled, _axis(0), TS + 36 * S, 1280, 576, None, arrived=True))
+    next_id = msgspec.structs.replace(
+        _live(9, (899, 388, 1204, 574)), first_seen_ns=TS + 36_805_000_000,
+    )
+    out, cont = _sweep(
+        hold, emitted=[next_id], ts=TS + 39 * S,
+        emb_by_tid={9: np.array([0.781, 0.62453, 0, 0])},
+    )
+    assert not out and cont[9][0] == 8
+
+
+def test_edge_continuation_needs_a_new_person_at_the_same_spot_with_matching_appearance():
+    import msgspec
+
+    near = _live(8, (895, 368, 1190, 574), age_s=2.7)
+    for wire, evidence in (
+        (near, {}),
+        (near, {8: _axis(1)}),
+        (_live(8, SPOT, age_s=2.7), {8: _axis(0)}),
+        (msgspec.structs.replace(near, first_seen_ns=TS - 3 * S), {8: _axis(0)}),
+        (msgspec.structs.replace(near, last_matched_ns=TS - S), {8: _axis(0)}),
+    ):
+        hold = _at_door()
+        assert hold.has("patio")
+        assert _sweep(hold, emitted=[wire], emb_by_tid=evidence) == ([], {})
+        assert _sweep(hold, ts=TS + 2 * S, emitted=[near], emb_by_tid={8: _axis(0)}) == ([], {})
+        assert not hold.has("patio")
+
+
 def test_a_track_younger_than_the_mayfly_window_does_not_take_over():
     hold, _ = _anchored()
     out, cont = _sweep(hold, emitted=[_live(8, SPOT, age_s=1.0)])

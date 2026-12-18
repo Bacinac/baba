@@ -16,11 +16,9 @@ and hold their track alive for as long as the spot still looks like them.
     anchored class, from its FIRST emitted tick (waiting for it to settle meant
     the hold could only arm from tracks that never needed it — see note()) →
     store its bbox + OSNet embedding of its crop, PLUS a CONTEXT patch embedding (an adjacent static patch — furniture,
-    floor). Only a real mover can create an anchor: an empty-couch FP never
-    births an emitted track in the first place. NOT at the frame edge: a person
-    "settling" at the door is leaving, not sitting, and a partial edge crop
-    gives razor-thin release margins (live: door release read 0.325 vs the
-    0.30 gate). Anchors are for seats, not exits.
+    floor). Only a subject that has arrived can create an anchor. At the
+    frame edge a settled person's partial crop can connect a new observation
+    in the same spot. It never keeps an empty doorway occupied.
   * HOLD — while the anchor's own Norfair track is gone, periodically embed the
     CURRENT frame at the anchor bbox and compare: distance below the hold
     threshold means the person is still there → emit a synthetic TrackWire with
@@ -97,9 +95,7 @@ _EMA_ALPHA = 0.05
 # south at 12. The old 6 was a third of the patio's real need.
 _MAX_PER_CAMERA = 32
 _CAP_LOG_INTERVAL_NS = 60_000_000_000
-# A bbox within this fraction of the frame edge never anchors — same margin the
-# parked-transition suppression uses (a subject at the edge is entering or
-# leaving, and a partial crop's release margin is too thin to trust).
+# A partial crop can connect two detections but cannot prove continued presence.
 _EDGE_MARGIN_FRAC = 0.015
 # Context patch horizontal offset, as a fraction of the anchor's own width.
 # Adjacent — near enough to share the illumination event, far enough that the
@@ -218,11 +214,46 @@ class _Anchor:
     # the clip rolled on an empty scene — with the operator's post-roll at 0.
     last_verified_ns: int = 0
     last_observed_ns: int = 0
+    handover_only: bool = False
     misses: int = 0
     # Last time ANY person detection overlapped the anchor (init = creation).
     corroborated_ns: int = 0
     # Perf: only log the hold once per state change, not every tick.
     holding: bool = field(default=False)
+
+    async def refresh_context(
+        self, width: int, height: int, crop_embed: CropEmbed | None,
+    ) -> None:
+        self.ctx_bbox = (
+            _context_bbox(self.bbox, width, height)
+            if not self.handover_only and width > 0 and height > 0
+            else None
+        )
+        self.ctx_emb = await crop_embed(self.ctx_bbox) if self.ctx_bbox and crop_embed else None
+
+    async def follow(
+        self, wire: TrackWire, emb: np.ndarray, ts_ns: int, edge: bool,
+        width: int, height: int, crop_embed: CropEmbed | None,
+    ) -> None:
+        bbox = (wire.x1, wire.y1, wire.x2, wire.y2)
+        # A context crop left at the old location cannot detect an IR change here.
+        refresh = edge != self.handover_only or bbox_iou(bbox, self.bbox) < _CTX_REFRESH_IOU
+        self.handover_only = edge
+        self.last_observed_ns = self.corroborated_ns = ts_ns
+        self.bbox = bbox
+        n = self.emb * (1.0 - _EMA_ALPHA) + emb * _EMA_ALPHA
+        norm = float(np.linalg.norm(n))
+        if norm > 0:
+            self.emb = n / norm
+        self.confidence = max(self.confidence, wire.confidence)
+        self.misses = 0
+        if wire.identity_gid:
+            self.identity_gid = wire.identity_gid
+            self.identity_name = wire.identity_name
+        if refresh:
+            await self.refresh_context(width, height, crop_embed)
+        if wire.motion_state != MOTION_ACTIVE and wire.state_since_ns:
+            self.state_since_ns = wire.state_since_ns
 
 
 @dataclass
@@ -282,6 +313,11 @@ def _successors(tick: _Tick, live_ids: set[int]) -> tuple[dict[int, TrackWire], 
                 continue
             overlap = bbox_iou((w.x1, w.y1, w.x2, w.y2), a.bbox)
             emb = tick.emb_by_tid.get(target)
+            if a.handover_only and (
+                emb is None or overlap < _TAKEOVER_IOU
+                or w.first_seen_ns <= a.last_observed_ns
+            ):
+                continue
             if emb is None:
                 if overlap < _TAKEOVER_IOU or not _old_enough(w, tick.ts_ns):
                     continue
@@ -457,13 +493,14 @@ class AnchorHold:
             pct = gate_size_pct(bbox[2] - bbox[0], bbox[3] - bbox[1], frame_w, frame_h)
             if pct < _NONPERSON_ANCHOR_MIN_PCT:
                 return  # phantom-scale vehicle/pet — not worth holding
-        if _at_edge(bbox, frame_w, frame_h):
-            # Walking out clears the previous seat. A seated box can brush
-            # the frame edge without its occupant going anywhere.
-            if wire.motion_state == MOTION_ACTIVE:
+        edge = _at_edge(bbox, frame_w, frame_h)
+        if edge:
+            if wire.motion_state == MOTION_ACTIVE or emb is None:
                 anchors.pop(tid, None)
                 self._carried.get(cam, {}).pop(tid, None)
-            return
+                return
+            if wire.class_id != _PERSON_CLASS_ID:
+                return
         if emb is None:
             return
         cur = anchors.get(tid)
@@ -485,16 +522,10 @@ class AnchorHold:
                         cam, _MAX_PER_CAMERA, tid,
                     )
                 return
-            ctx_bbox = (
-                _context_bbox(bbox, frame_w, frame_h)
-                if frame_w > 0 and frame_h > 0
-                else None
-            )
-            ctx_emb = await crop_embed(ctx_bbox) if (ctx_bbox and crop_embed) else None
             carried_misses, carried_created = self._carried.get(cam, {}).pop(
                 tid, (0, 0)
             )
-            anchors[tid] = _Anchor(
+            anchor = _Anchor(
                 bbox=bbox,
                 emb=emb,
                 class_id=wire.class_id,
@@ -504,65 +535,24 @@ class AnchorHold:
                 state_since_ns=wire.state_since_ns or ts_ns,
                 identity_gid=wire.identity_gid,
                 identity_name=wire.identity_name,
-                ctx_bbox=ctx_bbox,
-                ctx_emb=ctx_emb,
                 corroborated_ns=ts_ns,
                 last_verified_ns=ts_ns,
                 last_observed_ns=ts_ns,
+                handover_only=edge,
                 misses=carried_misses,
             )
+            await anchor.refresh_context(frame_w, frame_h, crop_embed)
+            anchors[tid] = anchor
             log.info(
                 "anchor set cam=%s track=%s class=%s bbox=(%.0f,%.0f,%.0f,%.0f) "
                 "ctx=%s%s",
                 cam, tid, wire.class_name, *bbox,
-                "yes" if ctx_emb is not None else "no",
+                "yes" if anchor.ctx_emb is not None else "no",
                 f" (carries {carried_misses}/{self._miss_limit} misses)"
                 if carried_misses else "",
             )
         else:
-            # Track alive: follow it, refresh the appearance, keep the strongest
-            # score. Detections on the live track are corroboration by
-            # definition.
-            moved_far = bbox_iou(bbox, cur.bbox) < _CTX_REFRESH_IOU
-            cur.last_observed_ns = ts_ns
-            cur.bbox = bbox
-            n = cur.emb * (1.0 - _EMA_ALPHA) + emb * _EMA_ALPHA
-            norm = float(np.linalg.norm(n))
-            if norm > 0:
-                cur.emb = n / norm
-            cur.confidence = max(cur.confidence, wire.confidence)
-            cur.misses = 0
-            cur.corroborated_ns = ts_ns
-            # Identity can land after the anchor was armed (the stamp needs a
-            # reference match); never unset it once known.
-            if wire.identity_gid:
-                cur.identity_gid = wire.identity_gid
-                cur.identity_name = wire.identity_name
-            # The context patch is what tells "he left" apart from "the whole
-            # scene changed" (IR flip). Now that an anchor can be armed while
-            # the subject is still walking, its neighbourhood moves with it —
-            # a patch left behind at the doorway would be comparing furniture
-            # the subject is no longer anywhere near. Re-derive it when the
-            # subject has genuinely moved, not on every tick (each one costs an
-            # OSNet crop embed).
-            if moved_far and frame_w > 0 and frame_h > 0 and crop_embed:
-                # `_context_bbox` returns None when neither neighbour fits —
-                # a box wider than a third of the frame and centred has no
-                # room either side. The two sites that CREATE an anchor guard
-                # for that; these two, which re-derive it, did not, and handed
-                # None to a function whose first statement unpacks it. The
-                # exception left the anchor-hold call and was swallowed by the
-                # handler's blanket except, discarding the whole tick for that
-                # camera — every tick, for as long as the box stayed that wide.
-                cur.ctx_bbox = _context_bbox(bbox, frame_w, frame_h)
-                cur.ctx_emb = (
-                    await crop_embed(cur.ctx_bbox) if cur.ctx_bbox is not None else None
-                )
-            # "Parked since" should mean what it says: adopt the real state
-            # clock once the subject actually settles, rather than reporting
-            # the moment they walked in.
-            if wire.motion_state != MOTION_ACTIVE and wire.state_since_ns:
-                cur.state_since_ns = wire.state_since_ns
+            await cur.follow(wire, emb, ts_ns, edge, frame_w, frame_h, crop_embed)
 
     async def sweep(
         self,
@@ -598,6 +588,10 @@ class AnchorHold:
         continuations: dict[int, tuple[int, str, str]] = {}
         for tid in list(anchors):
             a = anchors[tid]
+            # One window for a new id to appear and one to confirm it.
+            if a.handover_only and ts_ns - a.last_observed_ns > 2 * _TAKEOVER_MIN_AGE_NS:
+                del anchors[tid]
+                continue
             # Operator-declared dead ground kills anchors RETROACTIVELY. The
             # per-tick emission gate silences the live track the moment an
             # ignore zone lands on it — and that very silence used to flip its
@@ -627,6 +621,8 @@ class AnchorHold:
             if took is not None:
                 continuations[took.track_id] = self._hand_over(cam, tid, a, took)
                 del anchors[tid]
+            elif a.handover_only:
+                continue
             elif await self._holds(tick, tid, a, tid in pending):
                 out.append(self._hold_wire(a, tid, ts_ns))
             else:
@@ -898,13 +894,7 @@ class AnchorHold:
         a.misses = 0
         a.corroborated_ns = tick.ts_ns
         a.last_verified_ns = tick.ts_ns
-        if frame_w > 0 and frame_h > 0:
-            a.ctx_bbox = _context_bbox(db, frame_w, frame_h)
-            a.ctx_emb = (
-                await crop_embed(a.ctx_bbox)
-                if a.ctx_bbox is not None and crop_embed
-                else None
-            )
+        await a.refresh_context(frame_w, frame_h, crop_embed)
         log.info(
             "anchor re-seated cam=%s track=%s dist=%.3f (%.0f,%.0f)→(%.0f,%.0f) — "
             "subject moved, presence follows",
