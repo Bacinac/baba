@@ -102,6 +102,7 @@ _ARCFACE_TEMPLATE = np.array(
 # Used to RANK, never to reject: a track whose every sample is implausible
 # still yields one, so nothing can be lost to it.
 FRONTALITY_MAX = 0.29
+FACE_ID_MIN_PX = 60.0
 
 
 async def set_canonical_face(db, track_id, model_key: str) -> None:

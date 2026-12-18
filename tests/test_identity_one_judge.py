@@ -68,7 +68,7 @@ def test_no_naming_query_takes_the_nearest_and_asks_nothing():
     by distance and takes one row too, and rightly: it joins an unnamed track to
     another unnamed track and excludes every named identity, so there is no
     identity there to confuse with a second one."""
-    for name in ("live_identity.py", "__main__.py"):
+    for name in ("identity_rules.py", "__main__.py"):
         body = (SRC / name).read_text()
         for sql in re.findall(r'"""(.*?)"""', body, re.S):
             if "named_face" not in sql:
@@ -93,27 +93,15 @@ def test_the_live_face_query_is_bounded_in_time():
     back to 06.08 sat outside one. Without a time bound the live matcher saw
     every orphan ever left under a camera and local id and named new tracks by
     a face they did not have."""
-    body = (SRC / "live_identity.py").read_text()
-    for sql in re.findall(r'"""(.*?)"""', body, re.S):
-        if "track_id IS NULL" not in sql:
-            continue
-        assert "captured_at >" in sql, (
-            "a live sample query is unbounded in time, so it can match an "
-            "orphan left under this number by an earlier track")
+    body = (SRC / "identity_rules.py").read_text()
+    assert "s.track_id IS NULL" in body
+    assert "s.captured_at >= $7::timestamptz" in body
 
 
 def test_face_verification_is_written_from_the_row_not_from_a_verdict():
-    """`face_verified` is the condition on being an anchor for the body chain,
-    so it has to be a fact about the row. It was a remembered verdict, and 360
-    of 792 tracks carrying it owned no face at all."""
     body = (SRC / "__main__.py").read_text()
-    assert "async def _mark_face_verified" in body
     setters = [sql for sql in re.findall(r'"""(.*?)"""', body, re.S)
                if "face_verified = true" in sql]
-    assert setters, "nothing sets face_verified any more — the anchor is dead"
+    assert len(setters) == 2
     for sql in setters:
-        # Either the statement itself looks for the face, or it selects only
-        # rows that have one. Both are true of the two sites; neither was true
-        # of the pair this replaced.
-        assert "face_embedding IS NOT NULL" in sql, (
-            "face_verified is stamped by a statement that never looks for a face")
+        assert "s.track_id = t.id" in sql and "{ELIGIBLE_FACE}" in sql

@@ -50,14 +50,13 @@ from baba_event_manager._gating import (
 from baba_event_manager._state import CameraInfo, CameraResolver, TrackState
 from baba_event_manager.config import EventManagerConfig
 from baba_event_manager.events import write_track_event
-from baba_event_manager.face_anchor import (
-    FACE_ID_MIN_PX,
-    anchor_sql,
-    chain_enabled,
-    chain_params,
-)
 from baba_event_manager.finalization import FinalizationQueue
-from baba_event_manager.identity_rules import survives_rivals
+from baba_event_manager.identity_rules import (
+    ELIGIBLE_FACE,
+    ENROLLED_FACES,
+    face_args,
+    survives_rivals,
+)
 from baba_event_manager.live_identity import LiveIdentityMatcher
 from baba_event_manager.naming import Naming, name_track, reference_kind_for_class
 from baba_event_manager.presence import PresenceRegistry
@@ -157,7 +156,8 @@ def _note_observation(rec: TrackState, msg: _TracksMessage, t: TrackWire) -> Non
     # subject was actually seen — see TrackState.
     rec.last_seen_ns = msg.timestamp_ns
     rec.last_evidence_ns = max(rec.last_evidence_ns, t.last_matched_ns or msg.timestamp_ns)
-    rec.n_observations += 1
+    if _votes_on_class(msg, t):
+        rec.n_observations += 1
     rec.max_confidence = max(rec.max_confidence, t.confidence)
     rec.last_bbox = (t.x1, t.y1, t.x2, t.y2)
     cx = (t.x1 + t.x2) / 2.0
@@ -767,7 +767,7 @@ class EventManager:
         what fails on someone sitting with their back to the camera.
         """
         rec = cam.get(t.track_id)
-        if not t.continues_track_id:
+        if not t.continues_track_id or t.continues_track_id == t.track_id:
             return rec
         prev = cam.pop(t.continues_track_id, None)
         if prev is None or prev is rec:
@@ -781,10 +781,7 @@ class EventManager:
             prev.absorb(rec)
             how = "young record folded into the visit"
         cam[t.track_id] = prev
-        # The live identity verdict rides the same handover — the badge must
-        # not blink anonymous across a seam the tracker has already proven is
-        # one subject.
-        self._live_identity.transfer(msg.camera_id, t.continues_track_id, t.track_id)
+        prev.previous_ids.add(t.continues_track_id)
         log.info(
             "track %s continues %s on %s — %s",
             t.track_id,
@@ -817,7 +814,7 @@ class EventManager:
             class_id=t.class_id,
             class_name=t.class_name,
             max_confidence=t.confidence,
-            n_observations=1,
+            n_observations=int(_votes_on_class(msg, t)),
             last_bbox=(t.x1, t.y1, t.x2, t.y2),
             min_cx=cx,
             max_cx=cx,
@@ -1116,7 +1113,7 @@ class EventManager:
             return
         occupied: set[Any] = set()
         real_tracks: list[TrackWire] = []
-        live_person_ids: list[int] = []
+        live_people: dict[int, TrackState] = {}
         for t in msg.tracks:
             rec = cam.get(t.track_id)
             # ever_active gates EVERY vision field, not just zones: a
@@ -1129,7 +1126,7 @@ class EventManager:
             real_tracks.append(t)
             occupied |= set(rec.inside_zones)
             if canonical_class(t.class_id) == "person":
-                live_person_ids.append(t.track_id)
+                live_people[t.track_id] = rec
         # Keyed by zone UUID, not name: a renamed zone must keep its key so the
         # consumer's entity/automation survives. Every zone the camera has is
         # reported, disabled ones included and always false. Filtering disabled
@@ -1157,7 +1154,7 @@ class EventManager:
             object_identities[t.identity_gid] = t.identity_name
             object_identity_kinds[t.identity_gid] = okind
         identities, identity_sources, identity_since = await self._people_on_screen(
-            msg.camera_id, info.id, live_person_ids
+            msg.camera_id, info.id, live_people
         )
         back = await self._snapshot.update_vision(
             str(info.id),
@@ -1308,19 +1305,16 @@ class EventManager:
             log.warning("camera=%s %s", msg.camera_id, kind)
 
     async def _people_on_screen(
-        self, slug: str, camera_id: UUID, track_ids: list[int]
+        self, slug: str, camera_id: UUID, tracks: dict[int, TrackState]
     ) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
         """Who the people still on screen are, how we know, and since when.
 
-        By face, or by body anchored to a recent face confirmation
-        (live_identity.py). Finalize would reach the same verdict ~27 s later,
-        by which time the person has left and a consumer driving automation
-        off the snapshot has missed the moment entirely.
+        Only enrolled faces can name a person for automation.
         """
-        if self._live_identity is None or not track_ids:
+        if self._live_identity is None or not tracks:
             return {}, {}, {}
         async with self._pool.acquire() as conn:
-            matched = await self._live_identity.resolve(conn, slug, camera_id, track_ids)
+            matched = await self._live_identity.resolve(conn, slug, camera_id, tracks)
         # When each of them has been here: the open episode's start, from the
         # registry's cache (never a query on this path). A verdict still
         # inside the sustain gate has no episode yet and is simply not in the
@@ -1438,20 +1432,6 @@ class EventManager:
                         "reid resweep: linked %d anonymous face track(s) to named identities",
                         linked,
                     )
-                # Body pass runs AFTER the face pass so it only ever considers
-                # tracks the stronger face signal couldn't place, and only
-                # anchors to identities the face pass may have just confirmed.
-                anchored = await self._reid_body_anchor_resweep_once()
-                if anchored:
-                    log.info(
-                        "reid resweep: face-anchored body chain linked %d "
-                        "anonymous track(s) to named identities",
-                        anchored,
-                    )
-                # Body-reference pass: link anonymous PET/VEHICLE tracks to an
-                # operator-enrolled reference. This is what makes references
-                # enrolled AFTER a track finalized (the usual case — you enrol
-                # Lumi from yesterday's sighting) actually name today's tracks.
                 ref_linked = await self._reid_body_reference_resweep_once()
                 if ref_linked:
                     log.info(
@@ -1465,83 +1445,31 @@ class EventManager:
                 log.exception("reid resweep failed; will retry next interval")
             await asyncio.sleep(interval)
 
-    async def _mark_face_verified(self, conn, track_id: Any, by: str) -> bool:
-        """Record that a face confirmed this track — if the track has one.
-
-        `face_verified` is not a badge. It is the condition on being an ANCHOR
-        for the body chain: a track wearing it is offered to other cameras as a
-        real face confirmation, and a body match to it inherits its name. So it
-        has to be a fact about the row rather than a verdict remembered from
-        the moment the row was written.
-
-        It was the latter, and the two came apart. The live matcher matched a
-        face against samples that finalize then did not claim — its window is
-        the track's, and an orphan sits outside it — so the row finalized
-        face-verified, body-sourced, carrying no face at all: 360 of 792 on
-        05.09, eight of them that day. The live query is bounded now, and this
-        is the second lock: a claim that cannot be seen in the row is not
-        written, and says so.
-        """
-        applied = await conn.fetchval(
-            """
+    async def _mark_face_verified(self, conn, track_id: UUID) -> None:
+        await conn.execute(
+            f"""
             UPDATE tracks t SET face_verified = true
-             WHERE t.id = $1
-               AND EXISTS (
-                   SELECT 1 FROM track_embedding_samples s
-                    WHERE s.track_id = t.id
-                      AND s.face_embedding IS NOT NULL
-                      AND s.face_px >= $2)
-            RETURNING t.id
-            """,
-            track_id, FACE_ID_MIN_PX,
+             WHERE t.id = $4::uuid AND t.class_id = 0 AND EXISTS (
+                 SELECT 1 FROM track_embedding_samples s
+                  WHERE s.track_id = t.id AND {ELIGIBLE_FACE})
+            """,  # noqa: S608
+            *face_args(self._config), track_id,
         )
-        if applied is None:
-            log.warning(
-                "face verification by %s not recorded for track %s: the track "
-                "owns no face of naming size, so nothing may anchor to it",
-                by, track_id,
-            )
-        return applied is not None
 
     async def _reid_resweep_once(self) -> int:
         assert self._pool is not None
         async with self._pool.acquire() as conn:
             candidates = await conn.fetch(
-                """
-                WITH named_face AS (
-                    -- Curated face evidence per named identity: enrolled
-                    -- reference photos + the identity's canonical face vector.
-                    -- Only the active embedder's vectors: a face embedding is
-                    -- comparable only within the model that produced it.
-                    SELECT global_id, face_embedding
-                    FROM identity_reference_photos
-                    WHERE face_embedding IS NOT NULL
-                      AND face_embedding_model = $5
-                    UNION ALL
-                    SELECT global_id, face_embedding
-                    FROM identity_labels
-                    WHERE face_embedding IS NOT NULL
-                      AND face_embedding_model = $5
-                ),
+                f"""
+                WITH named_face AS ({ENROLLED_FACES}),
                 anon_faces AS (
-                    -- Each anonymous person track's DECENT-score face crops
-                    -- (not just its single best-score one — MIN over these vs
-                    -- each identity's evidence, same as finalize).
                     SELECT t.id AS track_id, s.face_embedding
                     FROM tracks t
                     JOIN track_embedding_samples s ON s.track_id = t.id
                     LEFT JOIN identity_labels l ON l.global_id = t.global_id
-                    WHERE l.global_id IS NULL          -- still anonymous
-                      AND t.class_id = 0               -- person
-                      AND s.face_embedding IS NOT NULL
-                      AND s.face_embedding_model = $5
-                      AND (s.face_score IS NULL OR s.face_score >= $3)
-                      -- And big enough to tell anybody apart. The embedder
-                      -- re-reads an under-sized face from the recording, so a
-                      -- sample that is still small here is one the footage had
-                      -- no more of either.
-                      AND s.face_px >= $4
-                      AND t.started_at > now() - make_interval(days => $2)
+                    WHERE l.global_id IS NULL AND t.class_id = 0
+                      AND {ELIGIBLE_FACE}
+                      AND t.started_at > now() - make_interval(days => $4::int)
                 ),
                 best AS (
                     SELECT track_id, named_gid, dist,
@@ -1558,13 +1486,11 @@ class EventManager:
                     ) per_identity
                 )
                 SELECT track_id, named_gid, dist, next_dist
-                FROM best WHERE rn = 1 AND dist < $1
-                """,
-                self._config.reid_face_cosine_threshold,
+                FROM best WHERE rn = 1 AND dist < $5::float8
+                """,  # noqa: S608
+                *face_args(self._config),
                 self._config.reid_window_days,
-                self._config.reid_face_sample_min_score,
-                FACE_ID_MIN_PX,
-                self._config.face_embedding_model,
+                self._config.reid_face_cosine_threshold,
             )
             # One rule, asked here rather than answered again. This pass used
             # to take the nearest identity under threshold and nothing else,
@@ -1587,13 +1513,6 @@ class EventManager:
                 UPDATE tracks t
                 SET global_id = b.named_gid,
                     identity_source = 'face',
-                    -- This is a FACE match to curated evidence (references /
-                    -- canonical), the strongest kind — so mark it face_verified
-                    -- like finalize does. Without this a late face link named
-                    -- the track but left it non-face-verified, so it could not
-                    -- serve as the anchor the cross-camera body chain needs, and
-                    -- the recognition never propagated to the cameras that saw
-                    -- only the body (the whole point of recovering the match).
                     face_verified = true,
                     -- Late-link also extends retention to the identity's tier.
                     -- Finalize set retain_until using the track's gid AT THAT
@@ -1607,97 +1526,19 @@ class EventManager:
                             {tier_sql("b.named_gid")}
                         )
                     )
-                FROM (SELECT unnest($1::uuid[]) AS track_id,
-                             unnest($2::uuid[]) AS named_gid) b
-                WHERE t.id = b.track_id
-                  -- The statement that writes the flag is the statement that
-                  -- looks for the face. The candidates were selected on their
-                  -- faces a moment ago, but `face_verified` decides what may
-                  -- ANCHOR a body chain on another camera, and a claim that
-                  -- cannot be seen in the row is not one to write down.
+                FROM (SELECT unnest($4::uuid[]) AS track_id,
+                             unnest($5::uuid[]) AS named_gid) b
+                WHERE t.id = b.track_id AND t.class_id = 0
+                  AND NOT EXISTS (SELECT 1 FROM identity_labels l WHERE l.global_id = t.global_id)
                   AND EXISTS (
                       SELECT 1 FROM track_embedding_samples s
-                       WHERE s.track_id = t.id
-                         AND s.face_embedding IS NOT NULL
-                         AND s.face_px >= $3)
+                       WHERE s.track_id = t.id AND {ELIGIBLE_FACE})
                 RETURNING t.id
                 """,  # noqa: S608
+                *face_args(self._config),
                 [c["track_id"] for c in keep],
                 [c["named_gid"] for c in keep],
-                FACE_ID_MIN_PX,
             )
-        return len(rows)
-
-    async def _reid_body_anchor_resweep_once(self) -> int:
-        """Face-anchored body chain, retroactive pass.
-
-        Finalize does this at track end, but the anchor may not exist yet then:
-        an anonymous session finalizes, and only a LATER track gets
-        face-confirmed for a named identity (the patio case where the clear-face
-        moment came after the shirtless session). This promotes every recent
-        still-anonymous person track the chain can now name — the rule itself
-        lives in `face_anchor`, so this pass and finalize cannot drift apart.
-
-        `modality='body-anchor'` in the audit trail, and face_verified is
-        deliberately left untouched on the promoted track: it inherited a name,
-        it did not show a face, and only a face may anchor the next link."""
-        assert self._pool is not None
-        if not chain_enabled(self._config):
-            return 0
-        chain = anchor_sql(
-            """
-            SELECT t.id AS key, t.camera_id, COALESCE(t.ended_at, now()) AS at,
-                   t.embedding, $2::int[] AS class_ids
-            FROM tracks t
-            LEFT JOIN identity_labels l ON l.global_id = t.global_id
-            WHERE l.global_id IS NULL          -- still anonymous
-              AND t.class_id = ANY($2::int[])
-              AND t.embedding IS NOT NULL
-              AND t.started_at > now() - make_interval(days => $1)
-            """,
-            first_param=3,
-            extra="t.id <> m.key",
-        )
-        async with self._pool.acquire() as conn:
-            rows = await conn.fetch(
-                f"""
-                UPDATE tracks t
-                SET global_id = b.global_id,
-                    identity_source = 'body',
-                    retain_until = GREATEST(
-                        COALESCE(t.retain_until, t.ended_at, now()),
-                        COALESCE(t.ended_at, now()) + (
-                            {tier_sql("b.global_id")}
-                        )
-                    )
-                FROM ({chain}) b
-                WHERE t.id = b.key
-                RETURNING t.id, b.global_id AS named_gid, b.dist, b.same_cam
-                """,  # noqa: S608
-                self._config.reid_window_days,
-                [0],
-                *chain_params(self._config),
-            )
-            for r in rows:
-                xcam = not r["same_cam"]
-                await conn.execute(
-                    "INSERT INTO identity_audit (user_id, op, payload) "
-                    "VALUES (NULL, 'auto_match', $1::jsonb)",
-                    json.dumps(
-                        {
-                            "gid": str(r["named_gid"]),
-                            "track_id": str(r["id"]),
-                            "dist": round(float(r["dist"]), 4),
-                            "threshold": (
-                                self._config.reid_face_anchor_xcam_threshold
-                                if xcam
-                                else self._config.reid_face_anchor_body_threshold
-                            ),
-                            "source": "face-anchor-xcam-resweep" if xcam else "face-anchor-resweep",
-                            "modality": "body-anchor",
-                        }
-                    ),
-                )
         return len(rows)
 
     async def _reid_body_reference_resweep_once(self) -> int:
@@ -2092,7 +1933,6 @@ class EventManager:
                 naming = await name_track(
                     conn,
                     self._config,
-                    self._live_identity,
                     cam_slug,
                     closed.cam.id,
                     local_tid,
@@ -2202,13 +2042,13 @@ class EventManager:
             UPDATE track_embedding_samples
             SET track_id = $1
             WHERE camera_id = $2
-              AND local_track_id = $3
+              AND local_track_id = ANY($3::int[])
               AND track_id IS NULL
               AND captured_at BETWEEN $4 AND $5
             """,
             track_id,
             closed.cam.id,
-            local_tid,
+            sorted(rec.previous_ids | {local_tid}),
             closed.started_at - _CLAIM_WINDOW_SLACK,
             closed.ended_at + _CLAIM_WINDOW_SLACK,
         )
@@ -2292,8 +2132,6 @@ class EventManager:
                 self._stats.incr("reid_body_cluster")
         elif naming.decision == "new":
             self._stats.incr("reid_new")
-        elif naming.decision == "face_anchor_body":
-            self._stats.incr("reid_face_anchor_body")
 
         # Audit-log auto-matches: gives the UI a live NOTIFY and a record of
         # where each sighting was identified — 'face' (cross-session, named or
@@ -2322,49 +2160,7 @@ class EventManager:
                 ),
             )
             if face is not None:
-                await self._mark_face_verified(conn, track_id, "finalize")
-
-        if naming.live_face:
-            # The adopted live verdict passed the same face gate over the same
-            # samples the finalize chain uses, so the track is face-verified by
-            # it — the whole visit counts as a face identification, not just
-            # the frames after the face landed.
-            await self._mark_face_verified(conn, track_id, "live verdict")
-
-        # Audited as its own modality so it's distinguishable from a face match
-        # in the trail, and deliberately does NOT set face_verified: this track
-        # was named by its BODY, so it must never itself serve as a face anchor
-        # for a further body chain (that's the anti-drift invariant — only real
-        # face confirmations anchor).
-        if naming.decision == "face_anchor_body" and naming.anchor_dist is not None:
-            thr = (
-                self._config.reid_face_anchor_xcam_threshold
-                if naming.anchor_xcam
-                else self._config.reid_face_anchor_body_threshold
-            )
-            log.info(
-                "face-anchored body chain: track %s adopted identity %s "
-                "(body dist %.3f < %.3f, %s camera, face-verified anchor)",
-                track_id,
-                naming.global_id,
-                naming.anchor_dist,
-                thr,
-                "cross" if naming.anchor_xcam else "same",
-            )
-            await conn.execute(
-                "INSERT INTO identity_audit (user_id, op, payload) "
-                "VALUES (NULL, 'auto_match', $1::jsonb)",
-                json.dumps(
-                    {
-                        "gid": str(naming.global_id),
-                        "track_id": str(track_id),
-                        "dist": round(naming.anchor_dist, 4),
-                        "threshold": thr,
-                        "source": "face-anchor-xcam" if naming.anchor_xcam else "face-anchor",
-                        "modality": "body-anchor",
-                    }
-                ),
-            )
+                await self._mark_face_verified(conn, track_id)
 
     async def _publish_finalized(
         self, conn, closed: _Closed, rec: TrackState, track_id: UUID

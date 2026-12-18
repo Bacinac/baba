@@ -124,6 +124,36 @@ def test_the_reid_threshold_is_pushed_live():
 
 # --- the phantom birth registry -------------------------------------------
 
+def test_stationary_post_and_a_nearby_walker_do_not_share_births():
+    from types import SimpleNamespace
+
+    reg = ps.PhantomSpots("", SimpleNamespace(i=lambda _: 20, f=lambda k: 0.7 if k.endswith("conf") else 86400))
+    reg._enabled = True
+    # Backyard: a post lies entirely inside a much larger path spot.
+    path = (0.0, 0.23, 0.215, 0.996)
+    post = (0.082, 0.170, 0.108, 0.331)
+    assert not reg.observe("cam", "person", path, 1, True, 0, 0.8)
+    for i in range(19):
+        assert not reg.observe("cam", "person", post, 10 + i, False, i, 0.6)
+    assert reg.observe("cam", "person", post, 40, False, 87000, 0.6)
+    assert reg.suppresses_at("cam", "person", (0.09, 0.18, 0.1, 0.33), 0.6)
+    assert not reg.suppresses_at("cam", "person", path, 0.6)
+    assert not reg.observe("cam", "person", post, 41, False, 87001, 0.8)
+    assert not reg.observe("cam", "person", post, 41, False, 87002, 0.4)
+    assert not reg.observe("cam", "person", post, 40, True, 87003, 0.4)
+    assert not reg.suppresses_at("cam", "person", post, 0.4)
+
+
+def test_coasting_does_not_add_class_votes():
+    from baba_tracker.__main__ import ClassStabilizer
+
+    classes = ClassStabilizer()
+    classes.stable(1, 16, "dog", 0.6, 1)
+    for i in range(2, 20):
+        classes.stable(1, 16, "dog", 0.6, i, fresh=False)
+    assert classes.stable(1, 15, "cat", 0.8, 20) == (15, "cat")
+
+
 def test_the_spot_being_created_survives_the_cap():
     """Eviction sorts by births descending and drops the tail. A spot created
     a moment ago has none, so past the cap it was always the one dropped: the
@@ -258,4 +288,3 @@ def test_a_track_seen_on_every_frame_never_runs_out_a_reid_countdown():
             assert len(out) == 1, f"tick {i}: the standing car vanished"
             ids.add(out[0].id)
     assert len(ids) == 1
-

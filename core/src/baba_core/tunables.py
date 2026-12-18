@@ -62,14 +62,9 @@ TRACKING_TUNABLES: dict[str, Bound] = {
 # --- event-manager ---------------------------------------------------------
 
 REID_TUNABLES: dict[str, Bound] = {
-    # Face is the strong signal; body is the fallback that must never reach a
-    # named identity on its own (see the face-anchored body chain).
+    # Body appearance may only cluster anonymous person tracks.
     "reid_body_cluster_threshold": Bound(0.0, 0.99, "tun_reid_body_cluster"),
     "reid_body_cluster_window_hours": Bound(1, 8760, "tun_reid_body_window_h"),
-    "reid_face_anchor_body_threshold": Bound(0.0, 0.99, "tun_reid_face_anchor_body"),
-    "reid_face_anchor_window_hours": Bound(0, 168, "tun_reid_face_anchor_window_h"),
-    "reid_face_anchor_xcam_threshold": Bound(0.0, 0.99, "tun_reid_face_anchor_xcam"),
-    "reid_face_anchor_margin": Bound(0.0, 0.5, "tun_reid_face_anchor_margin"),
     "reid_confident_face_score": Bound(0.0, 1.0, "tun_reid_confident_face"),
     "reid_face_sample_min_score": Bound(0.0, 1.0, "tun_reid_face_sample_min"),
     "reid_window_days": Bound(1, 3650, "tun_reid_window_days"),

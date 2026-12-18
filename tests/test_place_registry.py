@@ -11,7 +11,12 @@ import json
 from types import SimpleNamespace
 
 import asyncpg
-from baba_core.occupancy import claim_place, open_missing_episodes
+from baba_core.occupancy import (
+    claim_place,
+    name_departures,
+    open_missing_episodes,
+    reconcile_places,
+)
 from baba_state_evaluator.__main__ import RegionConfig, StateEvaluator
 
 _POLYGON = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]
@@ -68,6 +73,92 @@ async def _open(pool, place: str = "P2"):
         "SELECT id, occupied_since FROM place_occupancy"
         " WHERE place = $1 AND released_at IS NULL", place,
     )
+
+
+async def _reading(pool, cam, plate, gid=None):
+    return await pool.fetchval(
+        "INSERT INTO plate_reads(camera_id, plate_text, global_id, readings, read_at) "
+        "VALUES ($1, $2, $3, 5, now() - interval '20 seconds') RETURNING id",
+        cam, plate, gid,
+    )
+
+
+def test_one_car_seen_twice_is_one_candidate_but_two_cars_are_ambiguous(pg):
+    from uuid import uuid4
+
+    async def body(pool):
+        a = await _view(pool, "shed")
+        b = await _view(pool, "west")
+        gid = uuid4()
+        await pool.execute("INSERT INTO place_occupancy(place,evidence) VALUES ('P2','unknown')")
+        await _reading(pool, a.camera_id, "ONE123", gid)
+        await _reading(pool, b.camera_id, "ONE123", gid)
+        conflict = await _reading(pool, b.camera_id, "TWO456", uuid4())
+        async with pool.acquire() as conn:
+            await reconcile_places(conn)
+            assert not await conn.fetchval("SELECT plate_read_id FROM place_occupancy")
+            await conn.execute("DELETE FROM plate_reads WHERE id = $1", conflict)
+            await reconcile_places(conn)
+            assert await conn.fetchval("SELECT global_id FROM place_occupancy") == gid
+
+    _run(pg, body)
+
+
+def test_one_approach_cannot_choose_between_simultaneous_fills_or_releases(pg):
+    async def body(pool):
+        a = await _view(pool, "west")
+        await pool.execute(
+            "INSERT INTO place_occupancy(place,evidence) VALUES ('P1','unknown'),('P2','unknown')"
+        )
+        rid = await _reading(pool, a.camera_id, "ONE123")
+        async with pool.acquire() as conn:
+            await reconcile_places(conn)
+            assert not await conn.fetchval("SELECT count(plate_read_id) FROM place_occupancy")
+            await conn.execute("UPDATE place_occupancy SET released_at = now()")
+            await name_departures(conn)
+            assert not await conn.fetchval("SELECT count(plate_read_id) FROM place_occupancy")
+            await conn.execute("DELETE FROM place_occupancy WHERE place='P1'")
+            await name_departures(conn)
+            assert await conn.fetchval("SELECT plate_read_id FROM place_occupancy") == rid
+
+    _run(pg, body)
+
+
+def test_a_delayed_fill_includes_the_earlier_approach_even_for_hidden_tracks(pg, tmp_path):
+    from datetime import timedelta
+
+    from baba_state_evaluator.plate_reader import PlateReader
+
+    async def body(pool):
+        view = await _view(pool, "west")
+        await _car(pool, view.camera_id, "off-zone")
+        await pool.execute(
+            "INSERT INTO place_occupancy(place,evidence,occupied_since) "
+            "VALUES ('P2','unknown',now()-interval '10 minutes')"
+        )
+        await pool.execute(
+            "UPDATE tracks_all SET started_at = now()-interval '12 minutes', "
+            "ended_at = now()-interval '11 minutes' WHERE camera_id=$1", view.camera_id
+        )
+        await pool.execute(
+            "INSERT INTO zones(camera_id,name,polygon,kind) VALUES ($1,'approach',$2::jsonb,'alpr')",
+            view.camera_id, json.dumps(_POLYGON),
+        )
+        reader = PlateReader(pool, tmp_path, None)
+        scans = []
+
+        async def scan(cam, lo, hi, targets, *args, **kwargs):
+            scans.append((hi - lo, len(targets)))
+            return []
+
+        reader._scan_window = scan
+        await reader._sweep_fills()
+        assert len(scans) == 1
+        span, frames = scans[0]
+        assert timedelta(seconds=159) < span < timedelta(seconds=161)
+        assert frames >= 636
+
+    _run(pg, body)
 
 
 def test_a_car_hidden_from_activity_by_the_dwell_filter_still_arrived(pg):

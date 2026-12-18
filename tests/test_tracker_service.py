@@ -283,12 +283,15 @@ def test_a_walker_settles_parks_and_is_held_while_the_detector_is_blind(world):
     assert sorted(out) == list(range(1, 271))
     assert out[1][0].tracks == [] and out[1][1].active
     carried = [s for s, (m, _) in out.items() if [t.track_id for t in m.tracks] == [1]]
-    assert carried == list(range(2, 229))
-    assert all(out[s][0].tracks == [] for s in range(229, 271))
+    # The last real detection is frame 30. Coasting does not earn another
+    # nine seconds of corroboration before the configured 90-second limit.
+    release = 30 + 90_000_000_000 // STEP_NS + 1
+    assert carried == list(range(2, release))
+    assert all(out[s][0].tracks == [] for s in range(release, 271))
     state = {s: out[s][0].tracks[0].motion_state for s in carried}
     assert {s for s, v in state.items() if v == "active"} == set(range(2, 13))
     assert {s for s, v in state.items() if v == "stationary"} == set(range(13, 23))
-    assert {s for s, v in state.items() if v == "parked"} == set(range(23, 229))
+    assert {s for s, v in state.items() if v == "parked"} == set(range(23, release))
     assert [s for s, (_, a) in out.items() if a.active] == list(range(1, 23))
     assert len({m.epoch for m, _ in out.values()}) == 1
 

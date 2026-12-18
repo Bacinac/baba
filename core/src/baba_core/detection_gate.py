@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["GateRules", "classify", "size_pct", "small_side_pct"]
+__all__ = ["GateRules", "bbox_iou", "classify", "size_pct", "small_side_pct"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +28,25 @@ class GateRules:
     min_confidence: float
     min_box_pct: float
     max_box_pct: float
+
+
+def bbox_iou(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> float:
+    ix1 = max(a[0], b[0])
+    iy1 = max(a[1], b[1])
+    ix2 = min(a[2], b[2])
+    iy2 = min(a[3], b[3])
+    iw = ix2 - ix1
+    ih = iy2 - iy1
+    if iw <= 0.0 or ih <= 0.0:
+        return 0.0
+    inter = iw * ih
+    area_a = (a[2] - a[0]) * (a[3] - a[1])
+    area_b = (b[2] - b[0]) * (b[3] - b[1])
+    denom = area_a + area_b - inter
+    return inter / denom if denom > 0.0 else 0.0
 
 
 def size_pct(box_width: float, box_height: float, frame_width: int, frame_height: int) -> float:

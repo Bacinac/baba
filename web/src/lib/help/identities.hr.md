@@ -1,11 +1,9 @@
-Prepoznavanje je ono što BABA-u razlikuje od snimača: ista osoba dobije isti identitet kad se vrati — sat kasnije, sutra, u drugoj odjeći. To radi preko **vektora izgleda** (embeddinga): brojčani otisak koji je blizu za istu osobu, a dalek za druge.
+BABA uspoređuje lice s referentnim fotografijama koje ste dodali. Osobu može imenovati samo ako je lice dovoljno veliko i jasno te se pouzdano razlikuje od ostalih upisanih osoba.
 
-## Lice i tijelo — dva signala
+## Lice i tijelo
 
-- **Lice** je jaki signal. Kad BABA vidi lice dovoljno jasno, ono odlučuje: povezuje trackove kroz sesije i imenuje osobu.
-- **Tijelo** je slabiji, dopunski signal. Prepoznaje istu osobu preko cijele pojave (OSNet body re-ID) i kad lice nije vidljivo — s kapuljačom, s leđa, u mraku.
-
-Ključno pravilo: **tijelo samo za sebe nikad ne smije doseći imenovani identitet.** Previše je pogrešaka moguće (dvoje ljudi u sličnoj jakni). Tijelo smije imenovati osobu tek kad se nadoveže na track koji je lice već potvrdilo — to je *face-anchored body chain*. Tako se ista osoba prepozna i na kadrovima gdje joj se lice ne vidi, ali bez rizika da slična pojava dobije tuđe ime.
+- **Lice** mora imati barem 60 piksela na kraćoj strani. Ako se pojavi u jednom dijelu neprekinutog posjeta, BABA može povezati ime s cijelim posjetom.
+- **Izgled tijela** pomaže u praćenju osobe koja se okrenula ili sjela. Slične anonimne snimke mogu se grupirati. Sama sličnost odjeće ili tijela ne dodjeljuje ime.
 
 ## Imenovanje i referentne fotografije
 

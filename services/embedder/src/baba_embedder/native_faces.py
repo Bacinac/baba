@@ -43,18 +43,18 @@ from typing import Any
 
 import cv2
 import numpy as np
-from baba_core.face import FRONTALITY_MAX, align_face, frontality_residual, set_canonical_face
+from baba_core.face import (
+    FACE_ID_MIN_PX,
+    FRONTALITY_MAX,
+    align_face,
+    frontality_residual,
+    set_canonical_face,
+)
 from baba_core.native import run_native
 from baba_core.paths import FACE_CROPS, MediaLayout
 from baba_core.recordings import covers_until_sql
 
 log = logging.getLogger(__name__)
-
-# The floor the identity decision answers to, in pixels of the face's shorter
-# side. Kept here as a plain number rather than imported across service
-# boundaries: this module only decides what is WORTH re-reading, and re-reading
-# a face that already clears the floor buys nothing.
-_FACE_ID_MIN_PX = 60.0
 
 # Nothing is waiting on the after-the-fact pass, so it runs rarely and takes a
 # small bite.
@@ -380,7 +380,7 @@ class NativeFaceReader(_Reader):
             ORDER BY t.ended_at DESC
             LIMIT {_TRACKS_PER_PASS}
             """,  # noqa: S608
-            _FACE_ID_MIN_PX,
+            FACE_ID_MIN_PX,
         )
 
     async def _samples(self, track_id: Any) -> list[Any]:
@@ -463,7 +463,7 @@ class NativeFaceReader(_Reader):
             log.info(
                 "%s: face re-read from the recording — %.0f px against %.0f "
                 "from the ring%s", track["slug"], best_px, track["face_px"] or 0.0,
-                ", now identifiable" if best_px >= _FACE_ID_MIN_PX else "",
+                ", now identifiable" if best_px >= FACE_ID_MIN_PX else "",
             )
 
     async def run(self, stop: asyncio.Event) -> None:
@@ -586,7 +586,7 @@ class LiveNativeFaces(_Reader):
             return
         await _file_face(self._pool, self._crops_dir, self._model_key, sample.sample_id, got)
         self._incr("native_live_faces")
-        if got.px < _FACE_ID_MIN_PX or st is None:
+        if got.px < FACE_ID_MIN_PX or st is None:
             return
         st.faces += 1
         if st.faces == 1:

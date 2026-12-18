@@ -12,20 +12,9 @@ The registry itself (accumulating births, banking movers, persistence) stays
 in the tracker; that is where the evidence is produced. Only the read side —
 "does this box land on a spot, and is that spot suppressing?" — is shared.
 
-## Why FOOT position, not box IoU
-
-A spot is matched by whether the detection's FOOT — bottom-centre, the
-subject's ground contact — falls inside the learned spot box. The registry
-used to match by IoU of the whole box, and that let a real failure through: a
-lamp on the west camera read as `person` 443 times over 168 h at a fixed spot,
-so the spot was a confirmed phantom, but one evening the detector drew a
-NARROWER box at the same place (a different pose/crop). Its IoU with the wide
-learned box was 0.25, under the 0.5 gate, so it did not match — it started a
-fresh 1-birth spot, stayed under the suppress threshold, and reached Activity
-as a phantom "person" with nobody there. The foot was squarely inside the
-learned spot the whole time. Foot position is stable across box size and pose;
-box IoU is not. This is the same anchor ignore-zones and the appearance hold
-already use.
+Use overlap for person births so unrelated walkers do not poison a spot.
+A narrower fragment of an established phantom may still match by foot:
+a west lamp changed box width and kept its foot in place for 443 births.
 
 ## Why a CONFIDENCE gate
 
@@ -41,11 +30,16 @@ lands in — a confident person is a person, wherever it stands. This is the sam
 
 from __future__ import annotations
 
+from typing import Protocol
+
+from baba_core.detection_gate import bbox_iou
+
 __all__ = [
     "DEFAULT_MIN_BIRTHS",
     "DEFAULT_MIN_SPAN_S",
     "REAL_SUBJECT_CONF",
     "foot",
+    "match_spot",
     "spot_contains_foot",
     "spot_suppresses",
 ]
@@ -77,6 +71,53 @@ def spot_contains_foot(
     """Does the detection's foot fall inside the learned spot box?"""
     fx, fy = foot(det_bbox)
     return spot_bbox[0] <= fx <= spot_bbox[2] and spot_bbox[1] <= fy <= spot_bbox[3]
+
+
+class _Spot(Protocol):
+    @property
+    def class_name(self) -> str: ...
+
+    @property
+    def bbox(self) -> tuple[float, float, float, float]: ...
+
+    @property
+    def births(self) -> int: ...
+
+    @property
+    def movers(self) -> int: ...
+
+
+def match_spot[T: _Spot](
+    spots: list[T], class_name: str, bbox: tuple[float, float, float, float],
+) -> T | None:
+    """Learn a recurring person-shaped box separately from a nearby path.
+
+    A passer-by's feet can land in the same patch as a post. The tracker
+    considers a parked box the same spot at half overlap. Other classes
+    retain foot matching because a parked car fragments into small pieces.
+    """
+    best = None
+    rank = (0.0, -1)
+    for spot in spots:
+        if spot.class_name != class_name:
+            continue
+        if class_name == "person":
+            overlap = bbox_iou(spot.bbox, bbox)
+            if overlap < 0.5:
+                if spot.movers or not spot_contains_foot(spot.bbox, bbox):
+                    continue
+                # A fragment can be narrower, never taller or wider than the
+                # original. A full-size walker must be free to create a spot.
+                if (bbox[2] - bbox[0] > spot.bbox[2] - spot.bbox[0]
+                        or bbox[3] - bbox[1] > spot.bbox[3] - spot.bbox[1]):
+                    continue
+        elif spot_contains_foot(spot.bbox, bbox):
+            overlap = 1.0
+        else:
+            continue
+        if (overlap, spot.births) > rank:
+            best, rank = spot, (overlap, spot.births)
+    return best
 
 
 def spot_suppresses(

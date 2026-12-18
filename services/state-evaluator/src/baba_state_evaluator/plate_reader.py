@@ -34,7 +34,12 @@ from uuid import UUID
 import cv2
 import numpy as np
 from baba_core.native import run_native
-from baba_core.occupancy import demote_rival_places, reconcile_places
+from baba_core.occupancy import (
+    PLACE_CLAIM_WINDOW,
+    VEHICLE_CLASS_IDS,
+    demote_rival_places,
+    reconcile_places,
+)
 from baba_core.paths import PLATE_CROPS, MediaLayout
 from baba_core.plates import (
     PlateSighting,
@@ -51,9 +56,6 @@ from baba_core.plates import (
 from baba_core.recordings import covers_until_sql
 
 log = logging.getLogger(__name__)
-
-# Vehicle COCO ids: car, motorcycle, bus, truck.
-_VEHICLE_CLASS_IDS = (2, 3, 5, 7)
 
 # Where to spend those frames: across the span the SAMPLES cover, not the span
 # the track claims. West's vehicle track ran 15:44 to 17:39 because it had held
@@ -132,7 +134,7 @@ _FILL_READ_AFTER = timedelta(seconds=20)
 # second the window cannot be missed. Nothing waits on this (it runs on CPU,
 # minutes after the fact, once per episode) so the cost is affordable
 # precisely because it is rare.
-_FILL_FRAMES = int((_FILL_READ_BEFORE + _FILL_READ_AFTER).total_seconds() * 4)
+_FILL_FPS = 4
 # How far back the fill sweep will reach for an episode nobody read. Long
 # enough to cover a car that arrived overnight and a deploy that spanned an
 # arrival; short enough that it never re-litigates last week.
@@ -405,7 +407,14 @@ class PlateReader:
         """
         rows = await self._pool.fetch(
             """
-            SELECT o.id, o.place, o.occupied_since
+            SELECT o.id, o.place, o.occupied_since,
+                   (SELECT min(t.started_at) FROM tracks_all t
+                     WHERE t.class_id = ANY($6::int[]) AND t.ever_active
+                       AND t.started_at BETWEEN o.occupied_since - $7::interval
+                                            AND o.occupied_since - $3::interval
+                       AND EXISTS (SELECT 1 FROM scene_regions sr
+                                    WHERE sr.camera_id = t.camera_id
+                                      AND sr.enabled AND sr.place = o.place)) AS early_arrival
             FROM place_occupancy o
             WHERE o.released_at IS NULL
               AND o.global_id IS NULL
@@ -419,7 +428,9 @@ class PlateReader:
               AND NOT EXISTS (
                   SELECT 1 FROM plate_reads r
                   WHERE r.read_at BETWEEN o.occupied_since - $3::interval
-                                      AND o.occupied_since + $4::interval)
+                                      AND o.occupied_since + $4::interval
+                    AND NOT EXISTS (SELECT 1 FROM place_occupancy used
+                                     WHERE used.plate_read_id = r.id))
               -- Not a car that never left. Under IR the classifier drops a
               -- standing car and picks it up again seconds later, and that
               -- blink opens what looks exactly like an arrival: measured
@@ -436,7 +447,7 @@ class PlateReader:
             LIMIT 2
             """,
             _SETTLE, _FILL_LOOKBACK, _FILL_READ_BEFORE, _FILL_READ_AFTER,
-            _FLAP_WINDOW,
+            _FLAP_WINDOW, list(VEHICLE_CLASS_IDS), PLACE_CLAIM_WINDOW,
         )
         for row in rows:
             # Marked before the attempt, not after: a read that finds nothing
@@ -451,6 +462,11 @@ class PlateReader:
                 await self._read_fill(row)
             except Exception:
                 log.exception("fill read failed for place %s", row["place"])
+                await self._pool.execute(
+                    "UPDATE place_occupancy SET plate_search_at = NULL "
+                    "WHERE id = $1 AND released_at IS NULL AND plate_read_id IS NULL",
+                    row["id"],
+                )
 
     async def _sweep_residents(self) -> None:
         """Ask a place that is occupied but unnamed to show its plate again.
@@ -659,7 +675,13 @@ class PlateReader:
                      episode["place"])
             return
         lo = episode["occupied_since"] - _FILL_READ_BEFORE
+        # A long manoeuvre can put the actual approach before the usual
+        # window. Include its first detection and the zone's lead-in while
+        # preserving frame density, even for an off-zone vehicle track.
+        if episode["early_arrival"] is not None:
+            lo = min(lo, episode["early_arrival"] - _PASS_READ_BEFORE)
         hi = episode["occupied_since"] + _FILL_READ_AFTER
+        frames = int((hi - lo).total_seconds() * _FILL_FPS)
         for cam in cams:
             zones = await self._pool.fetch(
                 "SELECT name, polygon FROM zones WHERE camera_id = $1 "
@@ -669,9 +691,9 @@ class PlateReader:
             boxes = _zone_boxes(zones)
             if not boxes:
                 continue
-            targets = even_times(lo, hi, _FILL_FRAMES)
+            targets = even_times(lo, hi, frames)
             readings = await self._scan_window(
-                cam, lo, hi, targets, [], boxes, _FILL_FRAMES, sequential=True,
+                cam, lo, hi, targets, [], boxes, frames, sequential=True,
             )
             # No car box to judge against here, so the plate's own travel is
             # the whole test — and it has to be, because a zone is a fixed
@@ -728,7 +750,7 @@ class PlateReader:
             ORDER BY COALESCE(t.ended_at, now()) DESC
             LIMIT 5
             """,
-            list(_VEHICLE_CLASS_IDS),
+            list(VEHICLE_CLASS_IDS),
             _SETTLE,
             _LOOKBACK,
         )
@@ -775,7 +797,7 @@ class PlateReader:
             ORDER BY t.started_at
             LIMIT $7
             """,
-            list(_VEHICLE_CLASS_IDS),
+            list(VEHICLE_CLASS_IDS),
             track["id"],
             track["camera_id"],
             track["started_at"],
@@ -1473,4 +1495,3 @@ def _owner_box(
     if not samples:
         return None
     return tuple(v * scale for v in _bbox_at(samples, at))  # type: ignore[return-value]
-

@@ -348,6 +348,13 @@ def test_a_car_in_its_own_place_is_bound_there():
     assert bind_to_place([plate], "P2", WEST)[0] == []
 
 
+def test_a_plate_inside_two_overlapping_regions_is_not_claimed_by_either():
+    sighting = _sighting("TEST000", (140.0, 100.0))
+    regions = {"P1": (0, 0, 160, 180), "P2": (120, 0, 220, 180)}
+    for place in regions:
+        assert not bind_to_place([sighting], place, regions)[0]
+
+
 def test_a_bay_under_the_lens_still_reads_as_an_arrival():
     """West P1 sits beneath the camera: a car reaching it turns and stops within
     seconds, so its plate never sweeps the widths an approach across the frame

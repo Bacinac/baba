@@ -144,6 +144,8 @@ class TrackState:
     # the `tracks` row using this same UUID rather than minting a fresh
     # one, keeping zone events and the track row referentially aligned.
     db_track_id: UUID | None = None
+    # The embedder writes against local ids before the visit has a database row.
+    previous_ids: set[int] = field(default_factory=set)
 
     def absorb(self, young: TrackState) -> None:
         """Fold a younger record of the same subject into this visit.
@@ -152,9 +154,13 @@ class TrackState:
         of the visit, so the fold is additive; this record's first_seen_ns
         (the real entrance) and zone state win.
         """
+        self.previous_ids.update(young.previous_ids)
         self.last_seen_ns = max(self.last_seen_ns, young.last_seen_ns)
         self.last_evidence_ns = max(self.last_evidence_ns, young.last_evidence_ns)
         self.n_observations += young.n_observations
+        for cid, count in young.class_counts.items():
+            self.class_counts[cid] = self.class_counts.get(cid, 0) + count
+        self.class_names.update(young.class_names)
         self.max_confidence = max(self.max_confidence, young.max_confidence)
         self.last_bbox = young.last_bbox
         self.min_cx = min(self.min_cx, young.min_cx)

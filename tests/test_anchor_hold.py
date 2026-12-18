@@ -231,6 +231,47 @@ def test_without_appearance_evidence_the_overlapping_track_takes_over():
     assert (out, cont) == ([], {8: (7, "gid-7", "Marko")})
 
 
+def test_coasting_or_conflicting_evidence_cannot_take_a_seat():
+    import msgspec
+
+    for w in (_live(8), msgspec.structs.replace(_live(8), last_matched_ns=TS - S)):
+        hold, _ = _anchored()
+        emb = _axis(0) if w.last_matched_ns else _axis(1)
+        out, cont = _sweep(hold, emitted=[w], emb_by_tid={8: emb})
+        assert not cont and _held_boxes(out) == [(7, SPOT)]
+
+
+def test_a_second_person_cannot_inherit_the_sitter():
+    hold, _ = _anchored(last_observed_ns=TS - S)
+    out, cont = _sweep(hold, emitted=[_live(8, AWAY)], emb_by_tid={8: _axis(0)})
+    assert not cont and _held_boxes(out) == [(7, SPOT)]
+
+
+def test_two_anchors_cannot_both_claim_one_successor():
+    import dataclasses
+
+    import numpy as np
+
+    hold, a = _anchored()
+    hold._by_cam["patio"][6] = dataclasses.replace(a, emb=np.array([0.9, 0.43589, 0, 0]))
+    out, cont = _sweep(hold, emitted=[_live(8)], emb_by_tid={8: _axis(0)})
+    assert cont[8][0] == 7
+    assert _held_boxes(out) == [(6, SPOT)]
+    assert set(hold._by_cam["patio"]) == {6}
+
+
+def test_only_a_fresh_departure_at_the_edge_releases_an_old_seat():
+    import msgspec
+
+    hold, a = _anchored()
+    wire = _live(7, (0, 200, 80, 330))
+    old = msgspec.structs.replace(wire, last_matched_ns=TS - S)
+    asyncio.run(hold.note("patio", old, _axis(0), TS, 1000, 1000, None, arrived=True))
+    assert a.bbox == SPOT and hold.has("patio")
+    asyncio.run(hold.note("patio", wire, _axis(0), TS, 1000, 1000, None, arrived=True))
+    assert not hold.has("patio")
+
+
 def test_a_track_younger_than_the_mayfly_window_does_not_take_over():
     hold, _ = _anchored()
     out, cont = _sweep(hold, emitted=[_live(8, SPOT, age_s=1.0)])

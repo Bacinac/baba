@@ -41,6 +41,7 @@ from baba_core import (
     vector_literal,
 )
 from baba_core.embed import EmbeddingBackend, make_backend
+from baba_core.face import FACE_ID_MIN_PX
 from baba_core.face_settings import acknowledge_face_selection, read_face_selection
 from baba_core.native import run_native
 from baba_core.nats_conn import connect as nats_connect
@@ -54,7 +55,6 @@ from home_core.health import HealthMarker
 from home_core.tasks import spawn
 
 from baba_embedder.native_faces import (
-    _FACE_ID_MIN_PX,
     LiveNativeFaces,
     LiveSample,
     NativeFaceReader,
@@ -71,17 +71,12 @@ SUBJECT_TRACKS_IN = "baba.tracks.*"
 # without bleeding the GPU when many tracks coexist.
 DEBOUNCE_MS = 500
 
-# Throttle for tracks the tracker marked as stationary or parked. We
-# still want SOME embedding for them — a drift check so re-ID can spot
-# "wait, this is a different car than the one that parked here yesterday"
-# — but not at full 2 Hz. 5 minutes is plenty: a parked car doesn't
-# semantically change in that window, and a person who stops moving
-# (sitting, leaning) usually only stays put for a minute or two before
-# returning to active.
+# A person can turn towards the camera after sitting down. Give that face
+# four chances per minute until one usable crop lands. A vehicle or an
+# already sampled face only needs the drift check.
+_SEATED_FACE_RETRY_MS = 15_000
 _PARKED_REFRESH_MS = 300_000
 
-# Debounce-map garbage collection. Local track ids are never reused, so the
-# (camera, track_id) → last_embed_ns map would grow forever without pruning.
 # Drop entries untouched for _DEBOUNCE_GC_MS; run the sweep every
 # _DEBOUNCE_GC_EVERY messages (cheap dict scan, off the per-track hot path).
 _DEBOUNCE_GC_MS = 1_800_000  # 30 min quiet → track has ended
@@ -108,7 +103,16 @@ _PERSON_CLASS_ID = 0
 
 @dataclass(slots=True)
 class _TrackDebounce:
+    epoch: int
     last_embed_ns: int = 0
+    has_face: bool = False
+
+    def interval_ms(self, t: _TrackWire) -> int:
+        if t.motion_state == "active" or not self.last_embed_ns:
+            return DEBOUNCE_MS
+        if t.class_id == _PERSON_CLASS_ID and not self.has_face:
+            return _SEATED_FACE_RETRY_MS
+        return _PARKED_REFRESH_MS
 
 
 @dataclass(slots=True, frozen=True)
@@ -445,34 +449,18 @@ class Embedder:
         for t in wire.tracks:
             if t.confidence < MIN_CONFIDENCE:
                 continue
-            # A coasting track repeats its last detection on a predicted box,
-            # so its crop is whatever now stands where the subject was: ten
-            # samples of an empty terrace, each at the departed person's
-            # confidence, and 8% of all samples. A hold stays: it is one
-            # sample per parked refresh, of a seat the anchor says is still
-            # occupied, and the live face read may name who sits there.
+            # A synthetic seat or a predicted box may now contain a different
+            # face. Only sample an observed person.
+            if t.held and t.class_id == _PERSON_CLASS_ID:
+                continue
             if not t.held and (t.last_matched_ns or wire.timestamp_ns) != wire.timestamp_ns:
                 continue
             key = (wire.camera_id, t.track_id)
             d = self._debounce.get(key)
-            if d is None:
-                d = _TrackDebounce()
-                self._debounce[key] = d
-            # Motion-state-aware throttle. `active` tracks use the normal
-            # 500 ms debounce. `stationary` and `parked` tracks downshift
-            # to a 5-minute drift check so a parked car generates ~1
-            # sample / 5 min instead of ~5 samples / s. Saves ~99 % of
-            # embedder work + DB writes on long-stay scenes like Shed's
-            # garage. The first sample after a state change is treated
-            # as `active` so the operator gets a fresh embedding +
-            # thumbnail when a track stops moving (used by the
-            # event-manager object_parked event below).
+            if d is None or d.epoch != wire.epoch:
+                d = self._debounce[key] = _TrackDebounce(epoch=wire.epoch)
             elapsed_ns = now_ns - d.last_embed_ns
-            interval_ms = (
-                DEBOUNCE_MS
-                if t.motion_state == "active" or d.last_embed_ns == 0
-                else _PARKED_REFRESH_MS
-            )
+            interval_ms = d.interval_ms(t)
             if elapsed_ns < interval_ms * 1_000_000:
                 continue
             eligible.append(t)
@@ -640,7 +628,7 @@ class Embedder:
                         face_rel = None
                     face_vecs[i] = vec
                     face_rels[i] = face_rel
-                    if px < _FACE_ID_MIN_PX:
+                    if px < FACE_ID_MIN_PX:
                         live_reads.append((i, ring_reference(face_src[i])))
 
         self._stats.incr("faces_out", sum(1 for v in face_vecs if v is not None))
@@ -697,6 +685,7 @@ class Embedder:
                 """,
                 rows,
             )
+        self._remember_faces(wire.camera_id, meta, face_pxs, face_realigneds)
         self._stats.incr("samples_persisted", len(rows))
         live = self._live_native
         if live is not None:
@@ -709,6 +698,14 @@ class Embedder:
                     bbox=(float(t.x1), float(t.y1), float(t.x2), float(t.y2)),
                     ring_edge=ring_edge, ref=ref, ring_px=float(face_pxs[i] or 0.0),
                 ))
+
+    def _remember_faces(
+        self, camera_id: str, tracks: list[_TrackWire], sizes: list[float | None],
+        aligned: list[bool | None],
+    ) -> None:
+        for track, px, valid in zip(tracks, sizes, aligned, strict=True):
+            if valid and (px or 0) >= FACE_ID_MIN_PX:
+                self._debounce[(camera_id, track.track_id)].has_face = True
 
     def native_face_reader(self) -> NativeFaceReader:
         """The after-the-fact re-reader of finished tracks."""

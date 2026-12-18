@@ -47,7 +47,7 @@ from datetime import UTC, datetime
 
 import asyncpg
 from baba_core.phantom_match import (
-    spot_contains_foot,
+    match_spot,
     spot_suppresses,
 )
 from baba_core.pipeline_settings import Settings
@@ -206,7 +206,7 @@ class PhantomSpots:
         spot = cam.born_at.get(track_id)
         if spot is None:
             # First sighting of this track id → a birth.
-            spot = self._match(cam, class_name, bbox)
+            spot = match_spot(cam.spots, class_name, bbox)
             if spot is None:
                 spot = Spot(
                     class_name=class_name,
@@ -267,7 +267,7 @@ class PhantomSpots:
         if not self._enabled or confidence >= self._real_subject_conf:
             return False
         cam = self._cams.get(slug)
-        spot = self._match(cam, class_name, bbox) if cam is not None else None
+        spot = match_spot(cam.spots, class_name, bbox) if cam is not None else None
         return spot is not None and spot.suppresses(self._min_births, self._min_span_s)
 
     def forget_tracks(self, slug: str, live_ids: set[int]) -> None:
@@ -309,27 +309,6 @@ class PhantomSpots:
                 if s.suppresses(self._min_births, self._min_span_s):
                     sup += 1
         return total, sup
-
-    def _match(
-        self,
-        cam: _CamState,
-        class_name: str,
-        bbox: tuple[float, float, float, float],
-    ) -> Spot | None:
-        # Foot-in-box, not IoU (see phantom_match): a narrower box at the same
-        # place still lands its foot in the learned spot. When several spots
-        # contain the foot, the one with the most births carries the strongest
-        # evidence — route the birth there so it consolidates instead of
-        # fragmenting into weak sub-threshold spots.
-        best: Spot | None = None
-        best_births = -1
-        for s in cam.spots:
-            if s.class_name != class_name:
-                continue
-            if spot_contains_foot(s.bbox, bbox) and s.births > best_births:
-                best = s
-                best_births = s.births
-        return best
 
     def _evict_if_needed(self, cam: _CamState, *, keep: Spot | None = None) -> None:
         if len(cam.spots) <= _MAX_SPOTS_PER_CAMERA:

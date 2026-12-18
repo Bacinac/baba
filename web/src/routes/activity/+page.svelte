@@ -698,9 +698,6 @@
           {:else if s.face_verified}
             <span class="absolute right-1 top-1 [--tag-font:var(--fs-2xs)]"><Tag tone="ok" onpicture>✓ {t("identities_sighting_face")}</Tag></span>
           {:else if s.identity}
-            <!-- Recognized, but by BODY only (face-anchored body chain) — a
-                 face never confirmed this sighting, so it's a strong guess, not
-                 a certainty. Yellow, distinct from the green face badge. -->
             <span class="absolute right-1 top-1 [--tag-font:var(--fs-2xs)]"><Tag tone="warn" onpicture>✓ {t("identities_sighting_no_face")}</Tag></span>
           {/if}
         </div>

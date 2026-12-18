@@ -72,6 +72,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from baba_core import PET_GROUP, VEHICLE_GROUP
+from baba_core.detection_gate import bbox_iou
 from baba_core.detection_gate import size_pct as gate_size_pct
 from baba_core.pipeline_settings import Settings
 from baba_core.wire import TrackWire
@@ -114,13 +115,10 @@ _CTX_REFRESH_IOU = 0.35
 # Re-seat: how many candidate detections per check may pay an OSNet crop embed
 # when the anchor goes looking for a subject that left its spot.
 _RESEAT_MAX_CANDIDATES = 3
-# Takeover by GEOMETRY: a live track overlapping the anchor's box this much
-# already occupies the spot, so the two cannot be separate presences.
+# Overlap is a fallback for missing embeddings only.
 _TAKEOVER_IOU = 0.30
-# Takeover by APPEARANCE: a live track this close to the anchor's vector is the
-# subject, wherever it stands. Tighter than the hold gate on purpose — it hands
-# over identity, so it uses the same bar as the face-anchored body chain
-# (measured on the patio: Marko cross-position 0.176-0.238, empty/other ~0.5).
+# The tighter handover limit separates cross-position matches (0.176–0.238)
+# from an empty seat or another occupant (around 0.5).
 _TAKEOVER_APPEAR = 0.25
 # A successor must have LIVED a little before it may take the baton. Norfair
 # spawns short-lived duplicate tracks around a moving person, and three times
@@ -174,18 +172,6 @@ def _class_group(class_id: int) -> str:
     return str(class_id)
 
 
-def _iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
-    x1, y1 = max(a[0], b[0]), max(a[1], b[1])
-    x2, y2 = min(a[2], b[2]), min(a[3], b[3])
-    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
-    if inter <= 0.0:
-        return 0.0
-    area_a = (a[2] - a[0]) * (a[3] - a[1])
-    area_b = (b[2] - b[0]) * (b[3] - b[1])
-    union = area_a + area_b - inter
-    return inter / union if union > 0 else 0.0
-
-
 def _context_bbox(
     bbox: tuple[float, float, float, float], frame_w: int, frame_h: int
 ) -> tuple[float, float, float, float] | None:
@@ -231,6 +217,7 @@ class _Anchor:
     # departure, and every tick of that window claimed "seen just now"), so
     # the clip rolled on an empty scene — with the operator's post-roll at 0.
     last_verified_ns: int = 0
+    last_observed_ns: int = 0
     misses: int = 0
     # Last time ANY person detection overlapped the anchor (init = creation).
     corroborated_ns: int = 0
@@ -256,7 +243,7 @@ class _Tick:
 def _corroborated(a: _Anchor, candidate_dets) -> bool:
     group = _class_group(a.class_id)
     return any(
-        _corroborates(cls, group) and _iou(db, a.bbox) >= _CORR_IOU
+        _corroborates(cls, group) and bbox_iou(db, a.bbox) >= _CORR_IOU
         for cls, db in candidate_dets or ()
     )
 
@@ -265,57 +252,56 @@ def _old_enough(w: TrackWire, ts_ns: int) -> bool:
     return w.first_seen_ns <= 0 or ts_ns - w.first_seen_ns >= _TAKEOVER_MIN_AGE_NS
 
 
-def _lookalike(a: _Anchor, group: str, tick: _Tick) -> tuple[TrackWire | None, bool]:
-    """The live same-group track whose CURRENT OSNet embedding matches the
-    anchor, at any position — and whether a matching one is still inside the
-    mayfly window. Its existence must pause the release clock: live on the
-    patio the anchor released one second before the true successor aged in,
-    and the seam split the visit."""
-    took: TrackWire | None = None
-    best_dist: float | None = None
-    pending_young = False
-    for w in tick.emitted:
-        if _class_group(w.class_id) != group:
-            continue
-        e = tick.emb_by_tid.get(w.track_id)
-        if e is None:
-            continue
-        w_dist = float(1.0 - np.dot(a.emb, e))
-        if w_dist >= _TAKEOVER_APPEAR:
-            continue
-        if not _old_enough(w, tick.ts_ns):
-            pending_young = True
-            continue
-        if best_dist is None or w_dist < best_dist:
-            took, best_dist = w, w_dist
-    return took, pending_young
+def _at_edge(bbox: tuple[float, float, float, float], width: int, height: int) -> bool:
+    if width <= 0 or height <= 0:
+        return False
+    mx, my = width * _EDGE_MARGIN_FRAC, height * _EDGE_MARGIN_FRAC
+    return bbox[0] <= mx or bbox[1] <= my or bbox[2] >= width - mx or bbox[3] >= height - my
 
 
-def _overlapper(a: _Anchor, group: str, tick: _Tick) -> TrackWire | None:
-    took: TrackWire | None = None
-    best_iou = 0.0
-    for w in tick.emitted:
-        if _class_group(w.class_id) != group or not _old_enough(w, tick.ts_ns):
+def _fresh(w: TrackWire, ts_ns: int) -> bool:
+    return not w.held and (not w.last_matched_ns or w.last_matched_ns == ts_ns)
+
+
+def _successors(tick: _Tick, live_ids: set[int]) -> tuple[dict[int, TrackWire], set[int]]:
+    """One predecessor per live id. A conflicting appearance vetoes overlap.
+
+    A second person already visible alongside the sitter cannot be their
+    successor. Allow only the short overlap needed for tracker fragmentation.
+    """
+    pairs: list[tuple[int, float, float, int, int]] = []
+    pending: set[int] = set()
+    live = {w.track_id: w for w in tick.emitted if _fresh(w, tick.ts_ns)}
+    for tid, a in tick.anchors.items():
+        if tid in live_ids:
             continue
-        w_iou = _iou((w.x1, w.y1, w.x2, w.y2), a.bbox)
-        if w_iou >= _TAKEOVER_IOU and w_iou > best_iou:
-            took, best_iou = w, w_iou
-    return took
+        for target, w in live.items():
+            if _class_group(w.class_id) != _class_group(a.class_id):
+                continue
+            if w.first_seen_ns and w.first_seen_ns + _TAKEOVER_MIN_AGE_NS < a.last_observed_ns:
+                continue
+            overlap = bbox_iou((w.x1, w.y1, w.x2, w.y2), a.bbox)
+            emb = tick.emb_by_tid.get(target)
+            if emb is None:
+                if overlap < _TAKEOVER_IOU or not _old_enough(w, tick.ts_ns):
+                    continue
+                pairs.append((1, 0.0, -overlap, tid, target))
+                continue
+            dist = float(1.0 - np.dot(a.emb, emb))
+            if not dist < _TAKEOVER_APPEAR:
+                continue
+            if not _old_enough(w, tick.ts_ns):
+                pending.add(tid)
+                continue
+            pairs.append((0, dist, -overlap, tid, target))
 
-
-def _successor(a: _Anchor, tick: _Tick) -> tuple[TrackWire | None, bool]:
-    """Takeover: the subject is one of the LIVE tracks — the baton goes to
-    whoever IS them, not to the first who stands near. At an entrance Norfair
-    spawns several short-lived tracks for one walking person, and the one
-    overlapping the old spot is often the one about to die (live: the chain
-    handed to a track that died in 6 s while the survivor walked on unnamed,
-    splitting the visit). So: prefer the appearance match, and fall back to
-    best-overlap only when no appearance evidence exists this tick."""
-    group = _class_group(a.class_id)
-    took, pending_young = _lookalike(a, group, tick)
-    if took is None:
-        took = _overlapper(a, group, tick)
-    return took, pending_young
+    owners: dict[int, TrackWire] = {}
+    taken: set[int] = set()
+    for _, _, _, tid, target in sorted(pairs):
+        if tid not in owners and target not in taken:
+            owners[tid] = live[target]
+            taken.add(target)
+    return owners, pending
 
 
 class AnchorHold:
@@ -427,7 +413,7 @@ class AnchorHold:
         sight and follows it thereafter. While the track is alive the anchor is
         dormant (sweep() skips live ids), so it costs nothing and is simply
         ready the moment the track breaks."""
-        if not self.enabled or wire.class_id not in self._classes:
+        if not self.enabled or not _fresh(wire, ts_ns) or wire.class_id not in self._classes:
             return
         anchors = self._by_cam.setdefault(cam, {})
         tid = wire.track_id
@@ -461,7 +447,7 @@ class AnchorHold:
         # above furniture, whose box repeats at identical coordinates for
         # minutes — and an anchor armed in error is bounded by appearance,
         # takeover and corroboration, which a dead registry spot is not.
-        if not arrived or emb is None:
+        if not arrived:
             return
         bbox = (wire.x1, wire.y1, wire.x2, wire.y2)
         if wire.class_id != _PERSON_CLASS_ID and frame_w > 0 and frame_h > 0:
@@ -471,18 +457,15 @@ class AnchorHold:
             pct = gate_size_pct(bbox[2] - bbox[0], bbox[3] - bbox[1], frame_w, frame_h)
             if pct < _NONPERSON_ANCHOR_MIN_PCT:
                 return  # phantom-scale vehicle/pet — not worth holding
-        if frame_w > 0 and frame_h > 0:
-            mx, my = frame_w * _EDGE_MARGIN_FRAC, frame_h * _EDGE_MARGIN_FRAC
-            if (
-                bbox[0] <= mx
-                or bbox[1] <= my
-                or bbox[2] >= frame_w - mx
-                or bbox[3] >= frame_h - my
-            ):
-                # Settled AT the frame edge = entering/leaving, not sitting —
-                # and a partial edge crop's release margin is too thin (live:
-                # door read 0.325 vs the 0.30 gate). No anchor here.
-                return
+        if _at_edge(bbox, frame_w, frame_h):
+            # Walking out clears the previous seat. A seated box can brush
+            # the frame edge without its occupant going anywhere.
+            if wire.motion_state == MOTION_ACTIVE:
+                anchors.pop(tid, None)
+                self._carried.get(cam, {}).pop(tid, None)
+            return
+        if emb is None:
+            return
         cur = anchors.get(tid)
         if cur is None:
             if len(anchors) >= _MAX_PER_CAMERA:
@@ -525,6 +508,7 @@ class AnchorHold:
                 ctx_emb=ctx_emb,
                 corroborated_ns=ts_ns,
                 last_verified_ns=ts_ns,
+                last_observed_ns=ts_ns,
                 misses=carried_misses,
             )
             log.info(
@@ -539,7 +523,8 @@ class AnchorHold:
             # Track alive: follow it, refresh the appearance, keep the strongest
             # score. Detections on the live track are corroboration by
             # definition.
-            moved_far = _iou(bbox, cur.bbox) < _CTX_REFRESH_IOU
+            moved_far = bbox_iou(bbox, cur.bbox) < _CTX_REFRESH_IOU
+            cur.last_observed_ns = ts_ns
             cur.bbox = bbox
             n = cur.emb * (1.0 - _EMA_ALPHA) + emb * _EMA_ALPHA
             norm = float(np.linalg.norm(n))
@@ -627,17 +612,22 @@ class AnchorHold:
                 )
                 del anchors[tid]
                 continue
+        successors, pending = _successors(tick, live_ids)
+        fresh_ids = {w.track_id for w in emitted if _fresh(w, ts_ns)}
+        for tid in list(anchors):
+            a = anchors[tid]
             if _corroborated(a, candidate_dets):
                 a.corroborated_ns = ts_ns
             if tid in live_ids:
-                a.misses = 0
+                if tid in fresh_ids:
+                    a.misses = 0
                 a.holding = False
                 continue  # real track alive → anchor dormant
-            took, pending_young = _successor(a, tick)
+            took = successors.get(tid)
             if took is not None:
                 continuations[took.track_id] = self._hand_over(cam, tid, a, took)
                 del anchors[tid]
-            elif await self._holds(tick, tid, a, pending_young):
+            elif await self._holds(tick, tid, a, tid in pending):
                 out.append(self._hold_wire(a, tid, ts_ns))
             else:
                 del anchors[tid]
@@ -653,7 +643,12 @@ class AnchorHold:
         subject of the same class standing on it, so the two ids are one
         presence — the seam is a fact here, not a guess for re-ID to
         reconstruct downstream."""
-        self._carried.setdefault(cam, {})[took.track_id] = (a.misses, a.created_ns)
+        successor = self._by_cam[cam].get(took.track_id)
+        if successor is None:
+            self._carried.setdefault(cam, {})[took.track_id] = (a.misses, a.created_ns)
+        else:
+            successor.created_ns = min(successor.created_ns, a.created_ns)
+            successor.misses = max(successor.misses, a.misses)
         log.info(
             "anchor handover cam=%s track=%s → %s%s (same subject, "
             "presence continues)",
@@ -866,17 +861,17 @@ class AnchorHold:
         for cls, db in tick.candidate_dets:
             if _class_group(cls) != group:
                 continue
-            if _iou(db, a.bbox) >= _CORR_IOU:
+            if bbox_iou(db, a.bbox) >= _CORR_IOU:
                 continue  # the spot itself — appearance already judged it
             if frame_w > 0 and (
                 db[0] <= mx or db[1] <= my or db[2] >= frame_w - mx or db[3] >= frame_h - my
             ):
                 continue
             if any(
-                _iou(db, (w.x1, w.y1, w.x2, w.y2)) >= _TAKEOVER_IOU for w in tick.emitted
+                bbox_iou(db, (w.x1, w.y1, w.x2, w.y2)) >= _TAKEOVER_IOU for w in tick.emitted
             ):
                 continue
-            if any(o is not a and _iou(db, o.bbox) >= _TAKEOVER_IOU for o in tick.anchors.values()):
+            if any(o is not a and bbox_iou(db, o.bbox) >= _TAKEOVER_IOU for o in tick.anchors.values()):
                 continue
             cands.append(db)
         # Largest first: the nearest, most reliable crops.

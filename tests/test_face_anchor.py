@@ -1,67 +1,4 @@
-"""The face-anchored body chain's one SQL definition, pinned to two incidents.
-
-Both regressions here shipped to production on 2026-07-29 and were found live:
-untyped parameters died at runtime as `double precision < text`, and a window
-anchored to now() instead of the moment being identified cost the retroactive
-pass 90% of its decisions.
-"""
-
-from types import SimpleNamespace
-
-from baba_event_manager.face_anchor import anchor_sql, chain_enabled, chain_params
-
-_ME = "SELECT id AS key, camera_id, now() AS at, embedding, ARRAY[0]::int[] AS class_ids FROM t"
-
-
-def test_parameters_are_numbered_from_first_param():
-    sql = anchor_sql(_ME, first_param=3)
-    for placeholder in ("$3::int", "$4::float8", "$5::float8", "$6::float8"):
-        assert placeholder in sql, placeholder
-
-
-def test_thresholds_carry_explicit_casts():
-    # asyncpg sends untyped parameters; inside a CASE arm next to `<` the
-    # server infers text and the query dies at runtime with
-    # "double precision < text". The casts are load-bearing.
-    sql = anchor_sql(_ME, first_param=1)
-    assert sql.count("::float8") >= 3
-
-
-def test_window_is_anchored_to_the_moment_being_identified():
-    # Measured 2026-07-29: anchoring the window to now() looked identical at
-    # finalize and silently cost the retroactive resweep 90% of its decisions,
-    # because it reaches back over days.
-    sql = anchor_sql(_ME, first_param=1)
-    assert "t.ended_at - m.at" in sql
-    assert "now() - make_interval" not in sql
-
-
-def test_extra_predicate_is_injected():
-    sql = anchor_sql(_ME, first_param=1, extra="t.id <> m.key")
-    assert "t.id <> m.key" in sql
-
-
-def test_chain_enabled_truth_table():
-    cfg = lambda w, same, xcam: SimpleNamespace(  # noqa: E731
-        reid_face_anchor_window_hours=w,
-        reid_face_anchor_body_threshold=same,
-        reid_face_anchor_xcam_threshold=xcam,
-        reid_face_anchor_margin=0.05,
-    )
-    assert not chain_enabled(cfg(0, 0.32, 0.35))  # no window, no chain
-    assert not chain_enabled(cfg(6, 0.0, 0.0))    # both branches disabled
-    assert chain_enabled(cfg(6, 0.32, 0.0))       # same-camera only
-    assert chain_enabled(cfg(6, 0.0, 0.35))       # cross-camera only
-
-
-def test_chain_params_order_matches_placeholders():
-    cfg = SimpleNamespace(
-        reid_face_anchor_window_hours=6,
-        reid_face_anchor_body_threshold=0.32,
-        reid_face_anchor_xcam_threshold=0.35,
-        reid_face_anchor_margin=0.05,
-    )
-    assert chain_params(cfg) == (6, 0.32, 0.35, 0.05)
+"""Face matching, size and native recovery."""
 
 
 class _Row(dict):
@@ -138,6 +75,6 @@ def test_the_recording_is_asked_only_when_the_ring_could_not_answer():
 
     from baba_embedder import native_faces
 
-    assert native_faces._FACE_ID_MIN_PX == 60.0
+    assert native_faces.FACE_ID_MIN_PX == 60.0
     sql = re.sub(r"\s+", " ", native_faces.NativeFaceReader._pending.__doc__ or "")
     assert "could not use it" in sql

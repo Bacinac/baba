@@ -36,7 +36,7 @@ from baba_core.phantom_match import (
     DEFAULT_MIN_BIRTHS,
     DEFAULT_MIN_SPAN_S,
     REAL_SUBJECT_CONF,
-    spot_contains_foot,
+    match_spot,
     spot_suppresses,
 )
 
@@ -53,14 +53,14 @@ _REAL_CONF_KEY = "phantom_real_subject_conf"
 
 @dataclass(frozen=True, slots=True)
 class SuppressedSpot:
-    """One spot that is currently suppressing, with the evidence behind it —
-    the UI shows the numbers, because "greyed out" without a reason is just a
-    different kind of mystery."""
+    """One competing spot and its current suppression verdict."""
 
     class_name: str
     bbox: tuple[float, float, float, float]  # normalised [0,1]
     births: int
+    movers: int
     span_h: float
+    suppresses: bool
 
 
 class PhantomView:
@@ -98,14 +98,13 @@ class PhantomView:
         spots: list[SuppressedSpot] = []
         for r in rows:
             span_s = (r["last_birth_at"] - r["first_birth_at"]).total_seconds()
-            if not spot_suppresses(
+            suppresses = spot_suppresses(
                 movers=int(r["movers"]),
                 births=int(r["births"]),
                 span_s=span_s,
                 min_births=min_births,
                 min_span_s=min_span_s,
-            ):
-                continue
+            )
             bbox = tuple(float(v) for v in r["bbox"])
             if len(bbox) != 4:
                 continue
@@ -114,7 +113,9 @@ class PhantomView:
                     class_name=r["class_name"],
                     bbox=bbox,  # type: ignore[arg-type]
                     births=int(r["births"]),
+                    movers=int(r["movers"]),
                     span_h=span_s / 3600.0,
+                    suppresses=suppresses,
                 )
             )
         self._spots = spots
@@ -148,19 +149,9 @@ class PhantomView:
     ) -> SuppressedSpot | None:
         """The suppressing spot this detection lands on, or None.
 
-        Identical rule to the tracker's `_match` + suppress gate, so the grey
-        the operator sees equals the suppression the pipeline does: foot inside
-        the spot (not box IoU), same class, and never a confident detection —
-        the registry leaves a real subject alone wherever it stands.
+        Select the same spot as the tracker before checking its verdict.
         """
         if confidence >= self._real_conf:
             return None
-        best: SuppressedSpot | None = None
-        best_births = -1
-        for s in self._spots:
-            if s.class_name != class_name:
-                continue
-            if spot_contains_foot(s.bbox, nbox) and s.births > best_births:
-                best = s
-                best_births = s.births
-        return best
+        spot = match_spot(self._spots, class_name, nbox)
+        return spot if spot is not None and spot.suppresses else None

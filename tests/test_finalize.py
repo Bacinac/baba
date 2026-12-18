@@ -38,14 +38,6 @@ def vec(axis: int, dist: float = 0.0, towards: int | None = None) -> str:
     return "[" + ",".join(map(repr, v)) + "]"
 
 
-class _Live:
-    def __init__(self, verdicts: dict) -> None:
-        self._verdicts = verdicts
-
-    def verdict(self, camera_id: str, local_track_id: int):
-        return self._verdicts.get((camera_id, local_track_id))
-
-
 class World:
     def __init__(self, pool, em: EventManager, media) -> None:
         self.pool = pool
@@ -173,7 +165,7 @@ class World:
         return self.em._stats._counters.get(name, 0)
 
 
-def _run(pg, media, body, live=None) -> None:
+def _run(pg, media, body) -> None:
     config = dataclasses.replace(
         EventManagerConfig.from_env(),
         dsn=pg, media_path=str(media), go2rtc_url="http://127.0.0.1:9", go2rtc_auth=("baba", "test"),
@@ -181,8 +173,6 @@ def _run(pg, media, body, live=None) -> None:
         reid_window_days=7, face_embedding_model=MODEL,
         reid_face_cosine_threshold=0.5, reid_face_sample_min_score=0.3, reid_confident_face_score=0.6,
         reid_body_cluster_window_hours=24, reid_body_cluster_threshold=0.2,
-        reid_face_anchor_window_hours=6, reid_face_anchor_body_threshold=0.32,
-        reid_face_anchor_xcam_threshold=0.35, reid_face_anchor_margin=0.05,
         reid_body_reference_pet_threshold=0.3, reid_body_reference_margin=0.05,
     )
 
@@ -191,7 +181,9 @@ def _run(pg, media, body, live=None) -> None:
         em = EventManager(config)
         em._pool = pool
         em._zones = ZonesResolver()
-        em._live_identity = _Live(live or {})
+        from baba_event_manager.live_identity import LiveIdentityMatcher
+
+        em._live_identity = LiveIdentityMatcher(lambda: config)
         try:
             w = World(pool, em, media)
             await w.build()
@@ -563,36 +555,57 @@ def test_a_past_face_joins_its_anonymous_cluster_only_off_a_confident_crop(pg, t
     _run(pg, tmp_path, body)
 
 
-def test_a_live_verdict_is_adopted_when_finalize_finds_no_face(pg, tmp_path):
-    marko = uuid4()
-    live = {("yard", 1): (marko, "Marko", "face"), ("yard", 2): (marko, "Marko", "face"),
-            ("yard", 3): (marko, "Marko", "body")}
-
+def test_only_the_visits_own_eligible_vectors_can_name_it(pg, tmp_path):
     async def body(w):
-        await w.pool.execute(
-            "INSERT INTO identity_labels (global_id, name, kind) VALUES ($1, 'Marko', 'person')", marko
-        )
-        by_face = w.rec()
-        await w.sample(by_face, body=vec(10), face=vec(90), face_px=120, face_score=0.8,
-                       realigned=True, frontality=0.1)
-        await w.finalize(by_face)
-        car = w.rec(CAR)
-        await w.finalize(car, local=2)
-        by_body = w.rec()
-        await w.finalize(by_body, local=3)
+        gid = await w.identity("Ada", face=vec(70))
+        r = w.rec()
+        for px, aligned, score, when in [
+            (30, True, 0.9, -6), (90, False, 0.9, -4), (90, True, 0.1, -3),
+            (90, True, 0.9, -50),
+        ]:
+            await w.sample(r, face=vec(70), face_score=score, face_px=px, realigned=aligned, at_s=when)
+        await w.sample(r, face=vec(71), face_px=90, face_score=0.9, realigned=True)
+        assert not await w.em._live_identity.resolve(w.pool, "yard", w.cam["yard"], {1: r})
+        await w.finalize(r)
+        assert (await w.filed(r))["global_id"] != gid
+        assert await w.em._reid_resweep_once() == 0
+        assert not (await w.filed(r))["face_verified"]
 
-        t = await w.filed(by_face)
-        assert t["global_id"] == marko
-        assert t["identity_source"] == "face" and t["face_verified"] is True and t["keep_days"] == 60
-        t = await w.filed(car)
-        assert t["global_id"] == car.db_track_id and t["keep_days"] == 30
-        t = await w.filed(by_body)
-        assert t["global_id"] == marko
-        assert t["identity_source"] == "body" and t["face_verified"] is False and t["keep_days"] == 60
-        assert await w.audit() == []
-        assert (w.stat("reid_match"), w.stat("reid_body_cluster"), w.stat("reid_new")) == (2, 2, 1)
+    _run(pg, tmp_path, body)
 
-    _run(pg, tmp_path, body, live=live)
+
+def test_an_earlier_segment_of_the_same_visit_can_supply_the_face(pg, tmp_path):
+    async def body(w):
+        gid = await w.identity("Ada", face=vec(70))
+        r = w.rec(previous_ids={2, 4})
+        await w.sample(r, local=2, face=vec(70), face_score=0.9, face_px=90, realigned=True)
+        await w.sample(r, local=4, body=vec(10))
+        await w.sample(r, local=5, body=vec(12))
+        await w.past_track(face=vec(70), face_px=90)
+        live = w.em._live_identity
+        assert await live.resolve(w.pool, "yard", w.cam["yard"], {5: r}) == {gid: ("Ada", "face")}
+        assert not await live.resolve(w.pool, "yard", w.cam["yard"], {5: w.rec()})
+        await w.finalize(r, local=5)
+        t = await w.filed(r)
+        assert t["global_id"] == gid and t["face_verified"]
+        assert await w.pool.fetchval(
+            "SELECT count(*) FROM track_embedding_samples WHERE track_id=$1", r.db_track_id
+        ) == 3
+
+    _run(pg, tmp_path, body)
+
+
+def test_late_enrollment_requires_a_usable_face(pg, tmp_path):
+    async def body(w):
+        for tid, valid in [(1, True), (2, False)]:
+            visit = w.rec()
+            await w.sample(visit, local=tid, face=vec(76), face_score=0.8, face_px=110, realigned=valid)
+            await w.finalize(visit, local=tid)
+        await w.identity("Ada", face=vec(76))
+        assert await w.em._reid_resweep_once() == 1
+        assert not (await w.filed(visit))["face_verified"]
+
+    _run(pg, tmp_path, body)
 
 
 def test_an_enrolled_pet_is_named_by_its_body_and_a_person_never_is(pg, tmp_path):
@@ -637,7 +650,7 @@ def test_the_same_day_body_cluster_folds_an_anonymous_repeat_on_its_own_camera(p
     _run(pg, tmp_path, body)
 
 
-def test_a_body_close_to_a_face_verified_named_track_takes_its_name(pg, tmp_path):
+def test_a_body_close_to_a_face_verified_named_track_stays_anonymous(pg, tmp_path):
     async def body(w):
         marko = await w.identity("Marko")
         await w.past_track(body=vec(120), face_px=120, gid=marko, face_verified=True)
@@ -651,17 +664,10 @@ def test_a_body_close_to_a_face_verified_named_track_takes_its_name(pg, tmp_path
         await w.sample(far, local=3, body=vec(120, 0.4, 123))
         await w.finalize(far, local=3)
 
-        for r in (same, cross):
+        for r in (same, cross, far):
             t = await w.filed(r)
-            assert t["global_id"] == marko
-            assert t["identity_source"] == "body" and t["face_verified"] is False and t["keep_days"] == 60
-        assert (await w.filed(far))["global_id"] == far.db_track_id
-        assert await w.audit() == [
-            {"op": "auto_match", "gid": str(marko), "track_id": str(same.db_track_id), "dist": 0.1,
-             "threshold": 0.32, "source": "face-anchor", "modality": "body-anchor"},
-            {"op": "auto_match", "gid": str(marko), "track_id": str(cross.db_track_id), "dist": 0.33,
-             "threshold": 0.35, "source": "face-anchor-xcam", "modality": "body-anchor"},
-        ]
-        assert (w.stat("reid_face_anchor_body"), w.stat("reid_new")) == (2, 1)
+            assert t["global_id"] != marko
+            assert t["identity_source"] == "body" and t["face_verified"] is False
+        assert await w.audit() == []
 
     _run(pg, tmp_path, body)

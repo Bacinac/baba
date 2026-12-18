@@ -89,56 +89,7 @@ class EventManagerConfig:
     # outfit" holds, so OSNet body distance tracks identity. Wider than ~a day
     # risks merging different outfits; 0 disables anonymous body clustering.
     reid_body_cluster_window_hours: int
-    # Face-anchored body chain. The ONE sanctioned path where body appearance
-    # may reach a NAMED identity — and it is fenced tighter than anonymous
-    # clustering precisely because the blast radius is larger (contaminating a
-    # real person's record, not just merging two anonymous cards). An anonymous
-    # track is promoted to a named identity when its body strongly matches a
-    # recent FACE-VERIFIED track of that identity on the SAME camera:
-    #   - the anchor MUST be face_verified=true — a real face confirmation,
-    #     never another body chain, so chains can't compound into drift;
-    #   - same camera + a short session window (not the 7-day face window),
-    #     the envelope where "same outfit" holds so OSNet distance == identity;
-    #   - a tight, independently-tunable body distance.
-    # Motivating case (patio 2026-07-16): a 292 s shirtless session with a
-    # visible tattoo sat at body distance 0.185 to THREE face-confirmed Marko
-    # tracks minutes apart, yet stayed anonymous because body was forbidden
-    # from ever touching a named id. Set either knob to 0 to disable.
-    reid_face_anchor_body_threshold: float
-    reid_face_anchor_window_hours: int
-    # Same chain reaching ACROSS cameras: when you walk from a camera that just
-    # face-confirmed you to one that never sees your face, your body carries the
-    # name. Only the DISTANCE differs from same-camera — a different angle,
-    # scale and light on one jacket spreads true and false matches alike, so
-    # 0.32 sees nothing across cameras and 0.40 is too far (ground truth over
-    # 7 days: errors jump 3 → 8 between them). The window is shared, because
-    # there was never a reason for a crossing to expire sooner than a return to
-    # the same camera — only an assumption that it happens within minutes, and
-    # that assumption cost the branch every match it could have made. Set to 0
-    # to disable cross-camera anchoring, leaving same-camera untouched.
-    reid_face_anchor_xcam_threshold: float
-    # How much closer the winning identity must be than the runner-up. Distance
-    # alone cannot separate "this is Marko" from "Marko is the only person we hold
-    # references for"; a claim needs a rival to beat. Removed a third of the
-    # chain's errors for two true matches (same guard, same reason as
-    # reid_body_reference_margin). 0 disables the check.
-    reid_face_anchor_margin: float
-    # How good a face crop must be to count as a FACE confirmation, so "face"
-    # (and the green badge) means an actual frontal face — not the top of a
-    # head that happened to embed close to another poor crop. "Confident" = the
-    # best face crop the track produced scored at least this (SCRFD face_score,
-    # migration 060). Two uses, same number:
-    #   * live (live_identity.py): a face must be confident to OVERRIDE a body
-    #     guess — a marginal face can't unseat a strong body match.
-    #   * finalize track-to-track: a below-floor crop does NOT face-verify via a
-    #     neighbour-face match; the track still gets its identity, but from the
-    #     BODY anchor (honest "body" provenance) instead of a weak-face claim.
-    #     Reference matches are exempt — landing under threshold against a clean
-    #     enrolled portrait already requires a good crop.
-    # Measured on patio: real Marko reference matches score 0.72-0.89; two of his
-    # own ear/back-of-head crops matched each other at face-dist 0.653 while
-    # sitting 0.92 from every portrait — 0.70 keeps the real ones and reclasses
-    # those chains as body. Set to 0 to disable the floor (accept any crop).
+    # Minimum detector score for anonymous face-to-face grouping.
     reid_confident_face_score: float
     # A track's identity is decided by its BEST-MATCHING face, not its highest
     # face_score one. A track produces several face crops of near-identical
@@ -222,18 +173,6 @@ class EventManagerConfig:
             face_embedding_model=_default_face_model_key(),
             reid_body_cluster_window_hours=int(
                 os.environ.get("BABA_EVENT_REID_BODY_CLUSTER_WINDOW_HOURS", "16")
-            ),
-            reid_face_anchor_body_threshold=float(
-                os.environ.get("BABA_EVENT_REID_FACE_ANCHOR_BODY_THRESHOLD", "0.25")
-            ),
-            reid_face_anchor_window_hours=int(
-                os.environ.get("BABA_EVENT_REID_FACE_ANCHOR_WINDOW_HOURS", "6")
-            ),
-            reid_face_anchor_xcam_threshold=float(
-                os.environ.get("BABA_EVENT_REID_FACE_ANCHOR_XCAM_THRESHOLD", "0.35")
-            ),
-            reid_face_anchor_margin=float(
-                os.environ.get("BABA_EVENT_REID_FACE_ANCHOR_MARGIN", "0.05")
             ),
             reid_confident_face_score=float(
                 os.environ.get("BABA_EVENT_REID_CONFIDENT_FACE_SCORE", "0.70")

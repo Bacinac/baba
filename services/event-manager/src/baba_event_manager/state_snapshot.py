@@ -161,11 +161,7 @@ class StateSnapshotPublisher:
         zone UUID → occupied for every zone the camera has, so a zone that
         emptied publishes `false` rather than vanishing (and a renamed one keeps
         its key). `identities` is identity UUID → name for the named people
-        recognised on screen right now — by face OR by body anchored to a recent
-        face confirmation (live_identity.py). `identity_sources` is the same
-        keys → "face" | "body", so the consumer knows HOW each was recognised:
-        a face confirmation is authoritative, a body anchor is a strong
-        provisional guess a later face may correct.
+        recognised from enrolled faces. `identity_sources` uses the same keys.
         """
         now = self._clock()
         self._seen_ns[camera_id] = now
@@ -208,8 +204,6 @@ class StateSnapshotPublisher:
         # Parallel map (same UUID keys) rather than nesting {name, source} into
         # `identities` — additive, so a consumer reading `identities[gid]` as a
         # name keeps working and only picks up the source once it opts in.
-        # "face" = authoritative confirmation; "body" = a strong provisional
-        # guess (face-anchored body chain) a later face may still override.
         body["identity_sources"] = identity_sources
         # Third parallel map, same UUID keys: when each present person's stay
         # BEGAN — the open presence episode's start, ISO. Additive for the same

@@ -399,7 +399,8 @@ def bind_to_place(
         gaps = {p: _gap(s.at, r) for p, r in regions.items()}
         nearest = min(gaps, key=lambda p: gaps[p])
         width = max(s.width, 1.0)
-        if nearest == place and gaps[place] <= _PLACE_REACH_WIDTHS * width:
+        unique = sum(d == gaps[nearest] for d in gaps.values()) == 1
+        if unique and nearest == place and gaps[place] <= _PLACE_REACH_WIDTHS * width:
             kept.append(s)
         else:
             rejected.append((s.text, nearest, gaps[nearest] / width))
@@ -548,4 +549,3 @@ def focus_times(samples: list[Any], budget: int) -> list[Any]:
     if not moving:
         return []
     return even_times(moving[0]["captured_at"], moving[-1]["captured_at"], budget)
-

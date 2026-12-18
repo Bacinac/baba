@@ -49,6 +49,7 @@ import msgspec
 import norfair
 import numpy as np
 from baba_core import StatsCollector, drain_quietly, mask_credentials, setup_logging
+from baba_core.detection_gate import bbox_iou
 from baba_core.embed import OSNetOnnxBackend
 from baba_core.frame_ring import PIXEL_FORMAT_NV12, FrameRingReader, RingFrame
 from baba_core.native import run_native
@@ -138,14 +139,16 @@ class ClassStabilizer:
         self._tracks: dict[int, dict[str, Any]] = {}
 
     def stable(
-        self, track_id: int, class_id: int, class_name: str, confidence: float, ts_ns: int
+        self, track_id: int, class_id: int, class_name: str, confidence: float, ts_ns: int,
+        *, fresh: bool = True,
     ) -> tuple[int, str]:
         st = self._tracks.get(track_id)
         if st is None:
             st = {"votes": {}, "names": {}, "last_ns": ts_ns}
             self._tracks[track_id] = st
         st["last_ns"] = ts_ns
-        st["votes"][class_id] = st["votes"].get(class_id, 0.0) + confidence
+        if fresh or class_id not in st["votes"]:
+            st["votes"][class_id] = st["votes"].get(class_id, 0.0) + confidence
         st["names"][class_id] = class_name
         total = sum(st["votes"].values())
         if total > self._VOTE_CAP:
@@ -295,25 +298,6 @@ def _window_displacement(history: list[tuple[int, float, float]]) -> float:
     return min(full, trimmed)
 
 
-def _bbox_iou(
-    a: tuple[float, float, float, float],
-    b: tuple[float, float, float, float],
-) -> float:
-    ix1 = max(a[0], b[0])
-    iy1 = max(a[1], b[1])
-    ix2 = min(a[2], b[2])
-    iy2 = min(a[3], b[3])
-    iw = ix2 - ix1
-    ih = iy2 - iy1
-    if iw <= 0.0 or ih <= 0.0:
-        return 0.0
-    inter = iw * ih
-    area_a = (a[2] - a[0]) * (a[3] - a[1])
-    area_b = (b[2] - b[0]) * (b[3] - b[1])
-    denom = area_a + area_b - inter
-    return inter / denom if denom > 0.0 else 0.0
-
-
 class MotionTracker:
     """Per-camera motion state for every track_id we've seen.
 
@@ -445,7 +429,7 @@ class MotionTracker:
         gone = [
             tid for tid, g in self._ghosts.items()
             if tid == track_id
-            or (g[1] == class_name and _bbox_iou(bbox, g[0]) >= self._GHOST_IOU)
+            or (g[1] == class_name and bbox_iou(bbox, g[0]) >= self._GHOST_IOU)
         ]
         for tid in gone:
             del self._ghosts[tid]
@@ -463,7 +447,7 @@ class MotionTracker:
                 continue
             if ts_ns - ghost[3] > ttl_ns:
                 continue
-            if _bbox_iou(bbox, ghost[0]) >= self._GHOST_IOU:
+            if bbox_iou(bbox, ghost[0]) >= self._GHOST_IOU:
                 return ghost
         return None
 
@@ -1319,7 +1303,7 @@ def _tracked_to_wire(
         # keys spots by the majority-vote class so a one-frame class flip
         # can't dodge (or wrongly claim) a ghost match at birth.
         s_class_id, s_class_name = classes.stable(
-            int(to.id), data.class_id, data.class_name, data.confidence, ts_ns
+            int(to.id), data.class_id, data.class_name, data.confidence, ts_ns, fresh=fresh
         )
         if s_class_id != data.class_id:
             flips += 1
@@ -1351,6 +1335,8 @@ def _tracked_to_wire(
             and spots is not None
             and spots.observe(slug, s_class_name, nbox, tid, m_ever_moved, now_s, data.confidence)
         )
+        if suppressed and s_class_id == _PERSON_CLASS_ID and m_arrived:
+            suppressed = False
         if suppressed and zones is not None and zones.in_parking(slug, nbox):
             suppressed = False
         if suppressed:

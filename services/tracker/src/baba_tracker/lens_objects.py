@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
+from baba_core.detection_gate import bbox_iou
 from baba_core.frame_ring import RingFrame
 from baba_core.wire import TrackWire
 
@@ -67,14 +68,6 @@ def sharpness(rgb: np.ndarray) -> float:
     gx = cv2.Sobel(g, cv2.CV_32F, 1, 0)
     gy = cv2.Sobel(g, cv2.CV_32F, 0, 1)
     return float(np.mean(gx * gx + gy * gy) / (g.var() + 1e-6))
-
-
-def _iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
-    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
-    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
-    inter = ix * iy
-    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
-    return inter / union if union > 0 else 0.0
 
 
 @dataclass
@@ -139,7 +132,7 @@ class LensObjects:
         if t.class_name not in _CLASSES or t.y2 - t.y1 < MIN_BOX_PX or frame_w <= 0 or frame_h <= 0:
             return False
         nbox = (t.x1 / frame_w, t.y1 / frame_h, t.x2 / frame_w, t.y2 / frame_h)
-        known = next((o for o in cam.obstructions if _iou(nbox, o.box) >= REBIRTH_IOU), None)
+        known = next((o for o in cam.obstructions if bbox_iou(nbox, o.box) >= REBIRTH_IOU), None)
         was_lens = t.track_id in cam.lens_tracks
         if was_lens and known is None:
             # A lens object never leaves its spot; whatever walked away was not one.

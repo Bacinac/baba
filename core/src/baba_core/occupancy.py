@@ -22,12 +22,14 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from baba_core.classes import PERSON_CLASS_ID
+from baba_core.classes import PERSON_CLASS_ID, VEHICLE_GROUP
 
 log = logging.getLogger(__name__)
 
 __all__ = [
     "DEPARTURE_BOOKEND_S",
+    "PLACE_CLAIM_WINDOW",
+    "VEHICLE_CLASS_IDS",
     "announce_episodes",
     "claim_place",
     "departure_window_sql",
@@ -38,7 +40,7 @@ __all__ = [
     "release_place_if_free",
 ]
 
-_VEHICLE_CLASS_IDS = (2, 3, 5, 7)
+VEHICLE_CLASS_IDS = tuple(sorted(VEHICLE_GROUP))
 
 # What a view of a place says about it, as ONE definition. Two callers used to
 # ask the same question and answer it differently: the release vote filtered on
@@ -204,7 +206,7 @@ def vehicle_behind_place_sql(*, first_param: int) -> str:
 # predicate at three minutes, ten and thirty alike. ⚠️ So `ever_active` is not
 # by itself the phantom filter its docstring claims; widening only buys more
 # ways in without buying a single real arrival.
-_CLAIM_WINDOW = timedelta(minutes=3)
+PLACE_CLAIM_WINDOW = timedelta(minutes=3)
 
 # How long a place saying `present` with no episode is still news. It runs
 # every thirty seconds and a phantom stays present for hours, so saying so
@@ -223,9 +225,9 @@ async def claim_place(conn: Any, place: str) -> None:
     arrived = await conn.fetchval(
         f"SELECT {vehicle_behind_place_sql(first_param=1)}",
         place,
-        list(_VEHICLE_CLASS_IDS),
+        list(VEHICLE_CLASS_IDS),
         datetime.now(UTC),
-        _CLAIM_WINDOW,
+        PLACE_CLAIM_WINDOW,
     )
     if not arrived:
         log.warning(
@@ -356,7 +358,7 @@ async def open_missing_episodes(conn: Any) -> None:
         # on the next tick is not a gate.
         arrived = await conn.fetchval(
             f"SELECT {vehicle_behind_place_sql(first_param=1)}",
-            cand["place"], list(_VEHICLE_CLASS_IDS), cand["since"], _CLAIM_WINDOW,
+            cand["place"], list(VEHICLE_CLASS_IDS), cand["since"], PLACE_CLAIM_WINDOW,
         )
         if not arrived:
             # Only while the contradiction is fresh. A phantom stays present
@@ -418,6 +420,15 @@ async def demote_rival_places(
     )
 
 
+# Two cameras may read one car. Two enrolled cars in the same time
+# window, or two distinct guest plates, require spatial evidence instead.
+_ONE_CAR = """
+    CASE WHEN count(r.global_id) OVER () > 0 THEN
+        min(r.global_id::text) OVER () = max(r.global_id::text) OVER ()
+    ELSE min(r.plate_text) OVER () = max(r.plate_text) OVER () END
+"""
+
+
 async def reconcile_places(conn: Any) -> None:
     """Give every unnamed open episode the read that walked in ahead of it.
 
@@ -439,12 +450,21 @@ async def reconcile_places(conn: Any) -> None:
         SELECT o.id, o.place, r.id AS read_id, r.global_id, r.plate_text
         FROM place_occupancy o
         JOIN LATERAL (
-            SELECT r.id, r.global_id, r.plate_text
+            SELECT r.id, r.global_id, r.plate_text, {_ONE_CAR} AS unambiguous
             FROM plate_reads r
             WHERE r.read_at BETWEEN o.occupied_since - interval '{_READ_LOOKBACK}'
                                 AND o.occupied_since + interval '{_READ_LOOKAHEAD}'
               AND NOT EXISTS (SELECT 1 FROM place_occupancy o2
                                WHERE o2.plate_read_id = r.id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM place_occupancy other
+                   WHERE other.id <> o.id AND other.place <> o.place
+                     AND r.read_at BETWEEN other.occupied_since - interval '{_READ_LOOKBACK}'
+                                       AND other.occupied_since + interval '{_READ_LOOKAHEAD}')
+              AND NOT EXISTS (
+                  SELECT 1 FROM place_occupancy newer
+                   WHERE newer.released_at IS NULL AND newer.global_id = r.global_id
+                     AND newer.occupied_since > o.occupied_since)
               -- A read taken while a car with the SAME identity or the SAME
               -- registration was releasing a place is that car driving OUT.
               -- West reads departures too (measured: about half of them),
@@ -462,17 +482,13 @@ async def reconcile_places(conn: Any) -> None:
             ORDER BY (r.global_id IS NOT NULL) DESC, r.read_at DESC,
                      r.readings DESC
             LIMIT 1
-        ) r ON true
+        ) r ON r.unambiguous
         WHERE o.released_at IS NULL
           AND o.global_id IS NULL
           -- A demoted episode keeps its read and stays out of here: the car
           -- it named was proven elsewhere, and no read still in the window
           -- can say anything new about a fill this old.
           AND o.plate_read_id IS NULL
-        -- Oldest fill first: when one read sits in two fills' windows, it
-        -- belongs to the fill that happened first — live, that order is
-        -- enforced by time itself (the first fill reconciles minutes before
-        -- the second exists); after a restart it has to be said.
         ORDER BY o.occupied_since
         """  # noqa: S608
     )
@@ -549,12 +565,17 @@ async def name_departures(conn: Any) -> None:
         SELECT o.id, o.place, r.id AS read_id, r.global_id, r.plate_text
         FROM place_occupancy o
         JOIN LATERAL (
-            SELECT r.id, r.global_id, r.plate_text
+            SELECT r.id, r.global_id, r.plate_text, {_ONE_CAR} AS unambiguous
             FROM plate_reads r
             WHERE r.read_at BETWEEN o.released_at - interval '{_DEPART_SLACK}'
                                 AND o.released_at + interval '{_DEPART_SLACK}'
               AND NOT EXISTS (SELECT 1 FROM place_occupancy o2
                                WHERE o2.plate_read_id = r.id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM place_occupancy other
+                   WHERE other.id <> o.id AND other.place <> o.place
+                     AND r.read_at BETWEEN other.released_at - interval '{_DEPART_SLACK}'
+                                       AND other.released_at + interval '{_DEPART_SLACK}')
               AND NOT EXISTS (
                   SELECT 1 FROM place_occupancy op
                    WHERE op.released_at IS NULL
@@ -566,7 +587,7 @@ async def name_departures(conn: Any) -> None:
                      abs(extract(epoch FROM r.read_at - o.released_at)),
                      r.readings DESC
             LIMIT 1
-        ) r ON true
+        ) r ON r.unambiguous
         WHERE o.released_at > now() - interval '{_DEPART_PATIENCE}'
           AND o.global_id IS NULL
           AND o.plate_read_id IS NULL

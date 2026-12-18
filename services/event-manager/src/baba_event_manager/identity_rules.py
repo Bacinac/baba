@@ -1,28 +1,58 @@
-"""The one question every naming path has to answer the same way.
-
-There were three answers to it. Finalize asked whether the nearest identity
-beat the runner-up; the live matcher took `ORDER BY dist LIMIT 1` and never
-looked at the runner-up at all; the resweep took `rn = 1` and did the same.
-Worse, they were chained: when finalize declined precisely because two
-identities could not be told apart, control fell through to the live verdict —
-produced by the rule that had never asked. The log said the neighbourhood
-could not tell them apart, and the row got a green face badge anyway.
-
-So the rule lives here, and the three callers ask it rather than answer it.
-"""
+"""Shared evidence for live, finalized and late face matches."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from baba_event_manager.face_anchor import FACE_ID_MIN_PX
+from baba_core.face import FACE_ID_MIN_PX
 
-__all__ = [
-    "FACE_ID_MIN_PX",
-    "FACE_RIVAL_MARGIN",
-    "face_match_survives_rivals",
-    "survives_rivals",
-]
+# $1..$3 are always supplied by face_args. Each vector must qualify on its own:
+# a large face on one frame cannot vouch for a tiny one in another frame.
+ELIGIBLE_FACE = """
+    s.face_embedding IS NOT NULL AND s.face_embedding_model = $1::text
+    AND (s.face_score IS NULL OR s.face_score >= $2::float8)
+    AND s.face_px >= $3::float8 AND s.face_realigned IS NOT FALSE
+"""
+ENROLLED_FACES = """
+    SELECT l.global_id, l.name, r.face_embedding
+      FROM identity_reference_photos r JOIN identity_labels l USING (global_id)
+     WHERE r.face_embedding IS NOT NULL AND r.face_embedding_model = $1::text
+       AND (r.face_px IS NULL OR r.face_px >= $3::float8)
+       AND COALESCE(l.match_kind, l.kind) = 'person' AND l.name IS NOT NULL
+    UNION ALL
+    SELECT global_id, name, face_embedding FROM identity_labels
+     WHERE face_embedding IS NOT NULL AND face_embedding_model = $1::text
+       AND COALESCE(match_kind, kind) = 'person' AND name IS NOT NULL
+"""
+
+
+def face_args(config) -> tuple[str, float, float]:
+    return config.face_embedding_model, config.reid_face_sample_min_score, FACE_ID_MIN_PX
+
+
+async def enrolled_match(conn, config, *, track_id=None, camera_id=None, local_ids=None, since=None):
+    rows = await conn.fetch(
+        f"""
+        WITH named_face AS ({ENROLLED_FACES}), faces AS (
+            SELECT s.face_embedding FROM track_embedding_samples s
+             WHERE {ELIGIBLE_FACE}
+               AND (s.track_id = $4::uuid OR (
+                    $4::uuid IS NULL AND s.track_id IS NULL
+                    AND s.camera_id = $5::uuid AND s.local_track_id = ANY($6::int[])
+                    AND s.captured_at >= $7::timestamptz))
+        )
+        SELECT nf.global_id, nf.name, min(nf.face_embedding <=> f.face_embedding) AS dist
+          FROM named_face nf CROSS JOIN faces f
+         GROUP BY nf.global_id, nf.name
+         ORDER BY dist LIMIT 2
+        """,  # noqa: S608
+        *face_args(config), track_id, camera_id, local_ids, since,
+    )
+    if not rows or rows[0]["dist"] >= config.reid_face_cosine_threshold:
+        return None
+    hit, _ = face_match_survives_rivals(rows)
+    return hit
+
 
 # How far the winning identity must beat the nearest OTHER identity before a
 # face match means anything. A distance under the threshold says this face
@@ -42,12 +72,6 @@ __all__ = [
 # by 0.006. Her own enrolled photographs are 0.994 from that face.
 FACE_RIVAL_MARGIN = 0.05
 
-# The smallest face that may name anybody. A face under it is still stored and
-# still supports a within-visit body anchor; it just does not get to say who
-# somebody is. The patio face given Ana's name at 09:56 on 31.08, while she
-# had driven away at 09:12, was 34.7 px. Re-exported here so a naming path
-# needs one import to get the whole rule.
-
 
 def face_match_survives_rivals(
     rows: list, margin: float = FACE_RIVAL_MARGIN
@@ -55,9 +79,7 @@ def face_match_survives_rivals(
     """The chosen candidate, unless a different identity is just as close.
 
     Returns (chosen, gap to the nearest rival identity). `chosen` is None when
-    the neighbourhood cannot tell two identities apart; the track then falls
-    through to the body anchor, which names the same person with honest `body`
-    provenance instead of a face badge nothing earned.
+    the neighbourhood cannot tell two identities apart.
     """
     if not rows:
         return None, None

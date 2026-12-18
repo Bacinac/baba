@@ -28,11 +28,7 @@ OUT, IN = 200.0, 700.0
 
 class Live:
     def __init__(self) -> None:
-        self.transfers: list[tuple] = []
         self.gid = uuid4()
-
-    def transfer(self, camera_id, old_tid, new_tid):
-        self.transfers.append((camera_id, old_tid, new_tid))
 
     async def resolve(self, conn, camera_id, camera_uuid, track_ids):
         return {self.gid: ("Marko", "face")} if 1 in track_ids else {}
@@ -295,7 +291,8 @@ def test_a_continuation_carries_the_visit_and_folds_a_young_record(pg, tmp_path)
         await w.tick(track(3, IN, continues_track_id=2, conf=0.95))
         assert w.rec(3) is first and w.rec(2) is None
         assert (first.n_observations, first.max_confidence) == (5, 0.95)
-        assert w.em._live_identity.transfers == [("gate", 1, 2), ("gate", 2, 3)]
+        assert first.previous_ids == {1, 2}
+        assert first.class_counts == {0: 5}
         visit = first.db_track_id
         assert await w.events() == [
             ("zone_enter", "porch", 1, 1.0, visit),
@@ -414,6 +411,6 @@ def test_only_a_detection_matched_on_its_own_frame_votes_on_the_class(pg, tmp_pa
         for at in range(6, 12):
             await w.tick(track(1, IN, motion="parked", held=True, last_matched_ns=T0 + at * S), at_s=at)
         assert w.rec(1).class_counts == {16: 2}
-        assert w.rec(1).n_observations == 11
+        assert w.rec(1).n_observations == 2
 
     run(pg, tmp_path, body)

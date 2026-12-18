@@ -1,11 +1,9 @@
-Recognition is what sets BABA apart from a recorder: the same person gets the same identity when they return — an hour later, tomorrow, in different clothes. It works through **appearance vectors** (embeddings): a numeric fingerprint that is close for the same person and far for others.
+BABA compares each face with the reference photos you enrolled. It assigns a name only when the face is large and clear enough and the match is distinct from other enrolled people.
 
-## Face and body — two signals
+## Face and body
 
-- **Face** is the strong signal. When BABA sees a face clearly enough, it decides: it links tracks across sessions and names the person.
-- **Body** is the weaker, complementary signal. It recognises the same person by their whole appearance (OSNet body re-ID) even when the face isn't visible — hooded, from behind, in the dark.
-
-The key rule: **the body alone must never reach a named identity.** Too many mistakes are possible (two people in a similar jacket). The body may name a person only when it attaches to a track a face has already confirmed — the *face-anchored body chain*. This recognises the same person on frames where their face isn't visible, without the risk of a similar appearance getting someone else's name.
+- **Face** samples need at least 60 pixels on the shorter side. A clear face in one part of a continuous visit can identify the whole visit.
+- **Body appearance** helps keep track of someone who turns away or sits down. Similar anonymous sightings can be grouped. Clothing and body shape alone cannot supply a name.
 
 ## Naming and reference photos
 
