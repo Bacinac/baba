@@ -88,7 +88,9 @@ class _Spot(Protocol):
 
 
 def match_spot[T: _Spot](
-    spots: list[T], class_name: str, bbox: tuple[float, float, float, float],
+    spots: list[T],
+    class_name: str,
+    bbox: tuple[float, float, float, float],
 ) -> T | None:
     """Learn a recurring person-shaped box separately from a nearby path.
 
@@ -108,8 +110,10 @@ def match_spot[T: _Spot](
                     continue
                 # A fragment can be narrower, never taller or wider than the
                 # original. A full-size walker must be free to create a spot.
-                if (bbox[2] - bbox[0] > spot.bbox[2] - spot.bbox[0]
-                        or bbox[3] - bbox[1] > spot.bbox[3] - spot.bbox[1]):
+                if (
+                    bbox[2] - bbox[0] > spot.bbox[2] - spot.bbox[0]
+                    or bbox[3] - bbox[1] > spot.bbox[3] - spot.bbox[1]
+                ):
                     continue
         elif spot_contains_foot(spot.bbox, bbox):
             overlap = 1.0

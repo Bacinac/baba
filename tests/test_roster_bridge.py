@@ -30,17 +30,35 @@ class FakePool:
         if "scene_regions" in sql:
             assert "place" in sql, "the roster must select the region's place"
             return [
-                {"id": REGION, "camera_id": CAM, "name": "P4",
-                 "states": ["empty", "present", "blinded"], "place": "P4"},
-                {"id": GATE, "camera_id": CAM, "name": "Ulazna vrata",
-                 "states": ["open", "closed"], "place": None},
+                {
+                    "id": REGION,
+                    "camera_id": CAM,
+                    "name": "P4",
+                    "states": ["empty", "present", "blinded"],
+                    "place": "P4",
+                },
+                {
+                    "id": GATE,
+                    "camera_id": CAM,
+                    "name": "Ulazna vrata",
+                    "states": ["open", "closed"],
+                    "place": None,
+                },
             ]
-        return [{
-            "camera_id": CAM, "camera_slug": "west", "camera_name": "West",
-            "camera_enabled": True, "camera_doorbell": False,
-            "zone_id": None, "zone_name": None, "zone_kind": None,
-            "zone_enabled": None, "rules": None,
-        }]
+        return [
+            {
+                "camera_id": CAM,
+                "camera_slug": "west",
+                "camera_name": "West",
+                "camera_enabled": True,
+                "camera_doorbell": False,
+                "zone_id": None,
+                "zone_name": None,
+                "zone_kind": None,
+                "zone_enabled": None,
+                "rules": None,
+            }
+        ]
 
 
 def _scenes():

@@ -7,12 +7,15 @@
 -- is gone (retention) keeps NULL and is never matched on.
 ALTER TABLE tracks_all ADD COLUMN IF NOT EXISTS face_embedding_model text;
 
-CREATE OR REPLACE VIEW tracks AS SELECT * FROM tracks_all WHERE suppressed_reason IS NULL;
+-- Created again because the server fixed the view's columns when it was first made.
+CREATE OR REPLACE VIEW tracks AS SELECT * FROM tracks_all -- noqa: AM04
+WHERE suppressed_reason IS NULL;
 
 UPDATE tracks_all t
-   SET face_embedding_model = s.face_embedding_model
-  FROM track_embedding_samples s
- WHERE s.track_id = t.id
-   AND t.face_embedding IS NOT NULL
-   AND t.face_embedding_model IS NULL
-   AND s.face_embedding = t.face_embedding;
+SET face_embedding_model = s.face_embedding_model
+FROM track_embedding_samples AS s
+WHERE
+    s.track_id = t.id
+    AND t.face_embedding IS NOT NULL
+    AND t.face_embedding_model IS NULL
+    AND s.face_embedding = t.face_embedding;

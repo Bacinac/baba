@@ -7,4 +7,5 @@
 -- track_finalized that does not know about the flag: a notification rule on
 -- track_finalized with no class filter fires for a static car nobody is shown,
 -- and the analytics breakdown counts it as a visit.
-DELETE FROM events WHERE kind = 'track_finalized' AND payload ? 'suppressed';
+DELETE FROM events
+WHERE kind = 'track_finalized' AND payload ? 'suppressed';

@@ -62,17 +62,17 @@ class GlobalRule(BaseModel):
     enabled: bool
     # Minimum bbox size as % of the frame (max of w/frame_w, h/frame_h).
     # 0 = no size floor.
-    min_box_pct: float = Field(0.0, ge=0.0, le=100.0)
+    min_box_pct: float = Field(default=0.0, ge=0.0, le=100.0)
     # Maximum bbox size as % of the frame (min of w/frame_w, h/frame_h).
     # 0 = no ceiling.
-    max_box_pct: float = Field(0.0, ge=0.0, le=100.0)
+    max_box_pct: float = Field(default=0.0, ge=0.0, le=100.0)
 
 
 class GlobalRuleIn(BaseModel):
     min_confidence: float = Field(..., ge=0.0, le=1.0)
     enabled: bool = True
-    min_box_pct: float = Field(0.0, ge=0.0, le=100.0)
-    max_box_pct: float = Field(0.0, ge=0.0, le=100.0)
+    min_box_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    max_box_pct: float = Field(default=0.0, ge=0.0, le=100.0)
 
 
 class EffectiveRule(BaseModel):
@@ -99,17 +99,17 @@ class CameraRule(BaseModel):
 
     camera_id: UUID
     class_name: str
-    min_confidence: float | None = Field(None, ge=0.0, le=1.0)
+    min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     enabled: bool | None = None
-    min_box_pct: float | None = Field(None, ge=0.0, le=100.0)
-    max_box_pct: float | None = Field(None, ge=0.0, le=100.0)
+    min_box_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    max_box_pct: float | None = Field(default=None, ge=0.0, le=100.0)
 
 
 class CameraRuleIn(BaseModel):
-    min_confidence: float | None = Field(None, ge=0.0, le=1.0)
+    min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     enabled: bool | None = None
-    min_box_pct: float | None = Field(None, ge=0.0, le=100.0)
-    max_box_pct: float | None = Field(None, ge=0.0, le=100.0)
+    min_box_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    max_box_pct: float | None = Field(default=None, ge=0.0, le=100.0)
 
 
 # --- COCO class catalogue ---------------------------------------------------
@@ -135,6 +135,7 @@ _GROUPS = {
         "giraffe",
     ],
 }
+
 
 def _group_for(name: str) -> str:
     for group, members in _GROUPS.items():
@@ -283,12 +284,8 @@ async def list_camera_rules(
                 float(r["min_confidence"]) if r["min_confidence"] is not None else None
             ),
             enabled=r["enabled"],
-            min_box_pct=(
-                float(r["min_box_pct"]) if r["min_box_pct"] is not None else None
-            ),
-            max_box_pct=(
-                float(r["max_box_pct"]) if r["max_box_pct"] is not None else None
-            ),
+            min_box_pct=(float(r["min_box_pct"]) if r["min_box_pct"] is not None else None),
+            max_box_pct=(float(r["max_box_pct"]) if r["max_box_pct"] is not None else None),
         )
         for r in rows
     ]
@@ -421,12 +418,8 @@ async def upsert_camera_rule(
             float(row["min_confidence"]) if row["min_confidence"] is not None else None
         ),
         enabled=row["enabled"],
-        min_box_pct=(
-            float(row["min_box_pct"]) if row["min_box_pct"] is not None else None
-        ),
-        max_box_pct=(
-            float(row["max_box_pct"]) if row["max_box_pct"] is not None else None
-        ),
+        min_box_pct=(float(row["min_box_pct"]) if row["min_box_pct"] is not None else None),
+        max_box_pct=(float(row["max_box_pct"]) if row["max_box_pct"] is not None else None),
     )
 
 

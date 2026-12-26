@@ -1,0 +1,19 @@
+{
+  "config": {
+    // Prose is one paragraph to a line; its width belongs to the reader's window.
+    "MD013": false,
+    // A centred picture and a folded section exist on GitHub only as HTML.
+    "MD033": { "allowed_elements": ["p", "img", "details", "summary"] }
+  },
+  "globs": ["**/*.md"],
+  "gitignore": true,
+  "ignores": [
+    // The repository's own store, which a working tree carries beside its content.
+    ".git/**",
+    // Each submodule is its own repository with its own gate.
+    "web/src/lib/kit/**",
+    "core/src/home_core/**",
+    // The licence is its author's text, copied verbatim.
+    "LICENSE.md"
+  ]
+}

@@ -135,7 +135,7 @@ export interface TestConnectionResult {
 export interface DiscoveredCamera {
   ip: string;
   open_ports: number[];
-  signals: string[];   // e.g. ["rtsp:554", "onvif:80"]
+  signals: string[]; // e.g. ["rtsp:554", "onvif:80"]
 }
 
 export interface DiscoverResult {
@@ -195,7 +195,7 @@ export interface ProbeResult {
 export interface BabaEvent {
   id: string;
   kind: string;
-  at: string;  // ISO timestamp
+  at: string; // ISO timestamp
   payload: Record<string, unknown>;
   camera: { id: string; slug: string; name: string };
   track: {
@@ -217,8 +217,8 @@ export interface BabaEvent {
 export interface RecordingRef {
   id: string;
   seek_seconds: number;
-  start_at: string;  // ISO — visit start (absolute)
-  end_at: string;    // ISO — visit end (absolute)
+  start_at: string; // ISO — visit start (absolute)
+  end_at: string; // ISO — visit end (absolute)
 }
 
 /** A track the pipeline followed and a filter kept out of the feed. Carries no
@@ -289,7 +289,6 @@ export interface SightingsFilter {
 
 /** Build a fully-qualified URL for a thumbnail relative path returned by the API. */
 
-
 /** One recording coverage run as returned by GET /recordings/coverage. Server
  * orders by started_at DESC. `ended_at` and `size_bytes` are null while the
  * segment is still being written by ffmpeg. */
@@ -297,7 +296,7 @@ export interface SightingsFilter {
 export interface Recording {
   id: string;
   camera: { id: string; slug: string; name: string };
-  started_at: string;     // ISO
+  started_at: string; // ISO
   ended_at: string | null;
   duration_s: number | null;
   size_bytes: number | null;
@@ -359,9 +358,7 @@ export interface IdentityLabelSummary {
   /** Vocabulary-bound, NOT a tag: automations key on this, and free-text tags
    *  had already drifted (one identity carried both `obitelj` and `family`,
    *  another only `obitelj`, so filtering "family" silently missed it). */
-  affiliation:
-    | "family" | "friend" | "neighbour" | "guest"
-    | "delivery" | "service" | "official" | "unknown" | string;
+  affiliation: string;
   /** Orthogonal to affiliation, not a value of it: Nika is family but no
    *  longer lives here; a lodger is resident without being family. */
   resident: boolean;
@@ -377,7 +374,7 @@ export interface IdentityLabelSummary {
   /** 'manual' = operator-typed, 'ai' = AI draft not yet reviewed,
    *  'ai_reviewed' = AI draft the operator has since edited.
    *  The gallery shows a "draft" affordance for 'ai' only. */
-  source: "manual" | "ai" | "ai_reviewed" | string;
+  source: string;
   has_reference_embedding: boolean;
 }
 
@@ -624,7 +621,7 @@ export interface IdentityAiSuggestion {
   tags?: string[];
   description?: string;
   plate?: string | null;
-  confidence?: "low" | "medium" | "high" | string;
+  confidence?: string;
 }
 
 export type IdentityAiDescribeResult =
@@ -670,7 +667,6 @@ export interface IdentitiesFilter {
   /** true (default in UI) → hide identities with no thumbnail / crop. */
   has_image?: boolean;
 }
-
 
 /** Frontend mirror of `BABA_EVENT_REID_COSINE_THRESHOLD`. Anything
  *  below this distance was already auto-merged at finalize, so a
@@ -781,7 +777,7 @@ export interface ZoneObservationPayload {
   zone_id: string;
   zone_name: string;
   zone_kind: string;
-  current_rules: unknown | null;
+  current_rules: unknown;
   class_stats: Record<string, ZoneClassStatsPayload>;
 }
 
@@ -845,14 +841,7 @@ export interface ClassifyPolygonResult {
  *  services/tracker zone_masks.py). The rest are labels the event-manager
  *  reads for motion gating and display. */
 export type ZoneKind =
-  | "entry"
-  | "exit"
-  | "restricted"
-  | "parking"
-  | "no_go"
-  | "interest"
-  | "generic"
-  | "ignore";
+  "entry" | "exit" | "restricted" | "parking" | "no_go" | "interest" | "generic" | "ignore";
 
 /** Per-class refinement inside a zone — matches db/migrations/034
  *  zones.rules.enabled_classes.<class_name>.  All four fields optional;
@@ -876,7 +865,7 @@ export interface Zone {
   id: string;
   camera_id: string;
   name: string;
-  kind: ZoneKind | string;
+  kind: string;
   polygon: [number, number][];
   color: string;
   enabled: boolean;
@@ -908,7 +897,7 @@ export interface ZonePatch {
 export interface DetectionClass {
   class_id: number;
   name: string;
-  group: "person" | "vehicle" | "animal" | "other" | string;
+  group: string;
 }
 
 export interface GlobalDetectionRule {
@@ -1198,13 +1187,13 @@ export interface StorageUsage {
 // file, patch = commit count, pinned by short SHA + branch + commit date.
 export interface VersionInfo {
   product: "baba";
-  version: string;              // "0.1.68"
-  base: string;                 // "0.1"
-  count: number;                // commit count
-  sha: string;                  // short commit hash
+  version: string; // "0.1.68"
+  base: string; // "0.1"
+  count: number; // commit count
+  sha: string; // short commit hash
   branch: string;
-  committed_at: string | null;  // ISO-8601
-  dirty: boolean;               // uncommitted changes at stamp time
+  committed_at: string | null; // ISO-8601
+  dirty: boolean; // uncommitted changes at stamp time
 }
 
 export interface SystemInfo {

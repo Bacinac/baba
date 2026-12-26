@@ -21,21 +21,24 @@ ALTER TABLE cameras ALTER COLUMN park_seconds DROP DEFAULT;
 ALTER TABLE cameras ADD COLUMN IF NOT EXISTS lost_seconds integer;
 ALTER TABLE cameras ADD COLUMN IF NOT EXISTS reid_lost_seconds integer;
 ALTER TABLE cameras ADD CONSTRAINT cameras_lost_seconds_range
-    CHECK (lost_seconds IS NULL OR (lost_seconds >= 1 AND lost_seconds <= 300));
+CHECK (lost_seconds IS NULL OR (lost_seconds >= 1 AND lost_seconds <= 300));
 ALTER TABLE cameras ADD CONSTRAINT cameras_reid_lost_seconds_range
-    CHECK (reid_lost_seconds IS NULL OR (reid_lost_seconds >= 0 AND reid_lost_seconds <= 900));
+CHECK (reid_lost_seconds IS NULL OR (reid_lost_seconds >= 0 AND reid_lost_seconds <= 900));
 
 -- Rows still carrying the historical schema defaults were never deliberate
 -- per-camera choices — fold them into the global layer. Values an operator
 -- actually tuned (anything else) survive as explicit overrides.
 -- NOTE: stillness_ratio is `real` — an exact `= 0.08` comparison silently
 -- misses (float4 0.08 is 0.0799999982…), so compare with a tolerance.
-UPDATE cameras SET stillness_ratio = NULL WHERE abs(stillness_ratio - 0.08) < 1e-6;
-UPDATE cameras SET park_seconds = NULL WHERE park_seconds = 60;
+UPDATE cameras SET stillness_ratio = NULL
+WHERE abs(stillness_ratio - 0.08) < 1e-6;
+UPDATE cameras SET park_seconds = NULL
+WHERE park_seconds = 60;
 
 INSERT INTO app_settings (key, value)
 VALUES (
     'tracking_defaults',
-    '{"stillness_ratio": 0.08, "park_seconds": 60, "lost_seconds": 30, "reid_lost_seconds": 120}'::jsonb
+    '{"stillness_ratio": 0.08, "park_seconds": 60, '
+    '"lost_seconds": 30, "reid_lost_seconds": 120}'::jsonb
 )
 ON CONFLICT (key) DO NOTHING;

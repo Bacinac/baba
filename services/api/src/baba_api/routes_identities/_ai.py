@@ -82,8 +82,7 @@ def _parse_describe_response(raw: str) -> dict[str, Any] | None:
         first_nl = text.find("\n")
         if first_nl != -1:
             text = text[first_nl + 1 :]
-        if text.endswith("```"):
-            text = text[:-3]
+        text = text.removesuffix("```")
         text = text.strip()
     # Find the first '{' .. last '}' window. Cheap and robust against
     # leading "Here's the JSON:" prefixes.

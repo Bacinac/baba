@@ -15,16 +15,16 @@
 -- sees on a top-down camera view.
 
 CREATE TABLE IF NOT EXISTS heatmap_daily (
-    camera_id   uuid         NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
-    day         date         NOT NULL,
-    grid_w      smallint     NOT NULL,
-    grid_h      smallint     NOT NULL,
+    camera_id uuid NOT NULL REFERENCES cameras (id) ON DELETE CASCADE,
+    day date NOT NULL,
+    grid_w smallint NOT NULL,
+    grid_h smallint NOT NULL,
     -- Length = grid_w * grid_h. Indexed row-major (y * grid_w + x).
     -- int[] not bytea so SUM/aggregations over a date range are
     -- idiomatic SQL; the few extra bytes per cell over a packed int16
     -- representation are immaterial at v1 scale.
-    cells       int[]        NOT NULL,
-    updated_at  timestamptz  NOT NULL DEFAULT now(),
+    cells int[] NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (camera_id, day)
 );
 
@@ -32,4 +32,4 @@ CREATE TABLE IF NOT EXISTS heatmap_daily (
 -- (camera_id, day desc) is exactly that index. Postgres uses the PK
 -- already, but spelling it out as DESC saves a backward scan.
 CREATE INDEX IF NOT EXISTS heatmap_daily_camera_day_idx
-    ON heatmap_daily (camera_id, day DESC);
+ON heatmap_daily (camera_id, day DESC);

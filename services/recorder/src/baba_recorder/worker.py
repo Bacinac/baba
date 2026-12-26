@@ -245,11 +245,13 @@ class CameraRecorder:
         codec = fields[0].strip().lower() if fields else None
         try:
             self._probed_size = (int(fields[1]), int(fields[2]))
-        except (IndexError, ValueError):
+        except IndexError, ValueError:
             self._probed_size = None
         if codec:
             log.info(
-                "recorder %s: probed codec=%s size=%s", self._spec.slug, codec,
+                "recorder %s: probed codec=%s size=%s",
+                self._spec.slug,
+                codec,
                 "x".join(map(str, self._probed_size)) if self._probed_size else "?",
             )
             self._probed_codec = codec
@@ -258,7 +260,7 @@ class CameraRecorder:
     async def _note_size(self) -> None:
         """Write down the picture this camera's stream carries; the plate
         reader maps its zones onto recordings by it."""
-        if self._probed_size is None or self._pool is None:
+        if self._probed_size is None:
             return
         width, height = self._probed_size
         await self._pool.execute(
@@ -267,7 +269,9 @@ class CameraRecorder:
              WHERE id = $1::uuid
                AND (stream_width IS DISTINCT FROM $2 OR stream_height IS DISTINCT FROM $3)
             """,
-            self._spec.id, width, height,
+            self._spec.id,
+            width,
+            height,
         )
 
     async def _record_session(self, out_dir: Path) -> None:
@@ -362,10 +366,10 @@ class CameraRecorder:
         stderr_fwd = spawn(self._forward_stderr(proc), name=f"stderr-{self._spec.slug}", log=log)
         ends = spawn(self._read_packet_ends(proc), name=f"ends-{self._spec.slug}", log=log)
 
+        # Wait for either ffmpeg to exit or stop to be requested.
+        wait_proc = spawn(proc.wait(), name=f"ffmpeg-exit-{self._spec.slug}", log=log)
+        wait_stop = spawn(self._stop.wait(), name=f"stop-{self._spec.slug}", log=log)
         try:
-            # Wait for either ffmpeg to exit or stop to be requested.
-            wait_proc = spawn(proc.wait(), name=f"ffmpeg-exit-{self._spec.slug}", log=log)
-            wait_stop = spawn(self._stop.wait(), name=f"stop-{self._spec.slug}", log=log)
             done, _ = await asyncio.wait(
                 {wait_proc, wait_stop}, return_when=asyncio.FIRST_COMPLETED
             )
@@ -407,8 +411,10 @@ class CameraRecorder:
                 # With -copyts the first CSV start is zero, but every end is
                 # absolute, even when the file closes after an RTSP timeout.
                 name, _, end = line.decode().strip().rsplit(",", 2)
-                self._packet_end[os.path.basename(name)] = datetime.fromtimestamp(float(end), tz=UTC)
-            except (ValueError, OverflowError, OSError):
+                self._packet_end[os.path.basename(name)] = datetime.fromtimestamp(
+                    float(end), tz=UTC
+                )
+            except ValueError, OverflowError, OSError:
                 log.exception("invalid segment end for %s: %r", self._spec.slug, line)
 
     async def _discard_failed_tail(self, out_dir: Path) -> None:
@@ -424,9 +430,16 @@ class CameraRecorder:
         _mtime, size = stats[names[-1]]
         if size:
             proc = await asyncio.create_subprocess_exec(
-                "ffprobe", "-v", "error", "-show_entries", "format=duration",
-                "-of", "csv=p=0", str(path),
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "csv=p=0",
+                str(path),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
             )
             try:
                 _stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
@@ -438,9 +451,13 @@ class CameraRecorder:
             if proc.returncode == 0:
                 return
             diagnostic = stderr.decode(errors="replace").strip()
-            if not any(reason in diagnostic for reason in (
-                "moov atom not found", "Invalid data found when processing input",
-            )):
+            if not any(
+                reason in diagnostic
+                for reason in (
+                    "moov atom not found",
+                    "Invalid data found when processing input",
+                )
+            ):
                 raise RuntimeError(f"failed recording tail validation failed: {diagnostic}")
         await asyncio.to_thread(path.unlink, missing_ok=True)
         rel = MediaLayout.rel_camera_segments(self._spec.slug) + path.name
@@ -490,7 +507,9 @@ class CameraRecorder:
             log.error(
                 "recorder %s: segment %s reported a first packet at pts %d, which is not "
                 "the wall clock; it is indexed by its file name",
-                self._spec.slug, path, pts,
+                self._spec.slug,
+                path,
+                pts,
             )
             return
         self._first_frame_at[os.path.basename(path)] = datetime.fromtimestamp(arrived, tz=UTC)
@@ -515,7 +534,8 @@ class CameraRecorder:
             log.error(
                 "recorder %s: ffmpeg did not report when the first frame of %s arrived; "
                 "this session's segments are indexed by file name, up to a second off",
-                self._spec.slug, name,
+                self._spec.slug,
+                name,
             )
         return False
 
@@ -557,7 +577,11 @@ class CameraRecorder:
         return {r["path"] for r in rows}
 
     async def _pass_indices(
-        self, names: list[str], rel_dir: str, *, also_close_pending: bool,
+        self,
+        names: list[str],
+        rel_dir: str,
+        *,
+        also_close_pending: bool,
     ) -> list[int]:
         """Which of `names` one index pass reads: see _index_once."""
         last_idx = len(names) - 1
@@ -646,8 +670,14 @@ class CameraRecorder:
         if paths:
             try:
                 await self._pool.execute(
-                    _UPSERT_SEGMENTS, self._spec.id, started_ats, ended_ats, durations,
-                    paths, sizes, self._probed_codec,
+                    _UPSERT_SEGMENTS,
+                    self._spec.id,
+                    started_ats,
+                    ended_ats,
+                    durations,
+                    paths,
+                    sizes,
+                    self._probed_codec,
                 )
             except asyncpg.exceptions.ForeignKeyViolationError:
                 log.debug(

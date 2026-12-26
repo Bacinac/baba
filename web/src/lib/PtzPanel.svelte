@@ -35,7 +35,7 @@
       const got = await api.getPtz(id);
       if (id !== cameraId) return;
       // The demo answers an unknown read with an empty list.
-      ptz = got && !Array.isArray(got) && (got.pan_tilt || got.zoom) ? got : null;
+      ptz = !Array.isArray(got) && (got.pan_tilt || got.zoom) ? got : null;
       failure = null;
     } catch (e) {
       if (id !== cameraId) return;
@@ -124,10 +124,16 @@
   <span
     role="presentation"
     class="inline-flex touch-none select-none"
-    onpointerdown={(e) => e.button === 0 && press(move)}
-    onkeydown={(e) => keydown(e, move)}
+    onpointerdown={(e) => {
+      if (e.button === 0) press(move);
+    }}
+    onkeydown={(e) => {
+      keydown(e, move);
+    }}
     onkeyup={keyup}
-    oncontextmenu={(e) => e.preventDefault()}
+    oncontextmenu={(e) => {
+      e.preventDefault();
+    }}
   >
     <Button square {label} title={label} disabled={busy}>
       <span class="inline-flex {turn}"><Icon name={icon} size={18} /></span>

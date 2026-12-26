@@ -323,10 +323,9 @@ class PhantomSpots:
         # that was no longer in the list.
         cam.spots.sort(key=lambda s: s.births, reverse=True)
         dropped = [s for s in cam.spots[_MAX_SPOTS_PER_CAMERA:] if s is not keep]
-        cam.spots = (
-            cam.spots[:_MAX_SPOTS_PER_CAMERA]
-            + [s for s in cam.spots[_MAX_SPOTS_PER_CAMERA:] if s is keep]
-        )
+        cam.spots = cam.spots[:_MAX_SPOTS_PER_CAMERA] + [
+            s for s in cam.spots[_MAX_SPOTS_PER_CAMERA:] if s is keep
+        ]
         stale = {id(s) for s in dropped}
         for tid in [t for t, s in cam.born_at.items() if id(s) in stale]:
             del cam.born_at[tid]
@@ -347,7 +346,7 @@ class PhantomSpots:
                 "SELECT id, camera_id, class_name, bbox, births, movers, "
                 "first_birth_at, last_birth_at FROM track_birth_spots"
             )
-        except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
+        except asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError:
             # Cold-start ordering: the tracker can come up before the api has
             # applied migration 062. Nothing is suppressed until it has.
             log.warning(
@@ -371,7 +370,7 @@ class PhantomSpots:
                 Spot(
                     id=r["id"],
                     class_name=r["class_name"],
-                    bbox=bbox,  # type: ignore[arg-type]
+                    bbox=bbox,
                     births=int(r["births"]),
                     movers=int(r["movers"]),
                     first_birth_s=r["first_birth_at"].timestamp(),
@@ -417,15 +416,14 @@ class PhantomSpots:
                 if self._enabled:
                     total, _ = self.stats()
                     log.info(
-                        "phantom spots: table is present now — suppression ON "
-                        "(%d spots loaded)",
+                        "phantom spots: table is present now — suppression ON (%d spots loaded)",
                         total,
                     )
             except Exception:
                 log.exception("phantom spots reload failed")
             return
         try:
-                await self._flush()
+            await self._flush()
         except Exception:
             log.exception("phantom spots flush failed")
 

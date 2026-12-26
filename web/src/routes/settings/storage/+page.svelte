@@ -1,6 +1,12 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { onDestroy, onMount } from "svelte";
-  import { api, type PurgeScope, type StorageUsage, type RecordingSettings } from "#lib/api/index.js";
+  import {
+    api,
+    type PurgeScope,
+    type StorageUsage,
+    type RecordingSettings,
+  } from "#lib/api/index.js";
   import { dialog, formatBytes, formatNumber, Button, Card, SaveButton } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { dt } from "#lib/datetime.svelte.js";
@@ -8,6 +14,9 @@
 
   let usage = $state<StorageUsage | null>(null);
   let rs = $state<RecordingSettings | null>(null);
+  function setMode(mode: RecordingSettings["mode"]): void {
+    if (rs) rs.mode = mode;
+  }
   let loading = $state(true);
   let error = $state<string | null>(null);
 
@@ -35,10 +44,7 @@
   async function load() {
     loading = true;
     try {
-      const [u, r] = await Promise.all([
-        api.getStorageUsage(),
-        api.getRecordingSettings(),
-      ]);
+      const [u, r] = await Promise.all([api.getStorageUsage(), api.getRecordingSettings()]);
       usage = u;
       rs = r;
       rsStored = JSON.stringify(policyOf(r));
@@ -142,44 +148,53 @@
   // covers thumbnails, identity crops, and anything else that lives
   // under /media but isn't a tracked recording segment — we render
   // it as a neutral "other" slice so the bar still adds up.
-  type Slice = { key: string; label: string; color: string; pct: number; bytes: number };
+  interface Slice {
+    key: string;
+    label: string;
+    color: string;
+    pct: number;
+    bytes: number;
+  }
   const bytesAccountedFor = $derived(
     usage ? usage.cameras.reduce((acc, c) => acc + c.bytes, 0) : 0,
   );
   const otherBytes = $derived(Math.max(0, mediaUsedBytes - bytesAccountedFor));
-  const usageColorWarn = $derived(mediaUsedPct >= 95 ? "#ef4444" : mediaUsedPct >= 80 ? "#f59e0b" : null);
-  const slices = $derived<Slice[]>(
-    usage && usage.media_total_bytes > 0
-      ? [
-          ...usage.cameras
-            .filter((c) => c.bytes > 0)
-            .map((c) => ({
-              key: c.camera_id,
-              label: c.name,
-              // Tint cameras red/amber once the overall volume is in
-              // the warning band so the operator's eye snaps to the
-              // bar at a glance — exact per-camera colors are still
-              // visible in the legend underneath.
-              color: usageColorWarn ?? c.color,
-              pct: (c.bytes / (usage?.media_total_bytes || 1)) * 100,
-              bytes: c.bytes,
-            })),
-          ...(otherBytes > 0
-            ? [{
-                key: "_other",
-                label: t("storage_legend_other"),
-                color: "#475569",  // slate-600, deliberately muted
-                pct: (otherBytes / usage.media_total_bytes) * 100,
-                bytes: otherBytes,
-              }]
-            : []),
-        ]
-      : [],
+  const usageColorWarn = $derived(
+    mediaUsedPct >= 95 ? "#ef4444" : mediaUsedPct >= 80 ? "#f59e0b" : null,
   );
+  const slices = $derived.by((): Slice[] => {
+    const total = usage?.media_total_bytes ?? 0;
+    if (!usage || total <= 0) return [];
+    return [
+      ...usage.cameras
+        .filter((c) => c.bytes > 0)
+        .map((c) => ({
+          key: c.camera_id,
+          label: c.name,
+          // Tint cameras red/amber once the overall volume is in
+          // the warning band so the operator's eye snaps to the
+          // bar at a glance — exact per-camera colors are still
+          // visible in the legend underneath.
+          color: usageColorWarn ?? c.color,
+          pct: (c.bytes / total) * 100,
+          bytes: c.bytes,
+        })),
+      ...(otherBytes > 0
+        ? [
+            {
+              key: "_other",
+              label: t("storage_legend_other"),
+              color: "#475569", // slate-600, deliberately muted
+              pct: (otherBytes / total) * 100,
+              bytes: otherBytes,
+            },
+          ]
+        : []),
+    ];
+  });
 </script>
 
 <div class="space-y-6">
-
   {#if loading}
     <p class="text-m text-baba-text-muted">{t("storage_loading")}</p>
   {:else if error}
@@ -190,9 +205,12 @@
       {#snippet actions()}
         {#if usage}
           <span class="text-right text-s text-baba-text-muted">
-            {formatBytes(mediaUsedBytes)} {t("storage_media_used")} ·
-            {formatBytes(usage.media_free_bytes)} {t("storage_media_free")} ·
-            {formatBytes(usage.media_total_bytes)} {t("storage_media_total")}
+            {formatBytes(mediaUsedBytes)}
+            {t("storage_media_used")} ·
+            {formatBytes(usage.media_free_bytes)}
+            {t("storage_media_free")} ·
+            {formatBytes(usage.media_total_bytes)}
+            {t("storage_media_total")}
           </span>
         {/if}
       {/snippet}
@@ -202,7 +220,9 @@
           <div
             class="h-full transition-all"
             style="width: {s.pct}%; background-color: {s.color};"
-            title="{s.label} · {formatBytes(s.bytes)} ({formatNumber(s.pct, { maximumFractionDigits: 1 })}%)"
+            title="{s.label} · {formatBytes(s.bytes)} ({formatNumber(s.pct, {
+              maximumFractionDigits: 1,
+            })}%)"
           ></div>
         {/each}
       </div>
@@ -233,9 +253,12 @@
         {#snippet actions()}
           {#if rs?.disk_fast}
             <span class="text-right text-s text-baba-text-muted">
-              {formatBytes(rs.disk_fast.used_bytes)} {t("storage_media_used")} ·
-              {formatBytes(rs.disk_fast.free_bytes)} {t("storage_media_free")} ·
-              {formatBytes(rs.disk_fast.total_bytes)} {t("storage_media_total")}
+              {formatBytes(rs.disk_fast.used_bytes)}
+              {t("storage_media_used")} ·
+              {formatBytes(rs.disk_fast.free_bytes)}
+              {t("storage_media_free")} ·
+              {formatBytes(rs.disk_fast.total_bytes)}
+              {t("storage_media_total")}
             </span>
           {/if}
         {/snippet}
@@ -263,10 +286,19 @@
           {#each [["continuous", "rec_mode_continuous", "rec_mode_continuous_desc"], ["activity", "rec_mode_activity", "rec_mode_activity_desc"]] as [val, label, desc] (val)}
             <button
               type="button"
-              onclick={() => (rs!.mode = val as RecordingSettings["mode"])}
-              class="flex w-full items-start gap-3 rounded-lg border p-3 text-left {rs.mode === val ? 'border-baba-accent bg-baba-panel-2' : 'border-baba-border hover:bg-baba-panel-2'}"
+              onclick={() => {
+                setMode(val as RecordingSettings["mode"]);
+              }}
+              class="flex w-full items-start gap-3 rounded-lg border p-3 text-left {rs.mode === val
+                ? 'border-baba-accent bg-baba-panel-2'
+                : 'border-baba-border hover:bg-baba-panel-2'}"
             >
-              <span class="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border {rs.mode === val ? 'border-baba-accent' : 'border-baba-text-faint'}">
+              <span
+                class="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border {rs.mode ===
+                val
+                  ? 'border-baba-accent'
+                  : 'border-baba-text-faint'}"
+              >
                 {#if rs.mode === val}<span class="h-2 w-2 rounded-full bg-baba-accent"></span>{/if}
               </span>
               <span class="min-w-0">
@@ -282,8 +314,13 @@
             <div class="text-m">{t("rec_retention")}</div>
             <div class="text-s text-baba-text-faint">{t("rec_retention_desc")}</div>
           </div>
-          <input type="number" min="1" max="365" bind:value={rs.retention_days}
-            class="w-24 rounded border border-baba-border bg-baba-bg px-2 py-1 text-right text-m" />
+          <input
+            type="number"
+            min="1"
+            max="365"
+            bind:value={rs.retention_days}
+            class="w-24 rounded border border-baba-border bg-baba-bg px-2 py-1 text-right text-m"
+          />
         </div>
 
         {#if rs.mode === "activity"}
@@ -292,8 +329,13 @@
               <div class="text-m">{t("rec_activity_buffer")}</div>
               <div class="text-s text-baba-text-faint">{t("rec_activity_buffer_desc")}</div>
             </div>
-            <input type="number" min="0" max="60" bind:value={rs.activity_buffer_minutes}
-              class="w-24 rounded border border-baba-border bg-baba-bg px-2 py-1 text-right text-m" />
+            <input
+              type="number"
+              min="0"
+              max="60"
+              bind:value={rs.activity_buffer_minutes}
+              class="w-24 rounded border border-baba-border bg-baba-bg px-2 py-1 text-right text-m"
+            />
           </div>
         {/if}
 
@@ -301,13 +343,23 @@
           <div class="text-s text-baba-text-faint">{t("rec_disk_desc")}</div>
           <div class="mt-2 flex items-center justify-between gap-4">
             <div class="text-m">{t("rec_disk_high")}</div>
-            <input type="number" min="50" max="99" bind:value={rs.disk_high_water_pct}
-              class="w-24 rounded border border-baba-border bg-baba-bg px-2 py-1 text-right text-m" />
+            <input
+              type="number"
+              min="50"
+              max="99"
+              bind:value={rs.disk_high_water_pct}
+              class="w-24 rounded border border-baba-border bg-baba-bg px-2 py-1 text-right text-m"
+            />
           </div>
           <div class="mt-2 flex items-center justify-between gap-4">
             <div class="text-m">{t("rec_disk_low")}</div>
-            <input type="number" min="40" max="98" bind:value={rs.disk_low_water_pct}
-              class="w-24 rounded border border-baba-border bg-baba-bg px-2 py-1 text-right text-m" />
+            <input
+              type="number"
+              min="40"
+              max="98"
+              bind:value={rs.disk_low_water_pct}
+              class="w-24 rounded border border-baba-border bg-baba-bg px-2 py-1 text-right text-m"
+            />
           </div>
         </div>
 
@@ -349,7 +401,10 @@
                         style="background-color: {cam.color}"
                         aria-hidden="true"
                       ></span>
-                      <a href={`/settings/cameras/${cam.camera_id}`} class="tap hover:underline">
+                      <a
+                        href={resolve("/settings/cameras/[id]", { id: cam.camera_id })}
+                        class="tap hover:underline"
+                      >
                         {cam.name}
                       </a>
                       <span class="text-s text-baba-text-faint">{cam.slug}</span>
@@ -378,12 +433,20 @@
       <section class="rounded-lg border border-red-700/40 bg-red-500/5 p-4">
         <h3 class="text-m font-medium text-red-400">{t("storage_danger_title")}</h3>
         <p class="mt-1 text-s text-baba-text-muted">{t("storage_danger_desc")}</p>
-        <div class="mt-3"><Button tone="danger" onclick={() => purgeAll("recordings")} disabled={purging}>{purging ? t("storage_purge_running") : t("storage_purge_btn")}</Button></div>
+        <div class="mt-3">
+          <Button tone="danger" onclick={() => purgeAll("recordings")} disabled={purging}>
+            {purging ? t("storage_purge_running") : t("storage_purge_btn")}
+          </Button>
+        </div>
 
         <p class="mt-5 border-t border-red-700/40 pt-4 text-s text-baba-text-muted">
           {t("storage_reset_desc")}
         </p>
-        <div class="mt-3"><Button tone="danger" onclick={() => purgeAll("record")} disabled={purging}>{purging ? t("storage_purge_running") : t("storage_reset_btn")}</Button></div>
+        <div class="mt-3">
+          <Button tone="danger" onclick={() => purgeAll("record")} disabled={purging}>
+            {purging ? t("storage_purge_running") : t("storage_reset_btn")}
+          </Button>
+        </div>
       </section>
     {/if}
   {/if}

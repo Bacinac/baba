@@ -52,9 +52,16 @@ class DetectionsMessage(msgspec.Struct, frozen=True):
 
 
 PALETTE = [
-    (255, 56, 56), (255, 159, 56), (255, 213, 56), (171, 255, 56),
-    (56, 255, 122), (56, 255, 232), (56, 173, 255), (88, 56, 255),
-    (197, 56, 255), (255, 56, 191),
+    (255, 56, 56),
+    (255, 159, 56),
+    (255, 213, 56),
+    (171, 255, 56),
+    (56, 255, 122),
+    (56, 255, 232),
+    (56, 173, 255),
+    (88, 56, 255),
+    (197, 56, 255),
+    (255, 56, 191),
 ]
 
 
@@ -70,8 +77,14 @@ def draw(image_rgb: np.ndarray, dets: list[DetectionWire], conf: float) -> np.nd
         (tw, th), bl = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.8, 2)
         cv2.rectangle(bgr, (x1, y1 - th - bl - 4), (x1 + tw + 4, y1), color, -1)
         cv2.putText(
-            bgr, label, (x1 + 2, y1 - bl - 2),
-            cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 2, cv2.LINE_AA,
+            bgr,
+            label,
+            (x1 + 2, y1 - bl - 2),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.8,
+            (0, 0, 0),
+            2,
+            cv2.LINE_AA,
         )
     return bgr
 
@@ -130,7 +143,10 @@ async def main_async(args: argparse.Namespace) -> int:
     )
     log.info(
         "matched seq=%d  frame=%dx%d  detections=%d",
-        frame.sequence, frame.width, frame.height, len(dets.detections),
+        frame.sequence,
+        frame.width,
+        frame.height,
+        len(dets.detections),
     )
     annotated = draw(pixels, dets.detections, args.conf)
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -150,9 +166,7 @@ def main() -> None:
     parser.add_argument("--timeout", type=int, default=30)
     args = parser.parse_args()
 
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
-    )
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     sys.exit(asyncio.run(main_async(args)))
 
 

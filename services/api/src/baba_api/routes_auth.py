@@ -46,7 +46,11 @@ async def login(
         "FROM users WHERE username = $1",
         body.username,
     )
-    if not await verify_password(body.password, row["password_hash"] if row is not None else None):
+    # Verified even for an unknown username, so both failures take the same time.
+    verified = await verify_password(
+        body.password, row["password_hash"] if row is not None else None
+    )
+    if row is None or not verified:
         # Deliberately vague — don't reveal which of username/password was wrong.
         raise HTTPException(401, "invalid username or password")
 
@@ -58,9 +62,9 @@ async def login(
     if row["totp_enabled"] and row["totp_secret"]:
         if not body.totp_code:
             raise HTTPException(412, "2fa_required")
-        import pyotp
+        from pyotp.totp import TOTP
 
-        totp = pyotp.TOTP(row["totp_secret"])
+        totp = TOTP(row["totp_secret"])
         # valid_window=1 = accept the previous + next 30s window too,
         # which forgives clock drift up to ~30s on the user's device.
         passed = totp.verify(body.totp_code.strip(), valid_window=1)
@@ -123,14 +127,14 @@ _PREF_KEYS: frozenset[str] = frozenset(
 class PreferencesPatch(BaseModel):
     """Partial preferences update. Only listed keys ever get persisted."""
 
-    default_landing: str | None = Field(None, max_length=255)
+    default_landing: str | None = Field(default=None, max_length=255)
     time_format_24h: bool | None = None
-    timezone: str | None = Field(None, max_length=64)
+    timezone: str | None = Field(default=None, max_length=64)
     theme: Literal["light", "dark", "system"] | None = None
     locale: Literal["hr", "en"] | None = None
     # Viewing / playback prefs.
-    clip_preroll_s: int | None = Field(None, ge=0, le=30)  # lead-in before event
-    clip_postroll_s: int | None = Field(None, ge=0, le=30)  # tail after event
+    clip_preroll_s: int | None = Field(default=None, ge=0, le=30)  # lead-in before event
+    clip_postroll_s: int | None = Field(default=None, ge=0, le=30)  # tail after event
     clip_autoplay: bool | None = None  # autoplay clip on open
     activity_default_range: Literal["hour", "today", "yesterday", "7d", "all"] | None = None
 
@@ -160,7 +164,9 @@ async def change_password(
         user.id,
     )
     new_tv = int(new_tv_row["token_version"]) if new_tv_row else user.token_version + 1
-    token = encode_session_token(user.id, request.app.state.secret_key, token_version=new_tv, ttl=TOKEN_TTL)
+    token = encode_session_token(
+        user.id, request.app.state.secret_key, token_version=new_tv, ttl=TOKEN_TTL
+    )
     SESSION_COOKIE.set(response, token, request)
 
 
@@ -201,7 +207,7 @@ async def patch_preferences(
 
     fields = body.model_dump(exclude_unset=True)
     if not fields:
-        return await get_preferences(request, user)  # type: ignore[arg-type]
+        return await get_preferences(request, user)
     pool = request.app.state.pool
     # jsonb_strip_nulls drops keys whose new value was JSON null — that's our
     # "explicitly clear this key" affordance.
@@ -371,6 +377,7 @@ async def totp_setup(
     operator must disable + re-setup (preserves the "enabling 2FA was
     deliberate" audit trail)."""
     import pyotp
+    from pyotp.totp import TOTP
 
     pool = request.app.state.pool
     row = await pool.fetchrow(
@@ -389,7 +396,7 @@ async def totp_setup(
             secret,
             user.id,
         )
-    totp = pyotp.TOTP(secret)
+    totp = TOTP(secret)
     otpauth = totp.provisioning_uri(name=user.username, issuer_name=_totp_issuer())
     return TotpSetupResponse(secret=secret, otpauth_uri=otpauth)
 
@@ -406,10 +413,10 @@ async def totp_qr(
     machine is later shared."""
     import io
 
-    import pyotp
     import qrcode
     import qrcode.image.svg as qsvg
     from fastapi.responses import Response
+    from pyotp.totp import TOTP
 
     pool = request.app.state.pool
     row = await pool.fetchrow(
@@ -421,7 +428,7 @@ async def totp_qr(
     if row["totp_enabled"]:
         raise HTTPException(409, "2fa_already_enabled")
 
-    totp = pyotp.TOTP(row["totp_secret"])
+    totp = TOTP(row["totp_secret"])
     uri = totp.provisioning_uri(name=user.username, issuer_name=_totp_issuer())
 
     # SvgPathImage is the smallest of qrcode's SVG factories — one
@@ -447,7 +454,7 @@ async def totp_enable(
     operator should write down. The codes are the only out the
     operator has if they lose their authenticator — without them they
     need an admin to disable 2FA on their behalf."""
-    import pyotp
+    from pyotp.totp import TOTP
 
     pool = request.app.state.pool
     row = await pool.fetchrow(
@@ -458,7 +465,7 @@ async def totp_enable(
         raise HTTPException(404, "2fa_not_enrolling")
     if row["totp_enabled"]:
         raise HTTPException(409, "2fa_already_enabled")
-    totp = pyotp.TOTP(row["totp_secret"])
+    totp = TOTP(row["totp_secret"])
     if not totp.verify(body.code.strip(), valid_window=1):
         raise HTTPException(401, "invalid totp_code")
     await pool.execute(

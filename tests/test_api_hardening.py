@@ -39,7 +39,9 @@ def test_the_schema_and_its_viewers_are_not_served(app, path):
     assert TestClient(app).get(path).status_code == 404
 
 
-@pytest.mark.parametrize(("raw", "secure"), [("true", True), ("false", False), (" TRUE ", True), ("", None)])
+@pytest.mark.parametrize(
+    ("raw", "secure"), [("true", True), ("false", False), (" TRUE ", True), ("", None)]
+)
 def test_cookie_secure_is_read_one_way(monkeypatch, raw, secure):
     if raw:
         monkeypatch.setenv("BABA_COOKIE_SECURE", raw)
@@ -108,15 +110,18 @@ ADMIN = AuthUser(id=UUID(int=3), username="admin", role="admin")
 _ID = "00000000-0000-0000-0000-000000000001"
 
 
-@pytest.mark.parametrize(("budget", "path"), [
-    (rate_limit.INFERENCE, "/search/visual"),
-    (rate_limit.INFERENCE, f"/ai/segment-at-point/{_ID}"),
-    (rate_limit.PROVIDER, f"/ai/suggest-zones/{_ID}"),
-    (rate_limit.PROVIDER, f"/ai/classify-polygon/{_ID}"),
-    (rate_limit.PROVIDER, f"/ai/tune-zone-rules/{_ID}"),
-    (rate_limit.PROVIDER, f"/identities/{_ID}/ai-describe"),
-    (rate_limit.PROVIDER, f"/telemetry/incidents/{_ID}/analyze"),
-])
+@pytest.mark.parametrize(
+    ("budget", "path"),
+    [
+        (rate_limit.INFERENCE, "/search/visual"),
+        (rate_limit.INFERENCE, f"/ai/segment-at-point/{_ID}"),
+        (rate_limit.PROVIDER, f"/ai/suggest-zones/{_ID}"),
+        (rate_limit.PROVIDER, f"/ai/classify-polygon/{_ID}"),
+        (rate_limit.PROVIDER, f"/ai/tune-zone-rules/{_ID}"),
+        (rate_limit.PROVIDER, f"/identities/{_ID}/ai-describe"),
+        (rate_limit.PROVIDER, f"/telemetry/incidents/{_ID}/analyze"),
+    ],
+)
 def test_a_spent_budget_stops_the_route_before_its_work(app, budget, path):
     budget.clear()
     with pytest.raises(HTTPException):

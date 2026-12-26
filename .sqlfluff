@@ -1,0 +1,8 @@
+[sqlfluff]
+dialect = postgres
+# The width ruff and Prettier hold the code to.
+max_line_length = 100
+# RF04 allows no keyword as a name. The ones it finds here (name, source, version, role, path, key,
+# value) are words PostgreSQL does not reserve and already the columns of installed databases; a
+# reserved one fails where the gate applies the migrations to a real server.
+exclude_rules = RF04

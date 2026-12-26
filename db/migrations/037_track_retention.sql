@@ -22,20 +22,20 @@
 -- well-defined retention semantics for everything already in the DB.
 
 ALTER TABLE tracks
-  ADD COLUMN IF NOT EXISTS retain_until TIMESTAMPTZ;
+ADD COLUMN IF NOT EXISTS retain_until TIMESTAMPTZ;
 
 -- Conservative backfill: 30 days from each track's last sighting.
 -- Event-manager / reference-photo upserts will overwrite this with
 -- the proper tiered deadline on new writes; backfilled rows just get
 -- a sane default so the pruner has something to act on.
 UPDATE tracks
-   SET retain_until = ended_at + interval '30 days'
- WHERE retain_until IS NULL;
+SET retain_until = ended_at + INTERVAL '30 days'
+WHERE retain_until IS NULL;
 
 -- Pruner does `SELECT ... WHERE retain_until < now() LIMIT N` and
 -- needs the index to avoid scanning the whole table every 6 hours.
 -- Partial index keeps it small (skips NULLs — they shouldn't exist
 -- after this migration but the partial predicate is free insurance).
 CREATE INDEX IF NOT EXISTS tracks_retain_until_idx
-    ON tracks(retain_until)
-    WHERE retain_until IS NOT NULL;
+ON tracks (retain_until)
+WHERE retain_until IS NOT NULL;

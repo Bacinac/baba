@@ -91,13 +91,10 @@ def _remap_detections(
         if tid is None:
             out.append(d)  # unknown target class — leave the detection as-is
             continue
-        out.append(
-            Detection(
-                bbox=d.bbox, class_id=tid, class_name=target, confidence=d.confidence
-            )
-        )
+        out.append(Detection(bbox=d.bbox, class_id=tid, class_name=target, confidence=d.confidence))
         changed = True
     return out if changed else detections
+
 
 SUBJECT_FRAMES = "baba.frames.*"
 
@@ -441,7 +438,9 @@ class _Pipeline:
         self._stats.observe("batch_size", len(batch))
         frame_dims, frame_plans, frame_dets = await self._infer(batch)
         for f_idx, pf in enumerate(batch):
-            await self._gate_and_publish(pf, frame_dims[f_idx], frame_plans[f_idx], frame_dets[f_idx])
+            await self._gate_and_publish(
+                pf, frame_dims[f_idx], frame_plans[f_idx], frame_dets[f_idx]
+            )
 
     async def _infer(
         self, batch: list[PendingFrame]
@@ -467,10 +466,10 @@ class _Pipeline:
             frame_plans.append(plan)
             if len(plan) > 1:
                 self._stats.observe("tiles_per_frame", len(plan))
-            for spec in plan:
-                work.append(
-                    (f_idx, spec, slice_tile(pf.pixels, pf.pixel_format, orig_w, orig_h, spec))
-                )
+            work.extend(
+                (f_idx, spec, slice_tile(pf.pixels, pf.pixel_format, orig_w, orig_h, spec))
+                for spec in plan
+            )
 
         # Run the work in chunks the backend actually supports — tiling can
         # push a batch past max_batch_size, and the backend contract (TRT

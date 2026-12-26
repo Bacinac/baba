@@ -83,21 +83,21 @@ Intel host.
 `rf-detr-nano-ft-384.onnx`, live since 7.11.2026, built by these scripts with
 the versions pinned in the Dockerfile:
 
-| | |
-|---|---|
-| ONNX | sha256 `7ce11152442408d58439073ee3010ae6028d800fc2cff51efc49c5f52fa6b085` |
+|            |                                                                                                                      |
+| ---------- | -------------------------------------------------------------------------------------------------------------------- |
+| ONNX       | sha256 `7ce11152442408d58439073ee3010ae6028d800fc2cff51efc49c5f52fa6b085`                                            |
 | checkpoint | `run/checkpoint_best_total.pth`, sha256 `496f419dc88c12d843652896bdcea920adc7f387ae734606b985e57a6d206a85`, epoch 11 |
-| data | 3 511 training frames from 7 cameras (3 231 train / 280 validation), 140 held-out frames from 4 |
+| data       | 3 511 training frames from 7 cameras (3 231 train / 280 validation), 140 held-out frames from 4                      |
 
 Exporting that checkpoint again gives a file with different bytes but the same
 predictions on every held-out frame (largest difference 0.0002).
 
 Held-out frames, teacher reference, threshold 0.4 (TP / FP / FN):
 
-| | persons | vehicles |
-|---|---|---|
+|                          | persons     | vehicles                                   |
+| ------------------------ | ----------- | ------------------------------------------ |
 | COCO RF-DETR-Nano at 512 | 35 / 20 / 7 | 138 / 8 / 7 (133 / 5 / 12 at its live 0.5) |
-| fine-tuned at 384 | 36 / 4 / 6 | 136 / 9 / 9 |
+| fine-tuned at 384        | 36 / 4 / 6  | 136 / 9 / 9                                |
 
 Arc A380 at f16, live load on the same card: 15.8 ms against 27.7 ms for the
 COCO model at 512. Exporting the same checkpoint at 512 was no better and as

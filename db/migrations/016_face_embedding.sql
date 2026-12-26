@@ -11,36 +11,36 @@
 -- of just the body crop.
 
 ALTER TABLE track_embedding_samples
-    ADD COLUMN IF NOT EXISTS face_embedding vector(512),
-    ADD COLUMN IF NOT EXISTS face_crop_path text;
+ADD COLUMN IF NOT EXISTS face_embedding vector(512),
+ADD COLUMN IF NOT EXISTS face_crop_path text;
 
 ALTER TABLE tracks
-    ADD COLUMN IF NOT EXISTS face_embedding vector(512),
-    ADD COLUMN IF NOT EXISTS face_crop_path text;
+ADD COLUMN IF NOT EXISTS face_embedding vector(512),
+ADD COLUMN IF NOT EXISTS face_crop_path text;
 
 ALTER TABLE identity_labels
-    ADD COLUMN IF NOT EXISTS face_embedding vector(512);
+ADD COLUMN IF NOT EXISTS face_embedding vector(512);
 
 -- HNSW indexes — same cosine ops as the body embedding side. Partial
 -- so face-less rows don't bloat the index (most pet / vehicle samples
 -- won't have a face).
 CREATE INDEX IF NOT EXISTS track_embedding_samples_face_idx
-    ON track_embedding_samples USING hnsw (face_embedding vector_cosine_ops)
-    WHERE face_embedding IS NOT NULL;
+ON track_embedding_samples USING hnsw (face_embedding vector_cosine_ops)
+WHERE face_embedding IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS tracks_face_embedding_idx
-    ON tracks USING hnsw (face_embedding vector_cosine_ops)
-    WHERE face_embedding IS NOT NULL;
+ON tracks USING hnsw (face_embedding vector_cosine_ops)
+WHERE face_embedding IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS identity_labels_face_embedding_idx
-    ON identity_labels USING hnsw (face_embedding vector_cosine_ops)
-    WHERE face_embedding IS NOT NULL;
+ON identity_labels USING hnsw (face_embedding vector_cosine_ops)
+WHERE face_embedding IS NOT NULL;
 
 -- Widen the audit op constraint to include 'face_match' so the per-
 -- identity history can distinguish "matched by face" from the existing
 -- body-based 'auto_match'.
 ALTER TABLE identity_audit
-    DROP CONSTRAINT IF EXISTS identity_audit_op_check;
+DROP CONSTRAINT IF EXISTS identity_audit_op_check;
 ALTER TABLE identity_audit
-    ADD CONSTRAINT identity_audit_op_check
-    CHECK (op IN ('merge', 'split', 'auto_match', 'ai_describe', 'face_match'));
+ADD CONSTRAINT identity_audit_op_check
+CHECK (op IN ('merge', 'split', 'auto_match', 'ai_describe', 'face_match'));

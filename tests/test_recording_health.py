@@ -20,12 +20,19 @@ from baba_recorder.worker import CameraRecorder
 
 def _health(tmp_path, *, written_ago: float | None, up_s: float, index_ago: float = 0.0):
     config = RecorderConfig(
-        dsn="", media_path=tmp_path, segment_seconds=60, rtsp_timeout_us=1,
-        poll_seconds=1, retention_check_seconds=1, go2rtc_rtsp_base="rtsp://go2rtc:8554",
+        dsn="",
+        media_path=tmp_path,
+        segment_seconds=60,
+        rtsp_timeout_us=1,
+        poll_seconds=1,
+        retention_check_seconds=1,
+        go2rtc_rtsp_base="rtsp://go2rtc:8554",
     )
     sup = RecorderSupervisor(config)
     sup._started -= up_s
-    worker = CameraRecorder(CameraSpec(id="0", slug="yard", stream_url="rtsp://unused"), config, None)
+    worker = CameraRecorder(
+        CameraSpec(id="0", slug="yard", stream_url="rtsp://unused"), config, None
+    )
     worker._index_ok_at = time.time() - index_ago
     sup._workers = {"yard": worker}
     out = tmp_path / "segments" / "yard"
@@ -61,8 +68,15 @@ def test_an_index_behind_the_disk_is_reported_not_restarted_for(tmp_path):
 
 
 def test_no_cameras_is_healthy(tmp_path):
-    sup = RecorderSupervisor(RecorderConfig(
-        dsn="", media_path=tmp_path, segment_seconds=60, rtsp_timeout_us=1,
-        poll_seconds=1, retention_check_seconds=1, go2rtc_rtsp_base="rtsp://go2rtc:8554",
-    ))
+    sup = RecorderSupervisor(
+        RecorderConfig(
+            dsn="",
+            media_path=tmp_path,
+            segment_seconds=60,
+            rtsp_timeout_us=1,
+            poll_seconds=1,
+            retention_check_seconds=1,
+            go2rtc_rtsp_base="rtsp://go2rtc:8554",
+        )
+    )
     assert asyncio.run(sup.recording_health()) == (True, [], {})

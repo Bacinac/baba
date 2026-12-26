@@ -17,44 +17,53 @@
 -- What decided a name, so `evidence` stops being inferred from the mere
 -- presence of a plate string on the track.
 ALTER TABLE tracks ADD COLUMN IF NOT EXISTS identity_source text
-    CHECK (identity_source IN ('plate', 'body', 'face'));
+CHECK (identity_source IN ('plate', 'body', 'face'));
 
 -- Backfill the occupant of every open episode from its track.
 UPDATE place_occupancy o
-   SET global_id = t.global_id,
-       evidence  = CASE
-           WHEN t.global_id IS NULL THEN 'unknown'
-           WHEN COALESCE(t.plate_text, '') <> '' THEN 'plate'
-           ELSE 'body'
-       END
-  FROM tracks t
- WHERE o.track_id = t.id
-   AND o.released_at IS NULL
-   AND EXISTS (SELECT 1 FROM identity_labels il WHERE il.global_id = t.global_id);
+SET
+    global_id = t.global_id,
+    evidence = CASE
+        WHEN t.global_id IS NULL THEN 'unknown'
+        WHEN COALESCE(t.plate_text, '') <> '' THEN 'plate'
+        ELSE 'body'
+    END
+FROM tracks AS t
+WHERE
+    o.track_id = t.id
+    AND o.released_at IS NULL
+    AND EXISTS (
+        SELECT 1 FROM identity_labels AS il
+        -- `t` is this UPDATE's own FROM, which the rule does not read as an outer query.
+        WHERE il.global_id = t.global_id -- noqa: RF01
+    );
 
 -- Self-heal before the index exists: where one identity now holds several open
 -- places, the OLDEST episode keeps the name. A car cannot have arrived twice,
 -- and the later claim is the one built on the weaker evidence.
 UPDATE place_occupancy o
-   SET global_id = NULL, evidence = 'unknown'
- WHERE o.released_at IS NULL
-   AND o.global_id IS NOT NULL
-   AND EXISTS (
-       SELECT 1 FROM place_occupancy o2
-        WHERE o2.released_at IS NULL
-          AND o2.global_id = o.global_id
-          AND o2.id <> o.id
-          AND o2.occupied_since < o.occupied_since);
+SET global_id = NULL, evidence = 'unknown'
+WHERE
+    o.released_at IS NULL
+    AND o.global_id IS NOT NULL
+    AND EXISTS (
+        SELECT 1 FROM place_occupancy AS o2
+        WHERE
+            o2.released_at IS NULL
+            AND o2.global_id = o.global_id
+            AND o2.id <> o.id
+            AND o2.occupied_since < o.occupied_since
+    );
 
 CREATE UNIQUE INDEX IF NOT EXISTS place_occupancy_open_vehicle_idx
-    ON place_occupancy (global_id)
- WHERE released_at IS NULL AND global_id IS NOT NULL;
+ON place_occupancy (global_id)
+WHERE released_at IS NULL AND global_id IS NOT NULL;
 
 -- The projection. No policy lives here: it copies the identity onto every open
 -- episode bound to the track, and writes NULL instead when that identity
 -- already stands somewhere else. There is nothing to grade and nothing to
 -- order, so there is nothing here a unit test could pin.
-CREATE OR REPLACE FUNCTION place_occupant_project() RETURNS trigger AS $$
+CREATE OR REPLACE FUNCTION PLACE_OCCUPANT_PROJECT() RETURNS trigger AS $$
 DECLARE
     taken boolean;
 BEGIN
@@ -84,12 +93,12 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER tracks_project_occupant
-    AFTER UPDATE OF global_id, identity_source ON tracks
-    FOR EACH ROW EXECUTE FUNCTION place_occupant_project();
+AFTER UPDATE OF global_id, identity_source ON tracks
+FOR EACH ROW EXECUTE FUNCTION PLACE_OCCUPANT_PROJECT();
 
 -- The same projection from the other side: an episode that binds (or rebinds)
 -- to a track takes that track's identity in the same statement.
-CREATE OR REPLACE FUNCTION place_occupancy_adopt() RETURNS trigger AS $$
+CREATE OR REPLACE FUNCTION PLACE_OCCUPANCY_ADOPT() RETURNS trigger AS $$
 DECLARE
     src   tracks%ROWTYPE;
     taken boolean;
@@ -118,5 +127,5 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER place_occupancy_adopt
-    BEFORE INSERT OR UPDATE OF track_id ON place_occupancy
-    FOR EACH ROW EXECUTE FUNCTION place_occupancy_adopt();
+BEFORE INSERT OR UPDATE OF track_id ON place_occupancy
+FOR EACH ROW EXECUTE FUNCTION PLACE_OCCUPANCY_ADOPT();

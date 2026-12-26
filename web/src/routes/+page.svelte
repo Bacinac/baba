@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { onMount } from "svelte";
   import {
     api,
@@ -45,11 +46,9 @@
   // in the last 24h) — NOT the 8-item recent feed, which would wrongly mark
   // a camera idle just because it isn't among the latest few sightings.
   const activeCameraIds = $derived(new Set(stats?.active_camera_ids_24h ?? []));
-
 </script>
 
 <div class="space-y-6">
-
   {#if loading}
     <p class="text-m text-baba-text-muted">{t("dashboard_loading")}</p>
   {:else if error}
@@ -60,7 +59,7 @@
          disappears on its own. -->
     {#if stats.cameras_total === 0}
       <a
-        href="/onboarding"
+        href={resolve("/onboarding")}
         class="flex items-center justify-between gap-4 rounded-lg border border-baba-accent/40 bg-baba-accent/10 px-4 py-3 hover:bg-baba-accent/15"
       >
         <div>
@@ -71,39 +70,41 @@
       </a>
     {/if}
 
-    <Stats stats={[
-      {
-        label: t("dashboard_metric_cameras"),
-        value: stats.cameras_total,
-        href: "/settings/cameras",
-        detail: `${formatNumber(stats.cameras_enabled)} ${t("dashboard_metric_cameras_enabled")} · ${formatNumber(stats.cameras_active_24h)} ${t("dashboard_metric_cameras_active")}`,
-      },
-      {
-        label: t("dashboard_metric_events_24h"),
-        value: stats.events_24h,
-        href: "/activity",
-        detail: `${formatNumber(stats.events_total)} ${t("dashboard_metric_events_total")}`,
-      },
-      {
-        label: t("dashboard_metric_identities"),
-        value: stats.identities_total,
-        href: "/identities",
-        detail: `${formatNumber(stats.identities_labeled)} ${t("dashboard_metric_identities_labeled")}`,
-      },
-      {
-        label: t("dashboard_metric_storage_used"),
-        value: formatBytes(stats.recordings_bytes),
-        href: "/settings/storage",
-        detail: `${formatNumber(stats.recordings_total)} ${t("dashboard_metric_storage_segments")}`,
-      },
-    ]} />
+    <Stats
+      stats={[
+        {
+          label: t("dashboard_metric_cameras"),
+          value: stats.cameras_total,
+          href: resolve("/settings/cameras"),
+          detail: `${formatNumber(stats.cameras_enabled)} ${t("dashboard_metric_cameras_enabled")} · ${formatNumber(stats.cameras_active_24h)} ${t("dashboard_metric_cameras_active")}`,
+        },
+        {
+          label: t("dashboard_metric_events_24h"),
+          value: stats.events_24h,
+          href: resolve("/activity"),
+          detail: `${formatNumber(stats.events_total)} ${t("dashboard_metric_events_total")}`,
+        },
+        {
+          label: t("dashboard_metric_identities"),
+          value: stats.identities_total,
+          href: resolve("/identities"),
+          detail: `${formatNumber(stats.identities_labeled)} ${t("dashboard_metric_identities_labeled")}`,
+        },
+        {
+          label: t("dashboard_metric_storage_used"),
+          value: formatBytes(stats.recordings_bytes),
+          href: resolve("/settings/storage"),
+          detail: `${formatNumber(stats.recordings_total)} ${t("dashboard_metric_storage_segments")}`,
+        },
+      ]}
+    />
 
     <!-- Two-column main grid: recent events + camera status -->
     <div class="grid gap-4 lg:grid-cols-2">
       <section class="rounded-lg border border-baba-border bg-baba-panel">
         <header class="flex items-center justify-between border-b border-baba-border px-4 py-2">
           <h3 class="text-m font-medium">{t("dashboard_section_recent_events")}</h3>
-          <a href="/activity" class="tap text-s text-baba-accent hover:underline">
+          <a href={resolve("/activity")} class="tap text-s text-baba-accent hover:underline">
             {t("dashboard_open_events")}
           </a>
         </header>
@@ -118,7 +119,9 @@
                    ?cam & ?t and auto-cuts a clip there (see activity/+page.svelte). -->
               <li>
                 <a
-                  href={`/activity?cam=${s.camera.id}&t=${encodeURIComponent(s.started_at)}`}
+                  href={resolve(
+                    `/activity?cam=${s.camera.id}&t=${encodeURIComponent(s.started_at)}`,
+                  )}
                   class="flex items-center gap-3 px-4 py-2 hover:bg-baba-panel-2"
                 >
                   {#if s.thumbnail_path}
@@ -152,7 +155,7 @@
       <section class="rounded-lg border border-baba-border bg-baba-panel">
         <header class="flex items-center justify-between border-b border-baba-border px-4 py-2">
           <h3 class="text-m font-medium">{t("dashboard_section_cameras")}</h3>
-          <a href="/live" class="tap text-s text-baba-accent hover:underline">
+          <a href={resolve("/live")} class="tap text-s text-baba-accent hover:underline">
             {t("dashboard_open_live")}
           </a>
         </header>
@@ -163,7 +166,10 @@
             {#each cameras as cam (cam.id)}
               {@const active = activeCameraIds.has(cam.id)}
               <li class="flex items-center justify-between gap-3 px-4 py-2">
-                <a href={`/live/${cam.slug}`} class="tap min-w-0 flex-1 truncate text-m hover:underline">
+                <a
+                  href={resolve("/live/[slug]", { slug: cam.slug })}
+                  class="tap min-w-0 flex-1 truncate text-m hover:underline"
+                >
                   {cam.name}
                 </a>
                 <span

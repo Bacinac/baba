@@ -31,9 +31,8 @@ class PlaybackPrefs {
     this.clipPrerollS = clampSecs(p.clip_preroll_s, CLIP_PREROLL_DEFAULT);
     this.clipPostrollS = clampSecs(p.clip_postroll_s, CLIP_POSTROLL_DEFAULT);
     this.autoplay = typeof p.clip_autoplay === "boolean" ? p.clip_autoplay : true;
-    this.activityRange = ACTIVITY_RANGES.includes(p.activity_default_range as ActivityRange)
-      ? (p.activity_default_range as ActivityRange)
-      : ACTIVITY_RANGE_DEFAULT;
+    const range = p.activity_default_range;
+    this.activityRange = range && ACTIVITY_RANGES.includes(range) ? range : ACTIVITY_RANGE_DEFAULT;
   }
 }
 

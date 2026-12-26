@@ -14,19 +14,20 @@
 -- the regions that define it. Two regions with the same non-null `place` are
 -- views of one physical spot; that is the whole contract.
 ALTER TABLE scene_regions
-    ADD COLUMN IF NOT EXISTS place text;
+ADD COLUMN IF NOT EXISTS place text;
 
 COMMENT ON COLUMN scene_regions.place IS
-    'Physical thing this region observes, e.g. ''P1''. Regions on different '
-    'cameras sharing a place are views of the same spot. NULL = this region '
-    'stands for itself.';
+'Physical thing this region observes, e.g. ''P1''. Regions on different '
+'cameras sharing a place are views of the same spot. NULL = this region '
+'stands for itself.';
 
 CREATE INDEX IF NOT EXISTS scene_regions_place_idx
-    ON scene_regions (place) WHERE place IS NOT NULL;
+ON scene_regions (place) WHERE place IS NOT NULL;
 
 -- The existing west regions already name their spots; adopt those names as
 -- places so the link is there the moment a second camera claims one.
 UPDATE scene_regions
-   SET place = name
- WHERE place IS NULL
-   AND name ~ '^P[0-9]+$';
+SET place = name
+WHERE
+    place IS NULL
+    AND name ~ '^P[0-9]+$';

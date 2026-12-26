@@ -58,14 +58,33 @@ class Snapshot:
     def __init__(self) -> None:
         self.frames: list[dict] = []
 
-    async def update_vision(self, camera_id, camera_name, tracks, zones_open, ts_ns, identities,
-                            identity_sources, identity_since=None, object_identities=None,
-                            object_identity_kinds=None, lens_obstructed=False, view_moved_ns=None):
-        self.frames.append({
-            "tracks": [t.track_id for t in tracks], "zones": zones_open, "identities": identities,
-            "sources": identity_sources, "objects": object_identities, "kinds": object_identity_kinds,
-            "lens": lens_obstructed, "view": view_moved_ns,
-        })
+    async def update_vision(
+        self,
+        camera_id,
+        camera_name,
+        tracks,
+        zones_open,
+        ts_ns,
+        identities,
+        identity_sources,
+        identity_since=None,
+        object_identities=None,
+        object_identity_kinds=None,
+        lens_obstructed=False,
+        view_moved_ns=None,
+    ):
+        self.frames.append(
+            {
+                "tracks": [t.track_id for t in tracks],
+                "zones": zones_open,
+                "identities": identities,
+                "sources": identity_sources,
+                "objects": object_identities,
+                "kinds": object_identity_kinds,
+                "lens": lens_obstructed,
+                "view": view_moved_ns,
+            }
+        )
 
 
 class World:
@@ -85,35 +104,71 @@ class World:
                 self.zone[name] = await conn.fetchval(
                     "INSERT INTO zones (camera_id, name, kind, polygon, rules) "
                     "VALUES ($1, $2, $3, $4::jsonb, $5::jsonb) RETURNING id",
-                    cam, name, kind, json.dumps(poly), json.dumps(rules or {}),
+                    cam,
+                    name,
+                    kind,
+                    json.dumps(poly),
+                    json.dumps(rules or {}),
                 )
             await self.em._resolver.refresh(conn)
             await self.em._zones.refresh(conn)
 
-    async def tick(self, *tracks, at_s: float | None = None, epoch=EPOCH, lens=(), view=None) -> None:
+    async def tick(
+        self, *tracks, at_s: float | None = None, epoch=EPOCH, lens=(), view=None
+    ) -> None:
         self.seq += 1
         ts = T0 + int((self.seq if at_s is None else at_s) * S)
-        await self.em._observe(TracksMessage(
-            camera_id="gate", sequence=self.seq, timestamp_ns=ts, tracks=list(tracks),
-            frame_width=1000, frame_height=1000, epoch=epoch, lens_obstructions=list(lens),
-            view_moved_ns=view,
-        ))
+        await self.em._observe(
+            TracksMessage(
+                camera_id="gate",
+                sequence=self.seq,
+                timestamp_ns=ts,
+                tracks=list(tracks),
+                frame_width=1000,
+                frame_height=1000,
+                epoch=epoch,
+                lens_obstructions=list(lens),
+                view_moved_ns=view,
+            )
+        )
 
     def rec(self, tid):
         return self.em._state["gate"].get(tid)
 
     async def events(self) -> list[tuple]:
-        rows = await self.pool.fetch("SELECT kind, track_id, at, payload FROM events ORDER BY at, (payload->>'track_id')::int, kind")
+        rows = await self.pool.fetch(
+            "SELECT kind, track_id, at, payload FROM events ORDER BY at, (payload->>'track_id')::int, kind"
+        )
         out = []
         for r in rows:
             p = json.loads(r["payload"])
-            out.append((r["kind"], p.get("zone_name"), int(p["track_id"]), r["at"].timestamp() - T0 / S, r["track_id"]))
+            out.append(
+                (
+                    r["kind"],
+                    p.get("zone_name"),
+                    int(p["track_id"]),
+                    r["at"].timestamp() - T0 / S,
+                    r["track_id"],
+                )
+            )
         return out
 
 
-def track(tid, x=OUT, *, cls=(0, "person"), conf=0.8, motion="active", y=400.0, w=100.0, h=250.0, **kw):
-    return TrackWire(track_id=tid, x1=x, y1=y, x2=x + w, y2=y + h, class_id=cls[0], class_name=cls[1],
-                     confidence=conf, motion_state=motion, **kw)
+def track(
+    tid, x=OUT, *, cls=(0, "person"), conf=0.8, motion="active", y=400.0, w=100.0, h=250.0, **kw
+):
+    return TrackWire(
+        track_id=tid,
+        x1=x,
+        y1=y,
+        x2=x + w,
+        y2=y + h,
+        class_id=cls[0],
+        class_name=cls[1],
+        confidence=conf,
+        motion_state=motion,
+        **kw,
+    )
 
 
 CAR = (2, "car")
@@ -123,7 +178,11 @@ DOG = (16, "dog")
 def run(pg, media, body, *, zones=(), dwell_ms=3000) -> None:
     config = dataclasses.replace(
         EventManagerConfig.from_env(),
-        dsn=pg, media_path=str(media), go2rtc_url="http://127.0.0.1:9", go2rtc_auth=("baba", "test"), dwell_threshold_ms=dwell_ms,
+        dsn=pg,
+        media_path=str(media),
+        go2rtc_url="http://127.0.0.1:9",
+        go2rtc_auth=("baba", "test"),
+        dwell_threshold_ms=dwell_ms,
     )
 
     async def main():
@@ -165,7 +224,9 @@ def test_a_walk_through_a_zone_files_enter_dwell_and_exit(pg, tmp_path):
             ("zone_exit", "porch", 1, 8.0, db),
         ]
         porch = str(w.zone["porch"])
-        assert [f["zones"][porch] for f in w.em._snapshot.frames] == [False] * 2 + [True] * 5 + [False]
+        assert [f["zones"][porch] for f in w.em._snapshot.frames] == [False] * 2 + [True] * 5 + [
+            False
+        ]
         assert w.rec(1).touched_zone and w.rec(1).ever_enter_fired
         assert (w.rec(1).n_observations, w.rec(1).min_cx, w.rec(1).max_cx) == (8, 250.0, 750.0)
         assert sum(sum(g) for g in w.em._heatmap.drain().values()) == 8
@@ -174,7 +235,11 @@ def test_a_walk_through_a_zone_files_enter_dwell_and_exit(pg, tmp_path):
 
 
 def test_a_zone_rule_admits_only_its_class_its_confidence_and_after_its_dwell(pg, tmp_path):
-    rules = {"enabled_classes": {"person": {"min_dwell_ms": 2000, "min_confidence": 0.5, "cooldown_s": 60}}}
+    rules = {
+        "enabled_classes": {
+            "person": {"min_dwell_ms": 2000, "min_confidence": 0.5, "cooldown_s": 60}
+        }
+    }
 
     async def body(w):
         await w.tick(track(1, IN), track(2, IN, cls=CAR), track(3, IN, conf=0.4))
@@ -199,10 +264,18 @@ def test_a_zone_rule_admits_only_its_class_its_confidence_and_after_its_dwell(pg
 
 def test_a_parking_zone_hears_only_a_moving_vehicle(pg, tmp_path):
     async def body(w):
-        await w.tick(track(1, OUT, cls=CAR), track(2, IN, cls=CAR, motion="parked"),
-                     track(3, OUT), track(4, OUT, cls=CAR))
-        await w.tick(track(1, IN, cls=CAR, motion="parked"), track(2, IN, cls=CAR, motion="parked"),
-                     track(3, IN, motion="parked"), track(4, IN, cls=CAR))
+        await w.tick(
+            track(1, OUT, cls=CAR),
+            track(2, IN, cls=CAR, motion="parked"),
+            track(3, OUT),
+            track(4, OUT, cls=CAR),
+        )
+        await w.tick(
+            track(1, IN, cls=CAR, motion="parked"),
+            track(2, IN, cls=CAR, motion="parked"),
+            track(3, IN, motion="parked"),
+            track(4, IN, cls=CAR),
+        )
         assert [e[:3] for e in await w.events() if e[0].startswith("zone")] == [
             ("zone_enter", "park", 3),
             ("zone_enter", "park", 4),
@@ -212,11 +285,14 @@ def test_a_parking_zone_hears_only_a_moving_vehicle(pg, tmp_path):
     run(pg, tmp_path, body, zones=[("park", "parking", RIGHT, None)])
 
 
-def test_a_vehicle_at_rest_files_parked_and_its_visit_is_due_a_departure_is_a_new_visit(pg, tmp_path):
+def test_a_vehicle_at_rest_files_parked_and_its_visit_is_due_a_departure_is_a_new_visit(
+    pg, tmp_path
+):
     """A car born standing still — a static-clutter phantom, an IR re-birth —
     never arrived, so it files no object_parked; one that drives off after
     that is a departure all the same. A box that shifts on the spot is
     neither: leaving and parking again both take half the object's own size."""
+
     async def body(w):
         await w.tick(track(1, 100, cls=CAR))
         await w.tick(track(1, 320, cls=CAR, motion="stationary"))
@@ -348,9 +424,16 @@ def test_the_snapshot_speaks_only_for_subjects_that_moved(pg, tmp_path):
         assert (first["identities"], first["sources"]) == ({live: "Marko"}, {live: "face"})
         assert (first["objects"], first["kinds"]) == ({gid: "Lumi"}, {gid: "pet"})
         assert w.em._presence.observed == [{w.em._live_identity.gid: ("Marko", "face")}]
-        assert empty["tracks"] == [] and not any(empty["zones"].values()) and empty["identities"] == {}
+        assert (
+            empty["tracks"] == [] and not any(empty["zones"].values()) and empty["identities"] == {}
+        )
 
-    run(pg, tmp_path, body, zones=[("porch", "generic", RIGHT, None), ("drive", "generic", LEFT, None)])
+    run(
+        pg,
+        tmp_path,
+        body,
+        zones=[("porch", "generic", RIGHT, None), ("drive", "generic", LEFT, None)],
+    )
 
 
 def test_something_on_the_lens_is_told_once_and_so_is_its_clearing(pg, tmp_path):
@@ -396,7 +479,15 @@ def test_a_moved_camera_is_told_once_dated_to_the_move_and_so_is_its_return(pg, 
             ("camera_returned", (T0 + 40 * S) / S),
         ]
         assert [f["view"] for f in w.em._snapshot.frames] == [
-            None, 0, moved, moved, moved, None, moved, 0, 0,
+            None,
+            0,
+            moved,
+            moved,
+            moved,
+            None,
+            moved,
+            0,
+            0,
         ]
 
     run(pg, tmp_path, body)
@@ -409,7 +500,9 @@ def test_only_a_detection_matched_on_its_own_frame_votes_on_the_class(pg, tmp_pa
         for at in range(3, 6):
             await w.tick(track(1, IN, cls=DOG, last_matched_ns=T0 + 2 * S), at_s=at)
         for at in range(6, 12):
-            await w.tick(track(1, IN, motion="parked", held=True, last_matched_ns=T0 + at * S), at_s=at)
+            await w.tick(
+                track(1, IN, motion="parked", held=True, last_matched_ns=T0 + at * S), at_s=at
+            )
         assert w.rec(1).class_counts == {16: 2}
         assert w.rec(1).n_observations == 2
 

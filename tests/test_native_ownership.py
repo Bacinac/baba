@@ -17,12 +17,15 @@ def test_cancelled_native_call_retains_lock_and_dedicated_executor():
         context.set("camera-update")
         lock = asyncio.Lock()
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="camera-osnet") as executor:
+
             def native():
                 entered.set()
                 assert release.wait(3)
                 return context.get(), threading.current_thread().name
 
-            result = await run_native(lambda: (context.get(), threading.current_thread().name), executor=executor)
+            result = await run_native(
+                lambda: (context.get(), threading.current_thread().name), executor=executor
+            )
             assert result[0] == "camera-update"
             assert result[1].startswith("camera-osnet")
 
@@ -35,7 +38,7 @@ def test_cancelled_native_call_retains_lock_and_dedicated_executor():
                 assert await asyncio.to_thread(entered.wait, 2)
                 task.cancel()
                 task.cancel()
-                await asyncio.sleep(.01)
+                await asyncio.sleep(0.01)
                 assert not task.done()
                 assert lock.locked()
             finally:
@@ -68,7 +71,7 @@ def test_task_owner_waits_for_native_work_and_rejects_late_callbacks():
         assert await asyncio.to_thread(entered.wait, 2)
         stop = asyncio.create_task(owner.stop())
         try:
-            await asyncio.sleep(.01)
+            await asyncio.sleep(0.01)
             assert not stop.done()
             late = refresh()
             owner.spawn(late)
@@ -110,7 +113,9 @@ def test_cancellation_is_reported_after_the_mutation_commits():
             await release.wait()
             committed.append("metadata")
 
-        task = asyncio.create_task(finish_on_cancel(mutation(), name="retention", log=logging.getLogger(__name__)))
+        task = asyncio.create_task(
+            finish_on_cancel(mutation(), name="retention", log=logging.getLogger(__name__))
+        )
         await ready.wait()
         task.cancel()
         await asyncio.sleep(0)

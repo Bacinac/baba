@@ -4,7 +4,16 @@ import { compareHr } from "#lib/kit/index.js";
 export const IDENTITY_SECTIONS = ["person", "vehicle", "pet", "other"] as const;
 export type IdentitySection = (typeof IDENTITY_SECTIONS)[number];
 
-const AFFILIATIONS = ["family", "friend", "neighbour", "guest", "delivery", "service", "official", "unknown"];
+const AFFILIATIONS = [
+  "family",
+  "friend",
+  "neighbour",
+  "guest",
+  "delivery",
+  "service",
+  "official",
+  "unknown",
+];
 
 /** Mirrors the server's re-ID class groups (VEHICLE_GROUP, PET_GROUP). */
 export function sectionOfClass(className: string): IdentitySection {
@@ -20,13 +29,17 @@ export function sectionOfClass(className: string): IdentitySection {
  *  with its chip (the robot mower the detector calls a dog files as a device). */
 export function sectionOf(id: IdentitySummary): IdentitySection {
   switch (id.label?.kind) {
-    case "person": return "person";
+    case "person":
+      return "person";
     case "vehicle":
-    case "object": return "vehicle";
-    case "pet": return "pet";
-    case "bird": return "other";
+    case "object":
+      return "vehicle";
+    case "pet":
+      return "pet";
+    case "bird":
+      return "other";
   }
-  return sectionOfClass(id.class_name ?? "");
+  return sectionOfClass(id.class_name);
 }
 
 function affiliationRank(affiliation: string | undefined): number {
@@ -36,12 +49,16 @@ function affiliationRank(affiliation: string | undefined): number {
 
 /** Named identities by what they are, then who lives here, then how close they
  *  are, then by name — an order that holds still as sightings come in. */
-export function identitySections(named: readonly IdentitySummary[]): [IdentitySection, IdentitySummary[]][] {
-  const sorted = [...named].sort((a, b) =>
-    IDENTITY_SECTIONS.indexOf(sectionOf(a)) - IDENTITY_SECTIONS.indexOf(sectionOf(b))
-    || Number(!!b.label?.resident) - Number(!!a.label?.resident)
-    || affiliationRank(a.label?.affiliation) - affiliationRank(b.label?.affiliation)
-    || compareHr(a.label?.name ?? "", b.label?.name ?? ""));
+export function identitySections(
+  named: readonly IdentitySummary[],
+): [IdentitySection, IdentitySummary[]][] {
+  const sorted = [...named].sort(
+    (a, b) =>
+      IDENTITY_SECTIONS.indexOf(sectionOf(a)) - IDENTITY_SECTIONS.indexOf(sectionOf(b)) ||
+      Number(!!b.label?.resident) - Number(!!a.label?.resident) ||
+      affiliationRank(a.label?.affiliation) - affiliationRank(b.label?.affiliation) ||
+      compareHr(a.label?.name ?? "", b.label?.name ?? ""),
+  );
   const sections = new Map<IdentitySection, IdentitySummary[]>();
   for (const id of sorted) {
     const s = sectionOf(id);

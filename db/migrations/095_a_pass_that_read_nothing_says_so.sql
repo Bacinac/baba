@@ -7,8 +7,8 @@
 -- The row is the attempt, not the result. Keyed the way the sweep groups its
 -- events, because a pass IS several crossings a second apart.
 CREATE TABLE plate_zone_pass_reads (
-    camera_id    uuid        NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
-    minute       timestamptz NOT NULL,
+    camera_id uuid NOT NULL REFERENCES cameras (id) ON DELETE CASCADE,
+    minute timestamptz NOT NULL,
     attempted_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (camera_id, minute)
 );

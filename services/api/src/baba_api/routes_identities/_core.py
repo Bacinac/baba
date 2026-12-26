@@ -494,7 +494,7 @@ async def get_identity(global_id: UUID, request: Request) -> dict[str, Any]:
         # Truly unknown gid — neither a sighting nor a curated label.
         raise HTTPException(404, f"identity {global_id} not found")
 
-    tracks = [
+    tracks: list[dict[str, Any]] = [
         {
             "id": str(r["id"]),
             "camera": {
@@ -613,11 +613,11 @@ class _LabelIn(BaseModel):
     is required for a fresh row — the SQL handles partial updates via
     COALESCE so omitting a field keeps its prior value."""
 
-    name: str | None = Field(None, min_length=1, max_length=128)
-    kind: str | None = Field(None, max_length=32)
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    kind: str | None = Field(default=None, max_length=32)
     tags: list[str] | None = None
-    notes: str | None = Field(None, max_length=2000)
-    plate: str | None = Field(None, max_length=32)
+    notes: str | None = Field(default=None, max_length=2000)
+    plate: str | None = Field(default=None, max_length=32)
     # Structured, vocabulary-bound — deliberately NOT tags. These are what
     # automations key on, and free-text tags had already drifted (one identity
     # carried both `obitelj` and `family`, another only `obitelj`, so a filter
@@ -635,7 +635,7 @@ class _LabelIn(BaseModel):
     # For pets: the identity is the source of truth for what an animal IS —
     # the nano detector flips cat<->dog on the same animal (the very reason
     # PET_GROUP pools them for re-ID), so its per-frame label can't be.
-    species: str | None = Field(None, max_length=32)
+    species: str | None = Field(default=None, max_length=32)
     # For vehicles: the PERSON identity this vehicle belongs to. Lets a
     # departure close the owner's presence episodes (left_with_vehicle) —
     # never used to name anyone; anyone can drive a car.
@@ -658,7 +658,7 @@ def _validate_cover_photo_path(path: str) -> str:
     p = path.strip()
     if not p:
         raise HTTPException(400, "cover photo path is empty")
-    if ".." in p.split("/") or p.startswith("/") or p.startswith("\\"):
+    if ".." in p.split("/") or p.startswith(("/", "\\")):
         raise HTTPException(400, "cover photo path must be media-relative")
     if not any(p.startswith(prefix) for prefix in _COVER_PHOTO_ALLOWED_PREFIXES):
         raise HTTPException(
@@ -859,8 +859,7 @@ async def upsert_identity_label(
                 old_plate = existing["plate"] if existing is not None else None
                 if fields.get("plate") != old_plate:
                     await conn.execute(
-                        "UPDATE plate_reads SET global_id = NULL "
-                        "WHERE global_id = $1",
+                        "UPDATE plate_reads SET global_id = NULL WHERE global_id = $1",
                         global_id,
                     )
                     # The read stays on the row, so the raw registration
@@ -882,8 +881,7 @@ async def _rematch_plate_reads(conn: Any) -> None:
     and the episodes it named — closed history freely, the open one only when
     the identity is not already standing somewhere else."""
     gallery_rows = await conn.fetch(
-        "SELECT global_id, plate FROM identity_labels "
-        "WHERE plate IS NOT NULL AND plate <> ''"
+        "SELECT global_id, plate FROM identity_labels WHERE plate IS NOT NULL AND plate <> ''"
     )
     gallery = {str(r["global_id"]): r["plate"] for r in gallery_rows}
     if not gallery:
@@ -897,14 +895,12 @@ async def _rematch_plate_reads(conn: Any) -> None:
         if hit is None:
             continue
         gid = UUID(hit.key)
-        await conn.execute(
-            "UPDATE plate_reads SET global_id = $2 WHERE id = $1", r["id"], gid
-        )
+        await conn.execute("UPDATE plate_reads SET global_id = $2 WHERE id = $1", r["id"], gid)
         if r["track_id"] is not None:
             await conn.execute(
-                "UPDATE tracks SET global_id = $2, identity_source = 'plate' "
-                "WHERE id = $1",
-                r["track_id"], gid,
+                "UPDATE tracks SET global_id = $2, identity_source = 'plate' WHERE id = $1",
+                r["track_id"],
+                gid,
             )
         # evidence='plate' keeps a DEMOTED episode out: it holds its read as
         # history, but the join already proved that car stands elsewhere.
@@ -912,7 +908,8 @@ async def _rematch_plate_reads(conn: Any) -> None:
             "UPDATE place_occupancy SET global_id = $2 "
             "WHERE plate_read_id = $1 AND released_at IS NOT NULL "
             "AND global_id IS NULL AND evidence = 'plate'",
-            r["id"], gid,
+            r["id"],
+            gid,
         )
         await conn.execute(
             """
@@ -923,10 +920,10 @@ async def _rematch_plate_reads(conn: Any) -> None:
                                 WHERE o2.released_at IS NULL
                                   AND o2.global_id = $2)
             """,
-            r["id"], gid,
+            r["id"],
+            gid,
         )
-        log.info("plate read %s retro-matched to %s (%r)",
-                 r["id"], gid, r["plate_text"])
+        log.info("plate read %s retro-matched to %s (%r)", r["id"], gid, r["plate_text"])
 
 
 class _CoverPhotoIn(BaseModel):

@@ -9,12 +9,14 @@
 -- applied or dismissed one. The guard is on status, not on kind alone, so an
 -- incident someone did act on survives even in a kind being retired.
 DELETE FROM telemetry_incidents
-WHERE kind IN ('birth_starved', 'flip_spike', 'track_churn')
-  AND status = 'closed';
+WHERE
+    kind IN ('birth_starved', 'flip_spike', 'track_churn')
+    AND status = 'closed';
 
 -- A retired kind can no longer be evaluated, so an open one would never find
 -- its closing condition again.
 UPDATE telemetry_incidents
-SET closed_at = COALESCE(closed_at, now()), status = 'closed'
-WHERE kind IN ('birth_starved', 'flip_spike', 'track_churn')
-  AND status IN ('open', 'analyzed');
+SET closed_at = COALESCE(closed_at, NOW()), status = 'closed'
+WHERE
+    kind IN ('birth_starved', 'flip_spike', 'track_churn')
+    AND status IN ('open', 'analyzed');

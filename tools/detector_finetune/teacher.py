@@ -36,8 +36,12 @@ def views(w: int, h: int):
 
 def cut_by_tile_edge(box, x0, y0, tw, th, w, h) -> bool:
     x1, y1, x2, y2 = box
-    return ((x1 < EDGE_PX and x0 > 0) or (x2 > tw - EDGE_PX and x0 + tw < w)
-            or (y1 < EDGE_PX and y0 > 0) or (y2 > th - EDGE_PX and y0 + th < h))
+    return (
+        (x1 < EDGE_PX and x0 > 0)
+        or (x2 > tw - EDGE_PX and x0 + tw < w)
+        or (y1 < EDGE_PX and y0 > 0)
+        or (y2 > th - EDGE_PX and y0 + th < h)
+    )
 
 
 def nms(boxes: list[list[float]]) -> list[list[float]]:
@@ -51,13 +55,13 @@ def nms(boxes: list[list[float]]) -> list[list[float]]:
 
 class Teacher:
     def __init__(self) -> None:
-        from rfdetr import RFDETRLarge
+        from rfdetr import RFDETRLarge  # pyright: ignore[reportMissingImports] — installed only in the detector_finetune image
 
         self.model = RFDETRLarge()
 
     def boxes(self, img) -> list[list[float]]:
         """[COCO class id, score, x1, y1, x2, y2] in pixels of `img` (PIL RGB)."""
-        import torch
+        import torch  # pyright: ignore[reportMissingImports] — installed only in the detector_finetune image
 
         w, h = img.size
         vs = list(views(w, h))

@@ -136,8 +136,12 @@ class ReolinkPtz:
     two E1 Outdoor CX on 11.12."""
 
     _OPS: ClassVar[dict[str, str]] = {
-        "left": "Left", "right": "Right", "up": "Up", "down": "Down",
-        "zoom_in": "ZoomInc", "zoom_out": "ZoomDec",
+        "left": "Left",
+        "right": "Right",
+        "up": "Up",
+        "down": "Down",
+        "zoom_in": "ZoomInc",
+        "zoom_out": "ZoomDec",
     }
 
     def __init__(self, creds: CameraCreds) -> None:
@@ -145,19 +149,22 @@ class ReolinkPtz:
 
     async def _get(self, cmd: str, param: dict | None = None) -> dict:
         return await _call(
-            self._creds, cmd,
+            self._creds,
+            cmd,
             [{"cmd": cmd, "action": 0, "param": param or {"channel": 0}}],
         )
 
     async def _ctrl(self, op: str, **more: Any) -> None:
         await _call(
-            self._creds, "PtzCtrl",
+            self._creds,
+            "PtzCtrl",
             [{"cmd": "PtzCtrl", "param": {"channel": 0, "op": op, **more}}],
         )
 
     async def ability(self) -> PtzAbility:
         value = await _call(
-            self._creds, "GetAbility",
+            self._creds,
+            "GetAbility",
             [{"cmd": "GetAbility", "param": {"User": {"userName": self._creds.user}}}],
         )
         chans = (value.get("Ability") or {}).get("abilityChn") or [{}]
@@ -187,7 +194,8 @@ class ReolinkPtz:
     async def presets(self) -> list[Preset]:
         return [
             Preset(int(s["id"]), str(s.get("name") or ""))
-            for s in await self._slots() if s.get("enable")
+            for s in await self._slots()
+            if s.get("enable")
         ]
 
     async def free_preset_id(self) -> int:
@@ -209,19 +217,44 @@ class ReolinkPtz:
 
     async def save_preset(self, preset_id: int, name: str) -> None:
         await _call(
-            self._creds, "SetPtzPreset",
-            [{"cmd": "SetPtzPreset", "action": 0, "param": {"PtzPreset": {
-                "channel": 0, "enable": 1, "id": int(preset_id), "name": name,
-            }}}],
+            self._creds,
+            "SetPtzPreset",
+            [
+                {
+                    "cmd": "SetPtzPreset",
+                    "action": 0,
+                    "param": {
+                        "PtzPreset": {
+                            "channel": 0,
+                            "enable": 1,
+                            "id": int(preset_id),
+                            "name": name,
+                        }
+                    },
+                }
+            ],
         )
 
     async def guard_here(self) -> None:
         await _call(
-            self._creds, "SetPtzGuard",
-            [{"cmd": "SetPtzGuard", "action": 0, "param": {"PtzGuard": {
-                "channel": 0, "cmdStr": "setPos", "bSaveCurrentPos": 1,
-                "benable": 1, "bexistPos": 1, "timeout": _GUARD_TIMEOUT_S,
-            }}}],
+            self._creds,
+            "SetPtzGuard",
+            [
+                {
+                    "cmd": "SetPtzGuard",
+                    "action": 0,
+                    "param": {
+                        "PtzGuard": {
+                            "channel": 0,
+                            "cmdStr": "setPos",
+                            "bSaveCurrentPos": 1,
+                            "benable": 1,
+                            "bexistPos": 1,
+                            "timeout": _GUARD_TIMEOUT_S,
+                        }
+                    },
+                }
+            ],
         )
         # Read back: all three cameras here already answered `bexistPos` 1 with
         # `benable` 0, a guard position that guards nothing.
@@ -237,9 +270,9 @@ class ReolinkPtz:
 
     async def set_tracking(self, on: bool) -> None:
         await _call(
-            self._creds, "SetAiCfg",
-            [{"cmd": "SetAiCfg", "action": 0,
-              "param": {"channel": 0, "aiTrack": 1 if on else 0}}],
+            self._creds,
+            "SetAiCfg",
+            [{"cmd": "SetAiCfg", "action": 0, "param": {"channel": 0, "aiTrack": 1 if on else 0}}],
         )
         if await self.tracking() != on:
             raise RuntimeError("SetAiCfg: the camera kept its tracking as it was")
@@ -295,8 +328,7 @@ class Ptz:
         back. The motor self-check after a camera's restart is what moved south,
         and a restart of ours may have slept through one."""
         rows = await self._pool.fetch(
-            "SELECT id, ptz_away_since FROM cameras "
-            "WHERE enabled AND ptz_home_preset IS NOT NULL"
+            "SELECT id, ptz_away_since FROM cameras WHERE enabled AND ptz_home_preset IS NOT NULL"
         )
         for r in rows:
             if r["ptz_away_since"] is None:
@@ -359,9 +391,7 @@ class Ptz:
         creds = creds_for(row["stream_url"])
         if creds is None:
             raise NoPtz("camera has no reachable address or login in its stream")
-        return _Camera(
-            camera_id, row["slug"], creds, row["ptz_home_preset"], row["ptz_away_since"]
-        )
+        return _Camera(camera_id, row["slug"], creds, row["ptz_home_preset"], row["ptz_away_since"])
 
     async def _open(self, cam: _Camera) -> tuple[PtzAdapter, PtzAbility]:
         known = self._abilities.get(cam.creds.host)
@@ -399,8 +429,7 @@ class Ptz:
 
     async def _arrived(self, camera_id: UUID) -> None:
         await self._pool.execute(
-            "UPDATE cameras SET ptz_away_since = NULL "
-            "WHERE id = $1 AND ptz_away_since IS NOT NULL",
+            "UPDATE cameras SET ptz_away_since = NULL WHERE id = $1 AND ptz_away_since IS NOT NULL",
             camera_id,
         )
 
@@ -487,7 +516,8 @@ class Ptz:
         await self._pool.execute(
             "UPDATE cameras SET ptz_home_preset = $2, ptz_home_set_at = now(), "
             "ptz_away_since = NULL WHERE id = $1",
-            camera_id, preset_id,
+            camera_id,
+            preset_id,
         )
         log.info("camera %s home saved as preset %d (guard %s)", cam.slug, preset_id, guarded)
         return {"preset": preset_id, "guard": guarded}
@@ -504,12 +534,10 @@ class Ptz:
             "zoom": ability.zoom,
             "can_preset": ability.presets,
             "presets": [
-                {"id": p.id, "name": p.name, "home": p.id == cam.home_preset}
-                for p in presets
+                {"id": p.id, "name": p.name, "home": p.id == cam.home_preset} for p in presets
             ],
             # A home whose preset was deleted in the vendor's app is no home.
-            "home": cam.home_preset is not None
-            and cam.home_preset in {p.id for p in presets},
+            "home": cam.home_preset is not None and cam.home_preset in {p.id for p in presets},
             "away_since": cam.away_since.isoformat() if cam.away_since else None,
             "tracking": await adapter.tracking() if ability.tracking else None,
         }

@@ -222,7 +222,10 @@ class _Anchor:
     holding: bool = field(default=False)
 
     async def refresh_context(
-        self, width: int, height: int, crop_embed: CropEmbed | None,
+        self,
+        width: int,
+        height: int,
+        crop_embed: CropEmbed | None,
     ) -> None:
         self.ctx_bbox = (
             _context_bbox(self.bbox, width, height)
@@ -232,8 +235,14 @@ class _Anchor:
         self.ctx_emb = await crop_embed(self.ctx_bbox) if self.ctx_bbox and crop_embed else None
 
     async def follow(
-        self, wire: TrackWire, emb: np.ndarray, ts_ns: int, edge: bool,
-        width: int, height: int, crop_embed: CropEmbed | None,
+        self,
+        wire: TrackWire,
+        emb: np.ndarray,
+        ts_ns: int,
+        edge: bool,
+        width: int,
+        height: int,
+        crop_embed: CropEmbed | None,
     ) -> None:
         bbox = (wire.x1, wire.y1, wire.x2, wire.y2)
         # A context crop left at the old location cannot detect an IR change here.
@@ -314,8 +323,7 @@ def _successors(tick: _Tick, live_ids: set[int]) -> tuple[dict[int, TrackWire], 
             overlap = bbox_iou((w.x1, w.y1, w.x2, w.y2), a.bbox)
             emb = tick.emb_by_tid.get(target)
             if a.handover_only and (
-                emb is None or overlap < _TAKEOVER_IOU
-                or w.first_seen_ns <= a.last_observed_ns
+                emb is None or overlap < _TAKEOVER_IOU or w.first_seen_ns <= a.last_observed_ns
             ):
                 continue
             if emb is None:
@@ -424,9 +432,7 @@ class AnchorHold:
         return bool(self._by_cam.get(cam))
 
     def _count(self, cam: str, key: str) -> None:
-        self._stats.setdefault(cam, {})[key] = (
-            self._stats.setdefault(cam, {}).get(key, 0) + 1
-        )
+        self._stats.setdefault(cam, {})[key] = self._stats.setdefault(cam, {}).get(key, 0) + 1
 
     def drain_stats(self, cam: str) -> dict[str, int]:
         """Counts since the last drain, and reset. Called by the telemetry
@@ -519,12 +525,12 @@ class AnchorHold:
                     self._cap_logged_ns[cam] = ts_ns
                     log.warning(
                         "anchor registry full cam=%s (%d) — track=%s not armed",
-                        cam, _MAX_PER_CAMERA, tid,
+                        cam,
+                        _MAX_PER_CAMERA,
+                        tid,
                     )
                 return
-            carried_misses, carried_created = self._carried.get(cam, {}).pop(
-                tid, (0, 0)
-            )
+            carried_misses, carried_created = self._carried.get(cam, {}).pop(tid, (0, 0))
             anchor = _Anchor(
                 bbox=bbox,
                 emb=emb,
@@ -544,12 +550,13 @@ class AnchorHold:
             await anchor.refresh_context(frame_w, frame_h, crop_embed)
             anchors[tid] = anchor
             log.info(
-                "anchor set cam=%s track=%s class=%s bbox=(%.0f,%.0f,%.0f,%.0f) "
-                "ctx=%s%s",
-                cam, tid, wire.class_name, *bbox,
+                "anchor set cam=%s track=%s class=%s bbox=(%.0f,%.0f,%.0f,%.0f) ctx=%s%s",
+                cam,
+                tid,
+                wire.class_name,
+                *bbox,
                 "yes" if anchor.ctx_emb is not None else "no",
-                f" (carries {carried_misses}/{self._miss_limit} misses)"
-                if carried_misses else "",
+                f" (carries {carried_misses}/{self._miss_limit} misses)" if carried_misses else "",
             )
         else:
             await cur.follow(wire, emb, ts_ns, edge, frame_w, frame_h, crop_embed)
@@ -579,8 +586,15 @@ class AnchorHold:
         if not anchors:
             return [], {}
         tick = _Tick(
-            cam, emitted, crop_embed, ts_ns, candidate_dets, frame_w, frame_h,
-            emb_by_tid or {}, anchors,
+            cam,
+            emitted,
+            crop_embed,
+            ts_ns,
+            candidate_dets,
+            frame_w,
+            frame_h,
+            emb_by_tid or {},
+            anchors,
         )
         live_ids = {w.track_id for w in emitted}
         out: list[TrackWire] = []
@@ -602,7 +616,8 @@ class AnchorHold:
             if is_ignored is not None and is_ignored(a.bbox):
                 log.info(
                     "anchor released cam=%s track=%s (inside an ignore zone)",
-                    cam, tid,
+                    cam,
+                    tid,
                 )
                 del anchors[tid]
                 continue
@@ -631,9 +646,7 @@ class AnchorHold:
             self._count(cam, "held")
         return out, continuations
 
-    def _hand_over(
-        self, cam: str, tid: int, a: _Anchor, took: TrackWire
-    ) -> tuple[int, str, str]:
+    def _hand_over(self, cam: str, tid: int, a: _Anchor, took: TrackWire) -> tuple[int, str, str]:
         """Hand over what the anchor knows instead of stepping aside in
         silence. It has been watching this exact spot and just found a live
         subject of the same class standing on it, so the two ids are one
@@ -646,9 +659,10 @@ class AnchorHold:
             successor.created_ns = min(successor.created_ns, a.created_ns)
             successor.misses = max(successor.misses, a.misses)
         log.info(
-            "anchor handover cam=%s track=%s → %s%s (same subject, "
-            "presence continues)",
-            cam, tid, took.track_id,
+            "anchor handover cam=%s track=%s → %s%s (same subject, presence continues)",
+            cam,
+            tid,
+            took.track_id,
             f" as {a.identity_name}" if a.identity_name else "",
         )
         return tid, a.identity_gid, a.identity_name
@@ -656,15 +670,13 @@ class AnchorHold:
     async def _holds(self, tick: _Tick, tid: int, a: _Anchor, pending_young: bool) -> bool:
         """Whether an anchor with no live track and no taker keeps holding on
         this tick; False releases it."""
-        age_cap = (
-            self._max_age_ns
-            if a.class_id == _PERSON_CLASS_ID
-            else self._max_age_nonperson_ns
-        )
+        age_cap = self._max_age_ns if a.class_id == _PERSON_CLASS_ID else self._max_age_nonperson_ns
         if tick.ts_ns - a.created_ns > age_cap:
             log.warning(
                 "anchor released cam=%s track=%s (age cap %.1fh — sanity valve)",
-                tick.cam, tid, age_cap / 3.6e12,
+                tick.cam,
+                tid,
+                age_cap / 3.6e12,
             )
             return False
         if (
@@ -700,15 +712,16 @@ class AnchorHold:
         log.info(
             "anchor released cam=%s track=%s (no detector corroboration "
             "for %.0fs, and nobody of its kind is anywhere on this "
-            "camera)", tick.cam, tid, self._corroboration_ns / 1e9,
+            "camera)",
+            tick.cam,
+            tid,
+            self._corroboration_ns / 1e9,
         )
         self._count(tick.cam, "released")
         self._count(tick.cam, "uncorroborated")
         return False
 
-    async def _check_spot(
-        self, tick: _Tick, tid: int, a: _Anchor, pending_young: bool
-    ) -> bool:
+    async def _check_spot(self, tick: _Tick, tid: int, a: _Anchor, pending_young: bool) -> bool:
         crop_embed = tick.crop_embed
         # Late context capture: the frame can be missing on the tick the
         # anchor was created (SHM lookup miss), and without a retry that
@@ -742,7 +755,11 @@ class AnchorHold:
         a.misses += 1
         log.info(
             "anchor miss cam=%s track=%s dist=%.3f (%d/%d)",
-            tick.cam, tid, dist, a.misses, self._miss_limit,
+            tick.cam,
+            tid,
+            dist,
+            a.misses,
+            self._miss_limit,
         )
         if a.misses < self._miss_limit:
             return True
@@ -760,8 +777,10 @@ class AnchorHold:
         if not a.holding:
             a.holding = True
             log.info(
-                "anchor holding cam=%s track=%s (dist=%.3f) — presence "
-                "carried by appearance", tick.cam, tid, dist,
+                "anchor holding cam=%s track=%s (dist=%.3f) — presence carried by appearance",
+                tick.cam,
+                tid,
+                dist,
             )
 
     async def _rebaselined(
@@ -785,7 +804,11 @@ class AnchorHold:
         log.info(
             "anchor re-baselined cam=%s track=%s (global scene change: "
             "spot=%.3f ctx=%.3f — IR flip or similar; corroboration window "
-            "bounds a wrong re-baseline)", tick.cam, tid, dist, ctx_dist,
+            "bounds a wrong re-baseline)",
+            tick.cam,
+            tid,
+            dist,
+            ctx_dist,
         )
         return True
 
@@ -863,11 +886,11 @@ class AnchorHold:
                 db[0] <= mx or db[1] <= my or db[2] >= frame_w - mx or db[3] >= frame_h - my
             ):
                 continue
-            if any(
-                bbox_iou(db, (w.x1, w.y1, w.x2, w.y2)) >= _TAKEOVER_IOU for w in tick.emitted
-            ):
+            if any(bbox_iou(db, (w.x1, w.y1, w.x2, w.y2)) >= _TAKEOVER_IOU for w in tick.emitted):
                 continue
-            if any(o is not a and bbox_iou(db, o.bbox) >= _TAKEOVER_IOU for o in tick.anchors.values()):
+            if any(
+                o is not a and bbox_iou(db, o.bbox) >= _TAKEOVER_IOU for o in tick.anchors.values()
+            ):
                 continue
             cands.append(db)
         # Largest first: the nearest, most reliable crops.
@@ -898,7 +921,13 @@ class AnchorHold:
         log.info(
             "anchor re-seated cam=%s track=%s dist=%.3f (%.0f,%.0f)→(%.0f,%.0f) — "
             "subject moved, presence follows",
-            tick.cam, tid, dist, old[0], old[1], db[0], db[1],
+            tick.cam,
+            tid,
+            dist,
+            old[0],
+            old[1],
+            db[0],
+            db[1],
         )
         return True
 

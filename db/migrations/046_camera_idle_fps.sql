@@ -6,4 +6,4 @@
 -- detected at the idle cadence. NULL = adaptive off (constant target_fps).
 ALTER TABLE cameras ADD COLUMN idle_fps INTEGER;
 ALTER TABLE cameras ADD CONSTRAINT cameras_idle_fps_range
-    CHECK (idle_fps IS NULL OR (idle_fps >= 1 AND idle_fps <= target_fps));
+CHECK (idle_fps IS NULL OR (idle_fps >= 1 AND idle_fps <= target_fps));

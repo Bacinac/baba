@@ -104,10 +104,7 @@ def plan_tiles(width: int, height: int) -> list[TileSpec]:
     tile_len = min(long_side, _even(math.ceil((long_side + (n - 1) * overlap) / n)) + 2)
     # Evenly spread tile origins so the first starts at 0 and the last ends
     # exactly at the frame edge; intermediate ones overlap by construction.
-    origins = [
-        _even(round(i * (long_side - tile_len) / (n - 1))) if n > 1 else 0
-        for i in range(n)
-    ]
+    origins = [_even(round(i * (long_side - tile_len) / (n - 1))) if n > 1 else 0 for i in range(n)]
     tiles: list[TileSpec] = [TileSpec(0, 0, width, height)]
     for o in origins:
         end = min(long_side, o + tile_len)
@@ -133,9 +130,7 @@ def slice_tile(
         return pixels
     if pixel_format == "nv12":
         y_part = pixels[spec.y0 : spec.y1, spec.x0 : spec.x1]
-        uv_part = pixels[
-            height + spec.y0 // 2 : height + spec.y1 // 2, spec.x0 : spec.x1
-        ]
+        uv_part = pixels[height + spec.y0 // 2 : height + spec.y1 // 2, spec.x0 : spec.x1]
         return np.ascontiguousarray(np.concatenate([y_part, uv_part], axis=0))
     return np.ascontiguousarray(pixels[spec.y0 : spec.y1, spec.x0 : spec.x1])
 
@@ -201,17 +196,13 @@ def interior_seams(
     return frozenset(xs), frozenset(ys)
 
 
-def is_seam_clipped(
-    d: Detection, seam_xs: frozenset[int], seam_ys: frozenset[int]
-) -> bool:
+def is_seam_clipped(d: Detection, seam_xs: frozenset[int], seam_ys: frozenset[int]) -> bool:
     """True when a bbox edge lands on an interior tile seam — the object was
     cut by the tile boundary, so this is a PARTIAL view of something that
     continues into the neighbouring tile. Used both to dedup partials and to
     mark them maintain-only (a partial must never birth its own track id)."""
     b = d.bbox
-    return any(
-        abs(b.x1 - x) <= _SEAM_EPS or abs(b.x2 - x) <= _SEAM_EPS for x in seam_xs
-    ) or any(
+    return any(abs(b.x1 - x) <= _SEAM_EPS or abs(b.x2 - x) <= _SEAM_EPS for x in seam_xs) or any(
         abs(b.y1 - y) <= _SEAM_EPS or abs(b.y2 - y) <= _SEAM_EPS for y in seam_ys
     )
 

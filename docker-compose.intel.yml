@@ -33,7 +33,6 @@ x-intel-dri: &intel-dri
     - "${BABA_INTEL_RENDER_GID:-110}"
 
 services:
-
   detector:
     <<: *intel-dri
 

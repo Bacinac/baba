@@ -36,9 +36,7 @@ def sun_times(day: date, lat: float, lon: float) -> tuple[datetime, datetime] | 
         + 0.00148 * math.sin(3 * g)
     )
     phi = math.radians(lat)
-    cos_ha = math.cos(_ZENITH) / (math.cos(phi) * math.cos(decl)) - math.tan(
-        phi
-    ) * math.tan(decl)
+    cos_ha = math.cos(_ZENITH) / (math.cos(phi) * math.cos(decl)) - math.tan(phi) * math.tan(decl)
     if not -1.0 < cos_ha < 1.0:
         return None
     ha = math.degrees(math.acos(cos_ha))

@@ -16,10 +16,10 @@
 ALTER TABLE tracks ADD COLUMN IF NOT EXISTS face_native_at timestamptz;
 
 COMMENT ON COLUMN tracks.face_native_at IS
-    'When this track''s face was re-read from the recording at native '
-    'resolution. NULL means it has not been, not that there was nothing to '
-    'find.';
+'When this track''s face was re-read from the recording at native '
+'resolution. NULL means it has not been, not that there was nothing to '
+'find.';
 
 CREATE INDEX IF NOT EXISTS tracks_face_native_pending_idx
-    ON tracks (ended_at DESC)
-    WHERE class_id = 0 AND face_native_at IS NULL;
+ON tracks (ended_at DESC)
+WHERE class_id = 0 AND face_native_at IS NULL;

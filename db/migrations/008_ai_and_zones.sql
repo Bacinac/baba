@@ -22,38 +22,38 @@
 --   FK with ON DELETE CASCADE handles cleanup.
 
 CREATE TABLE IF NOT EXISTS ai_settings (
-    provider          text         PRIMARY KEY,
-    model             text         NOT NULL,
-    api_key_encrypted bytea        NOT NULL,
-    enabled           boolean      NOT NULL DEFAULT true,
-    last_used_at      timestamptz,
-    created_at        timestamptz  NOT NULL DEFAULT now(),
-    updated_at        timestamptz  NOT NULL DEFAULT now()
+    provider text PRIMARY KEY,
+    model text NOT NULL,
+    api_key_encrypted bytea NOT NULL,
+    enabled boolean NOT NULL DEFAULT true,
+    last_used_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 DROP TRIGGER IF EXISTS ai_settings_touch ON ai_settings;
 CREATE TRIGGER ai_settings_touch
-    BEFORE UPDATE ON ai_settings
-    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+BEFORE UPDATE ON ai_settings
+FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 
 CREATE TABLE IF NOT EXISTS zones (
-    id          uuid         PRIMARY KEY DEFAULT gen_random_uuid(),
-    camera_id   uuid         NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
-    name        text         NOT NULL,
-    kind        text         NOT NULL DEFAULT 'generic',
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    camera_id uuid NOT NULL REFERENCES cameras (id) ON DELETE CASCADE,
+    name text NOT NULL,
+    kind text NOT NULL DEFAULT 'generic',
     -- [[x,y], …] with x,y in [0,1]. Validated in the API layer; the DB
     -- only stores the array.
-    polygon     jsonb        NOT NULL,
-    color       text         NOT NULL DEFAULT '#f59e0b',
-    enabled     boolean      NOT NULL DEFAULT true,
-    created_at  timestamptz  NOT NULL DEFAULT now(),
-    updated_at  timestamptz  NOT NULL DEFAULT now()
+    polygon jsonb NOT NULL,
+    color text NOT NULL DEFAULT '#f59e0b',
+    enabled boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS zones_camera_idx ON zones(camera_id);
+CREATE INDEX IF NOT EXISTS zones_camera_idx ON zones (camera_id);
 
 DROP TRIGGER IF EXISTS zones_touch ON zones;
 CREATE TRIGGER zones_touch
-    BEFORE UPDATE ON zones
-    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+BEFORE UPDATE ON zones
+FOR EACH ROW EXECUTE FUNCTION touch_updated_at();

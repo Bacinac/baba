@@ -38,7 +38,9 @@
     key: keyof TrackingDefaults;
     label: MessageKey;
     hint: MessageKey;
-    min: number; max: number; step: number;
+    min: number;
+    max: number;
+    step: number;
     fmt: (v: number) => string;
     parse: (s: string) => number;
   }[] = [
@@ -46,7 +48,9 @@
       key: "stillness_ratio",
       label: "camera_stillness_ratio",
       hint: "camera_stillness_ratio_hint",
-      min: 0.05, max: 0.3, step: 0.01,
+      min: 0.05,
+      max: 0.3,
+      step: 0.01,
       fmt: (v: number) => `${Math.round(v * 100)}%`,
       parse: (s: string) => parseFloat(s),
     },
@@ -54,7 +58,9 @@
       key: "park_seconds",
       label: "camera_park_seconds",
       hint: "camera_park_seconds_hint",
-      min: 15, max: 300, step: 5,
+      min: 15,
+      max: 300,
+      step: 5,
       fmt: (v: number) => `${v}s`,
       parse: (s: string) => parseInt(s, 10),
     },
@@ -62,7 +68,9 @@
       key: "lost_seconds",
       label: "camera_lost_seconds",
       hint: "camera_lost_seconds_hint",
-      min: 5, max: 120, step: 5,
+      min: 5,
+      max: 120,
+      step: 5,
       fmt: (v: number) => `${v}s`,
       parse: (s: string) => parseInt(s, 10),
     },
@@ -70,7 +78,9 @@
       key: "reid_lost_seconds",
       label: "camera_reid_lost_seconds",
       hint: "camera_reid_lost_seconds_hint",
-      min: 0, max: 300, step: 10,
+      min: 0,
+      max: 300,
+      step: 10,
       fmt: (v: number) => `${v}s`,
       parse: (s: string) => parseInt(s, 10),
     },
@@ -90,10 +100,13 @@
           <div class="mt-1 flex items-center gap-3">
             <input
               type="range"
-              min={r.min} max={r.max} step={r.step}
+              min={r.min}
+              max={r.max}
+              step={r.step}
               value={drag[r.key] ?? defaults[r.key]}
               disabled={saving}
-              oninput={(e) => (drag = { ...drag, [r.key]: r.parse((e.target as HTMLInputElement).value) })}
+              oninput={(e) =>
+                (drag = { ...drag, [r.key]: r.parse((e.target as HTMLInputElement).value) })}
               onchange={(e) => save({ [r.key]: r.parse((e.target as HTMLInputElement).value) })}
               class="w-full accent-sky-500"
             />

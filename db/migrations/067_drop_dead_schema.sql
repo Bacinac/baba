@@ -23,5 +23,5 @@ DROP TABLE IF EXISTS identity_suggestions;
 ALTER TABLE cameras DROP COLUMN IF EXISTS hw_decode;
 
 ALTER TABLE tracks
-    DROP COLUMN IF EXISTS face_negations,
-    DROP COLUMN IF EXISTS face_confirmations;
+DROP COLUMN IF EXISTS face_negations,
+DROP COLUMN IF EXISTS face_confirmations;

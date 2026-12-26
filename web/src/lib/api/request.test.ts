@@ -17,7 +17,10 @@ describe("request", () => {
     const fetch = vi.fn(() => Promise.resolve(reply(200, [])));
     vi.stubGlobal("fetch", fetch);
     await api.listCameras();
-    expect(fetch).toHaveBeenCalledWith("/api/cameras", expect.objectContaining({ credentials: "include" }));
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/cameras",
+      expect.objectContaining({ credentials: "include" }),
+    );
   });
 
   it("says a server that did not answer in the kit's words", async () => {

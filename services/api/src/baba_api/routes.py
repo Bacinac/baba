@@ -85,10 +85,12 @@ def _camera_seen_by(row, user: AuthUser) -> Camera:
     cam = Camera(**dict(row))
     if role_at_least(user.role, "admin"):
         return cam
-    return cam.model_copy(update={
-        "stream_url": mask_credentials(cam.stream_url),
-        "substream_url": cam.substream_url and mask_credentials(cam.substream_url),
-    })
+    return cam.model_copy(
+        update={
+            "stream_url": mask_credentials(cam.stream_url),
+            "substream_url": cam.substream_url and mask_credentials(cam.substream_url),
+        }
+    )
 
 
 @router.get("/cameras", response_model=list[Camera])
@@ -191,10 +193,19 @@ async def get_camera(
     return _camera_seen_by(row, user)
 
 
-_CAMERA_NOT_NULL = frozenset({
-    "analysis_stream", "color", "downscale_max_edge", "enabled", "maintain_conf", "name",
-    "recording_enabled", "stream_url", "target_fps",
-})
+_CAMERA_NOT_NULL = frozenset(
+    {
+        "analysis_stream",
+        "color",
+        "downscale_max_edge",
+        "enabled",
+        "maintain_conf",
+        "name",
+        "recording_enabled",
+        "stream_url",
+        "target_fps",
+    }
+)
 
 
 # Columns that cannot hold NULL, so a patch may not send one. `model_dump(
@@ -210,9 +221,7 @@ _CAMERA_NOT_NULL = frozenset({
 def reject_nulls(fields: dict[str, Any], not_null: frozenset[str]) -> None:
     empty = sorted(k for k in fields if k in not_null and fields[k] is None)
     if empty:
-        raise HTTPException(
-            422, f"these fields cannot be cleared: {', '.join(empty)}"
-        )
+        raise HTTPException(422, f"these fields cannot be cleared: {', '.join(empty)}")
 
 
 # Fields whose change is checked together with a partner field: the check
@@ -434,8 +443,7 @@ async def delete_camera(
     # `tracks` rows cascade away with the camera, so we can't recover them
     # afterwards. The segment tree is removed wholesale by slug (below).
     track_media = await pool.fetch(
-        "SELECT crop_path, thumbnail_path, face_crop_path FROM tracks "
-        "WHERE camera_id = $1",
+        "SELECT crop_path, thumbnail_path, face_crop_path FROM tracks WHERE camera_id = $1",
         camera_id,
     )
     result = await pool.execute("DELETE FROM cameras WHERE id = $1", camera_id)
@@ -478,7 +486,7 @@ async def delete_camera(
                 log.exception("failed to unlink %s", rel)
 
     await asyncio.to_thread(_cleanup)
-    return None
+    return
 
 
 # --- global tracking defaults (the base layer under per-camera overrides) ---
@@ -706,7 +714,7 @@ async def test_connection(payload: TestConnectionIn) -> TestConnectionOut:
         try:
             num, den = s.split("/")
             n, d = float(num), float(den)
-        except (ValueError, AttributeError):
+        except ValueError, AttributeError:
             return None
         return n / d if d else None
 

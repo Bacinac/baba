@@ -12,5 +12,5 @@
 ALTER TABLE track_embedding_samples ADD COLUMN IF NOT EXISTS at_rest boolean;
 
 CREATE INDEX IF NOT EXISTS track_embedding_samples_moving_idx
-    ON track_embedding_samples (track_id, confidence DESC)
- WHERE at_rest IS NOT TRUE;
+ON track_embedding_samples (track_id, confidence DESC)
+WHERE at_rest IS NOT TRUE;

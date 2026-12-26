@@ -35,13 +35,17 @@ class WorkBudget:
 
     def __init__(self, name: str, *, burst: int, per_minute: float) -> None:
         self.name = name
-        self._bucket = TokenBucketLimiter(capacity=burst, refill_per_s=per_minute / 60.0, max_keys=1_000)
+        self._bucket = TokenBucketLimiter(
+            capacity=burst, refill_per_s=per_minute / 60.0, max_keys=1_000
+        )
         self._retry_after = {"Retry-After": str(math.ceil(60.0 / per_minute))}
 
     def spend(self, user: AuthUser) -> None:
         if not self._bucket.take(f"{user.id}:{user.username}"):
             log.warning("rate limit: %s budget exhausted for %s", self.name, user.username)
-            raise HTTPException(429, f"too many {self.name} requests; try again shortly", headers=self._retry_after)
+            raise HTTPException(
+                429, f"too many {self.name} requests; try again shortly", headers=self._retry_after
+            )
 
     async def __call__(self, user: AuthUser = Depends(current_user)) -> None:
         self.spend(user)

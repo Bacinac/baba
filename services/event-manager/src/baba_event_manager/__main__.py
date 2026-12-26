@@ -16,7 +16,6 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import msgspec
-import nats
 from baba_core import (
     PET_GROUP,
     VEHICLE_GROUP,
@@ -40,6 +39,7 @@ from baba_core.wire import SUBJECT_TELEMETRY_WILDCARD, TrackWire
 from baba_core.wire import TracksMessage as _TracksMessage
 from home_core.health import HealthMarker
 from home_core.tasks import spawn
+from nats.aio.client import Client as NATS
 
 from baba_event_manager._gating import (
     _ZONE_CLASS_REJECTED,
@@ -110,11 +110,7 @@ def came_to_rest(
     """
     if cur_state == "parked" and not already_emitted:
         return True
-    return (
-        last_state == "active"
-        and cur_state in ("stationary", "parked")
-        and not at_frame_edge
-    )
+    return last_state == "active" and cur_state in ("stationary", "parked") and not at_frame_edge
 
 
 def _travel_px(rec: TrackState) -> float:
@@ -242,9 +238,7 @@ class EventManager:
         # REBUILT from the catalogue in one loop, so all ~45 read sites go
         # live at once and a new knob needs no wiring here — the alternative,
         # a setter per threshold, is how one gets forgotten.
-        self._tunables = Settings(
-            REID_TUNABLES, {n: getattr(config, n) for n in REID_TUNABLES}
-        )
+        self._tunables = Settings(REID_TUNABLES, {n: getattr(config, n) for n in REID_TUNABLES})
         self._stats = StatsCollector(service="event-manager")
         # state[camera_slug][local_track_id] = TrackState
         self._state: dict[str, dict[int, TrackState]] = {}
@@ -266,7 +260,7 @@ class EventManager:
 
         self._heatmap = HeatmapAccumulator()
         self._listener: ResilientListener | None = None
-        self._nc: nats.NATS | None = None
+        self._nc: NATS | None = None
         # Authoritative per-camera snapshot for off-box consumers (DIDA
         # mirrors it and runs no sweeps of its own). Built once NATS is up.
         self._snapshot: StateSnapshotPublisher | None = None
@@ -436,8 +430,7 @@ class EventManager:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
-        if self._listener is not None:
-            await self._listener.stop()
+        await self._listener.stop()
         await self._notification_tasks.stop()
         await self._stats.stop()
         await drain_quietly(self._nc)
@@ -469,12 +462,8 @@ class EventManager:
         """
         if self._snapshot is None:
             return
-        for row in await c.fetch(
-            "SELECT id, name, light_condition FROM cameras WHERE enabled"
-        ):
-            await self._snapshot.update_light(
-                str(row["id"]), row["name"], row["light_condition"]
-            )
+        for row in await c.fetch("SELECT id, name, light_condition FROM cameras WHERE enabled"):
+            await self._snapshot.update_light(str(row["id"]), row["name"], row["light_condition"])
 
     async def _refresh_scene_regions(self, c) -> None:
         """Load region_id → {slug, state} for the status NOTIFY (which carries
@@ -503,9 +492,7 @@ class EventManager:
         for rid, region in regions.items():
             info = await self._resolver.get(region["slug"])
             if info is not None:
-                await self._snapshot.update_scene(
-                    str(info.id), info.name, rid, region["state"]
-                )
+                await self._snapshot.update_scene(str(info.id), info.name, rid, region["state"])
 
     async def _on_scene_status(self, payload: str) -> None:
         if self._snapshot is None:
@@ -562,9 +549,7 @@ class EventManager:
         from dataclasses import replace
 
         assert self._pool is not None
-        raw = await self._pool.fetchval(
-            "SELECT value FROM app_settings WHERE key = $1", REID_KEY
-        )
+        raw = await self._pool.fetchval("SELECT value FROM app_settings WHERE key = $1", REID_KEY)
         self._tunables.apply(raw)
         updated = {
             name: (
@@ -634,16 +619,25 @@ class EventManager:
         return True
 
     async def _emit_track_event(
-        self, camera_slug: str, event: TrackEvent, timestamp_ns: int,
+        self,
+        camera_slug: str,
+        event: TrackEvent,
+        timestamp_ns: int,
     ) -> None:
         assert self._pool is not None and self._zones is not None
         cam = await self._resolver.get(camera_slug)
         if cam is None:
             return
-        zone = self._zones.zone_meta(camera_slug, event.zone_id) if event.zone_id is not None else None
+        zone = (
+            self._zones.zone_meta(camera_slug, event.zone_id) if event.zone_id is not None else None
+        )
         if await write_track_event(
-            self._pool, cam.id, event, timestamp_ns,
-            zone_name=zone.name if zone else None, zone_kind=zone.kind if zone else None,
+            self._pool,
+            cam.id,
+            event,
+            timestamp_ns,
+            zone_name=zone.name if zone else None,
+            zone_kind=zone.kind if zone else None,
         ):
             self._stats.incr("events")
 
@@ -678,15 +672,12 @@ class EventManager:
                 rec = self._continued_record(cam, msg, t)
                 parked_closed = self._finalizations.parked_visit_closed(rec)
                 departed_motion = None
+                departed_from = None
                 # A vehicle whose visit was closed when it parked, moving again:
                 # that is a departure, and departures are their own visit. Drop
                 # the closed record so a fresh track id and start time are
                 # minted instead of reopening a row already written.
-                if (
-                    rec is not None
-                    and parked_closed
-                    and (t.motion_state or "active") == "active"
-                ):
+                if rec is not None and parked_closed and (t.motion_state or "active") == "active":
                     departed_motion = rec.last_motion_state
                     departed_from = rec.rest_bbox or rec.last_bbox
                     cam.pop(t.track_id, None)
@@ -803,7 +794,10 @@ class EventManager:
         # phantom that only later earns a confident hit), and inheriting that
         # whole span would invent a visit that never happened.
         first_ns = msg.timestamp_ns
-        if t.first_seen_ns and 0 < msg.timestamp_ns - t.first_seen_ns <= _FIRST_SEEN_BACKDATE_MAX_NS:
+        if (
+            t.first_seen_ns
+            and 0 < msg.timestamp_ns - t.first_seen_ns <= _FIRST_SEEN_BACKDATE_MAX_NS
+        ):
             first_ns = t.first_seen_ns
         cx = (t.x1 + t.x2) / 2.0
         cy = (t.y1 + t.y2) / 2.0
@@ -928,9 +922,7 @@ class EventManager:
         rest = (
             rec.ever_active
             and _travel_ratio(rec) >= self._config.static_move_ratio
-            and came_to_rest(
-                rec.last_motion_state, cur_motion, at_frame_edge, rec.parked_emitted
-            )
+            and came_to_rest(rec.last_motion_state, cur_motion, at_frame_edge, rec.parked_emitted)
         )
         bbox = (t.x1, t.y1, t.x2, t.y2)
         if cur_motion in ("stationary", "parked"):
@@ -946,13 +938,26 @@ class EventManager:
             if _left_rest(rec.rest_bbox, bbox, self._config.static_move_ratio):
                 rec.unpark_pending = False
                 rec.parked_emitted = False
-                pending.append(TrackEvent("object_unparked", t.track_id, rec.db_track_id, t.class_id, t.class_name, bbox))
+                pending.append(
+                    TrackEvent(
+                        "object_unparked",
+                        t.track_id,
+                        rec.db_track_id,
+                        t.class_id,
+                        t.class_name,
+                        bbox,
+                    )
+                )
             return
         if cur_motion == rec.last_motion_state and not rest:
             return
         if rest:
             rec.parked_emitted = True
-            pending.append(TrackEvent("object_parked", t.track_id, rec.db_track_id, t.class_id, t.class_name, bbox))
+            pending.append(
+                TrackEvent(
+                    "object_parked", t.track_id, rec.db_track_id, t.class_id, t.class_name, bbox
+                )
+            )
             # A vehicle that has come to rest has finished its arrival, so
             # close the visit here rather than holding the row open for the
             # hours it stands there. That delay was not cosmetic: `tracks` is
@@ -975,7 +980,16 @@ class EventManager:
             # the departure tile opens on the camera's last one.
             if _left_rest(rec.rest_bbox, bbox, self._config.static_move_ratio):
                 rec.parked_emitted = False
-                pending.append(TrackEvent("object_unparked", t.track_id, rec.db_track_id, t.class_id, t.class_name, bbox))
+                pending.append(
+                    TrackEvent(
+                        "object_unparked",
+                        t.track_id,
+                        rec.db_track_id,
+                        t.class_id,
+                        t.class_name,
+                        bbox,
+                    )
+                )
             else:
                 rec.unpark_pending = True
         rec.last_motion_state = cur_motion
@@ -1026,18 +1040,24 @@ class EventManager:
                 # written down, so both hunts were guesswork against live data.
                 if rule.min_confidence is not None and t.confidence < rule.min_confidence:
                     log.debug(
-                        "zone reject cam=%s tid=%s class=%s zone=%s "
-                        "min_confidence %.3f < %.3f",
-                        msg.camera_id, t.track_id, t.class_name, zid,
-                        t.confidence, rule.min_confidence,
+                        "zone reject cam=%s tid=%s class=%s zone=%s min_confidence %.3f < %.3f",
+                        msg.camera_id,
+                        t.track_id,
+                        t.class_name,
+                        zid,
+                        t.confidence,
+                        rule.min_confidence,
                     )
                     continue
                 if rule.min_area_pct is not None and bbox_area_pct < rule.min_area_pct:
                     log.debug(
-                        "zone reject cam=%s tid=%s class=%s zone=%s "
-                        "min_area_pct %.5f < %.5f",
-                        msg.camera_id, t.track_id, t.class_name, zid,
-                        bbox_area_pct, rule.min_area_pct,
+                        "zone reject cam=%s tid=%s class=%s zone=%s min_area_pct %.5f < %.5f",
+                        msg.camera_id,
+                        t.track_id,
+                        t.class_name,
+                        zid,
+                        bbox_area_pct,
+                        rule.min_area_pct,
                     )
                     continue
                 if rule.min_dwell_ms is not None:
@@ -1053,9 +1073,19 @@ class EventManager:
         current, dwell_ms, cooldown_s = self._admitting_zones(msg, t)
 
         def fire(kind: EventKind, zid: Any) -> None:
-            if self._zone_cooldown_ok(zid, t.class_name, kind, cooldown_s.get(zid, 0), msg.timestamp_ns):
+            if self._zone_cooldown_ok(
+                zid, t.class_name, kind, cooldown_s.get(zid, 0), msg.timestamp_ns
+            ):
                 pending.append(
-                    TrackEvent(kind, t.track_id, rec.db_track_id, t.class_id, t.class_name, rec.last_bbox, zid)
+                    TrackEvent(
+                        kind,
+                        t.track_id,
+                        rec.db_track_id,
+                        t.class_id,
+                        t.class_name,
+                        rec.last_bbox,
+                        zid,
+                    )
                 )
 
         previous = frozenset(rec.inside_zones)
@@ -1156,6 +1186,7 @@ class EventManager:
         identities, identity_sources, identity_since = await self._people_on_screen(
             msg.camera_id, info.id, live_people
         )
+        assert self._snapshot is not None
         back = await self._snapshot.update_vision(
             str(info.id),
             info.name,
@@ -1233,6 +1264,7 @@ class EventManager:
         lens, the last written event is the state across restarts."""
         kind = "camera_online" if change.online else "camera_offline"
         since = change.since_ns if change.since_ns is not None else time.time_ns()
+        assert self._pool is not None
         status = await self._pool.execute(
             """
             INSERT INTO events (camera_id, kind, at, payload)
@@ -1260,6 +1292,7 @@ class EventManager:
             return
         self._lens_state[msg.camera_id] = now
         kind = "lens_obstructed" if now else "lens_cleared"
+        assert self._pool is not None
         status = await self._pool.execute(
             """
             INSERT INTO events (camera_id, kind, at, payload)
@@ -1288,6 +1321,7 @@ class EventManager:
             return
         self._view_state[msg.camera_id] = now
         kind = "camera_moved" if now else "camera_returned"
+        assert self._pool is not None
         status = await self._pool.execute(
             """
             INSERT INTO events (camera_id, kind, at, payload)
@@ -1313,6 +1347,7 @@ class EventManager:
         """
         if self._live_identity is None or not tracks:
             return {}, {}, {}
+        assert self._pool is not None
         async with self._pool.acquire() as conn:
             matched = await self._live_identity.resolve(conn, slug, camera_id, tracks)
         # When each of them has been here: the open episode's start, from the
@@ -1453,7 +1488,8 @@ class EventManager:
                  SELECT 1 FROM track_embedding_samples s
                   WHERE s.track_id = t.id AND {ELIGIBLE_FACE})
             """,  # noqa: S608
-            *face_args(self._config), track_id,
+            *face_args(self._config),
+            track_id,
         )
 
     async def _reid_resweep_once(self) -> int:
@@ -1503,7 +1539,9 @@ class EventManager:
                 else:
                     log.info(
                         "late face link declined for track %s: nearest %.3f and "
-                        "another identity at %.3f", c["track_id"], c["dist"],
+                        "another identity at %.3f",
+                        c["track_id"],
+                        c["dist"],
                         c["next_dist"] if c["next_dist"] is not None else -1.0,
                     )
             if not keep:
@@ -1677,11 +1715,10 @@ class EventManager:
         message on the bus. Thirty seconds is far under the time a car spends
         parked, and the snapshot only republishes on change.
         """
+        assert self._pool is not None and self._snapshot is not None
         while True:
             try:
-                await self._snapshot.update_parked(
-                    await parked_assignments(self._pool)
-                )
+                await self._snapshot.update_parked(await parked_assignments(self._pool))
             except Exception:
                 log.exception("parked refresh failed — continuing")
             await asyncio.sleep(30)
@@ -1735,7 +1772,7 @@ class EventManager:
         await self._finalizations.finish(self._finalize)
 
     async def _record_suppressed(self, local_tid: int, rec: TrackState, closed: _Closed) -> None:
-        assert self._pool is not None and rec.db_track_id is not None
+        assert self._pool is not None
         inserted = await self._pool.fetchval(
             """
             INSERT INTO tracks_all (id, camera_id, local_track_id, class_id, class_name,
@@ -1746,9 +1783,18 @@ class EventManager:
                     $7::timestamptz + $12::interval)
             ON CONFLICT (id) DO NOTHING RETURNING id
             """,
-            rec.db_track_id, closed.cam.id, local_tid, rec.class_id, rec.class_name,
-            closed.started_at, closed.ended_at, rec.n_observations, rec.ever_active,
-            rec.came_to_rest, closed.hidden_by, ANONYMOUS,
+            rec.db_track_id,
+            closed.cam.id,
+            local_tid,
+            rec.class_id,
+            rec.class_name,
+            closed.started_at,
+            closed.ended_at,
+            rec.n_observations,
+            rec.ever_active,
+            rec.came_to_rest,
+            closed.hidden_by,
+            ANONYMOUS,
         )
         if inserted is not None:
             self._stats.incr("tracks_suppressed")
@@ -1763,17 +1809,23 @@ class EventManager:
         for zid in list(rec.inside_zones.keys()):
             if zid in rec.enter_emitted:
                 await self._emit_track_event(
-                    cam_slug, TrackEvent("zone_exit", local_tid, rec.db_track_id,
-                                         rec.class_id, rec.class_name, rec.last_bbox, zid),
+                    cam_slug,
+                    TrackEvent(
+                        "zone_exit",
+                        local_tid,
+                        rec.db_track_id,
+                        rec.class_id,
+                        rec.class_name,
+                        rec.last_bbox,
+                        zid,
+                    ),
                     rec.last_seen_ns,
                 )
         rec.inside_zones.clear()
         rec.dwell_emitted.clear()
         rec.enter_emitted.clear()
 
-    async def _classify(
-        self, cam_slug: str, local_tid: int, rec: TrackState
-    ) -> _Closed | None:
+    async def _classify(self, cam_slug: str, local_tid: int, rec: TrackState) -> _Closed | None:
         """Whether the track existed, what it was, and which gate, if any,
         hides it. None when there is nothing to file."""
         # A visit spans first appearance → last EVIDENCE. Coasted frames are
@@ -1919,8 +1971,6 @@ class EventManager:
             return
 
         track_id = rec.db_track_id
-        if track_id is None:
-            raise RuntimeError("finalization requires a reserved track UUID")
         rel_path = await self._thumbnail(cam_slug, closed, rec, track_id)
         assert self._pool is not None
         async with self._pool.acquire() as conn:  # noqa: SIM117 (kept nested on purpose)
@@ -1991,9 +2041,7 @@ class EventManager:
                     )
                 if seg is not None:
                     offset = (mid_dt - seg["started_at"]).total_seconds()
-                    rel_path = await self._thumbs.from_recording(
-                        str(track_id), seg["path"], offset
-                    )
+                    rel_path = await self._thumbs.from_recording(str(track_id), seg["path"], offset)
             except Exception:
                 log.exception("recording-based thumbnail failed")
         if rel_path is None:

@@ -28,40 +28,47 @@
 -- ------------------------------------------------------------- 1. doorbell
 
 ALTER TABLE cameras
-    ADD COLUMN IF NOT EXISTS doorbell boolean NOT NULL DEFAULT false;
+ADD COLUMN IF NOT EXISTS doorbell boolean NOT NULL DEFAULT false;
 
 -- Seed the documented default (BABA_DOORBELL_SLUGS defaults to "doorbell").
 -- The doorbell service re-syncs from its own config on every start, so a
 -- deployment using a different slug converges on its next boot.
-UPDATE cameras SET doorbell = true WHERE slug = 'doorbell' AND NOT doorbell;
+UPDATE cameras SET doorbell = true
+WHERE slug = 'doorbell' AND NOT doorbell;
 
 -- ------------------------------------------------- 2. gate labels → English
 
 UPDATE scene_regions
-   SET states = array_replace(array_replace(states, 'otvoreno', 'open'),
-                              'zatvoreno', 'closed')
- WHERE states && ARRAY['otvoreno', 'zatvoreno'];
+SET
+    states = array_replace(
+        array_replace(states, 'otvoreno', 'open'),
+        'zatvoreno', 'closed'
+    )
+WHERE states && ARRAY['otvoreno', 'zatvoreno'];
 
 UPDATE scene_region_prototypes
-   SET state_label = CASE state_label
-                         WHEN 'otvoreno' THEN 'open'
-                         WHEN 'zatvoreno' THEN 'closed'
-                         ELSE state_label
-                     END
- WHERE state_label IN ('otvoreno', 'zatvoreno');
+SET
+    state_label = CASE state_label
+        WHEN 'otvoreno' THEN 'open'
+        WHEN 'zatvoreno' THEN 'closed'
+        ELSE state_label
+    END
+WHERE state_label IN ('otvoreno', 'zatvoreno');
 
 UPDATE scene_region_status
-   SET current_state = CASE current_state
-                           WHEN 'otvoreno' THEN 'open'
-                           WHEN 'zatvoreno' THEN 'closed'
-                           ELSE current_state
-                       END,
-       last_label_raw = CASE last_label_raw
-                            WHEN 'otvoreno' THEN 'open'
-                            WHEN 'zatvoreno' THEN 'closed'
-                            ELSE last_label_raw
-                        END
- WHERE current_state IN ('otvoreno', 'zatvoreno')
+SET
+    current_state = CASE current_state
+        WHEN 'otvoreno' THEN 'open'
+        WHEN 'zatvoreno' THEN 'closed'
+        ELSE current_state
+    END,
+    last_label_raw = CASE last_label_raw
+        WHEN 'otvoreno' THEN 'open'
+        WHEN 'zatvoreno' THEN 'closed'
+        ELSE last_label_raw
+    END
+WHERE
+    current_state IN ('otvoreno', 'zatvoreno')
     OR last_label_raw IN ('otvoreno', 'zatvoreno');
 
 -- --------------------------------------------- 3. scene status live NOTIFY
@@ -83,5 +90,5 @@ $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS scene_region_status_notify ON scene_region_status;
 CREATE TRIGGER scene_region_status_notify
-    AFTER INSERT OR UPDATE ON scene_region_status
-    FOR EACH ROW EXECUTE FUNCTION scene_status_notify();
+AFTER INSERT OR UPDATE ON scene_region_status
+FOR EACH ROW EXECUTE FUNCTION scene_status_notify();

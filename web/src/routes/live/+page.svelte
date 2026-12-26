@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { formatNumber } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { onMount, onDestroy } from "svelte";
@@ -10,7 +11,7 @@
   let loading = $state(true);
   let error = $state<string | null>(null);
   // slug → live status (measured fps + current detections for the badges)
-  let status = $state<Record<string, LiveStatus>>({});
+  let status = $state<Partial<Record<string, LiveStatus>>>({});
   let parked = $state<ParkedVehicle[]>([]);
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let parkedFetchedAt = 0;
@@ -43,7 +44,7 @@
     await Promise.all([refresh(), liveOverlay.load()]);
     await pollStatus();
     // 1 s cadence: drives both the measured-fps label and the count chips.
-    pollTimer = setInterval(pollStatus, 1000);
+    pollTimer = setInterval(() => void pollStatus(), 1000);
   });
   onDestroy(() => {
     if (pollTimer !== null) clearInterval(pollTimer);
@@ -60,7 +61,7 @@
   <ul class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
     {#each cameras as cam (cam.id)}
       <li class="rounded-lg border border-baba-border bg-baba-panel p-3">
-        <a class="block" href={`/live/${cam.slug}`}>
+        <a class="block" href={resolve("/live/[slug]", { slug: cam.slug })}>
           <!-- Grid tile = a still of the detector's downscaled SHM frame,
                re-asked every second. Image decode, never a video-decode
                context, so every camera renders at once without exhausting the
@@ -68,13 +69,21 @@
                replaced, a tile that stops updating says so instead of showing
                an old frame as live. The full MSE video lives on the per-camera
                detail view. -->
-          <LiveTile cameraId={cam.id} name={cam.name} boxes={liveOverlay.boxes}
-                    parked={parked.filter((p) => p.camera_id === cam.id)} />
+          <LiveTile
+            cameraId={cam.id}
+            name={cam.name}
+            boxes={liveOverlay.boxes}
+            parked={parked.filter((p) => p.camera_id === cam.id)}
+          />
           <div class="font-medium">{cam.name}</div>
           <div class="text-s text-baba-text-faint">
             <!-- Measured effective rate (adaptive), not the configured target:
                  0 when the camera's quiet, ramps up on activity. -->
-            {formatNumber(status[cam.slug]?.fps ?? 0, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} {t("cameras_fps_suffix")}
+            {formatNumber(status[cam.slug]?.fps ?? 0, {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1,
+            })}
+            {t("cameras_fps_suffix")}
           </div>
         </a>
       </li>

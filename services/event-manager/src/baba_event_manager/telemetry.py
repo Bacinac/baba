@@ -146,8 +146,10 @@ class TelemetrySink:
             # enough to switch the setpoint profile, and now enough to arm a
             # lamp — on nothing that happened outside.
             log.info(
-                "light band cam=%s: %s → %s ignored, the camera is held in a "
-                "temporary profile", slug, current, candidate,
+                "light band cam=%s: %s → %s ignored, the camera is held in a temporary profile",
+                slug,
+                current,
+                candidate,
             )
             return
         await self._switch_light(slug, candidate)
@@ -271,7 +273,7 @@ class TelemetrySink:
                 # since been deleted — neither has a scene to diagnose.
                 if camera not in cams:
                     continue
-                for kind, (tripped, cleared, details) in self._evaluate(
+                for kind, (tripped, cleared, measured) in self._evaluate(
                     camera, m, camera in adaptive
                 ).items():
                     key = (camera, kind)
@@ -280,10 +282,11 @@ class TelemetrySink:
                         # Stamp the "before" side of the correlation: which
                         # illumination band this happened under and what the
                         # settings were when the pattern tripped.
+                        details = measured
                         cam_row = cams.get(camera)
                         if cam_row is not None:
                             details = {
-                                **details,
+                                **measured,
                                 "light_condition": cam_row["light_condition"],
                                 "settings_before": await snapshot_live(conn, cam_row["id"]),
                             }
@@ -306,7 +309,7 @@ class TelemetrySink:
                             WHERE id = $1 AND status IN ('open', 'analyzed')
                             """,
                             incident_id,
-                            json.dumps(details),
+                            json.dumps(measured),
                         )
                         log.info("incident closed: cam=%s kind=%s", camera, kind)
 
@@ -350,11 +353,7 @@ class TelemetrySink:
                     # that class off) — a permanent stream of them on a static
                     # scene must not hold drop_spike open. Only conf/size/
                     # oversize drops can silently blind a class someone wants.
-                    n = (
-                        reasons.get("conf", 0)
-                        + reasons.get("size", 0)
-                        + reasons.get("oversize", 0)
-                    )
+                    n = reasons.get("conf", 0) + reasons.get("size", 0) + reasons.get("oversize", 0)
                     m["dropped"] += n
                     if n:
                         m["dropped_by_class"][cls] = m["dropped_by_class"].get(cls, 0) + n

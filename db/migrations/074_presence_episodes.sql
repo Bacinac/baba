@@ -20,21 +20,21 @@
 -- next anonymous person across track churn, so an "episode" for one would be
 -- false precision — they stay what they are today, a person_count.
 CREATE TABLE IF NOT EXISTS presence_episodes (
-    id                uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     -- identity_labels.global_id; soft reference, same policy as everywhere.
-    global_id         uuid        NOT NULL,
-    camera_id         uuid        NOT NULL,
+    global_id uuid NOT NULL,
+    camera_id uuid NOT NULL,
     -- What backed the identification, strongest seen so far:
     --   'face' — a face cleared the gate (the plate of persons).
     --   'body' — the face-anchored body chain; provisional by nature.
     -- Only ever upgraded body -> face, never back.
-    evidence          text        NOT NULL CHECK (evidence IN ('face', 'body')),
-    present_since     timestamptz NOT NULL DEFAULT now(),
+    evidence text NOT NULL CHECK (evidence IN ('face', 'body')),
+    present_since timestamptz NOT NULL DEFAULT now(),
     -- The last moment a live verdict actually confirmed them here. The close
     -- rules key off this, and a closed episode ends HERE, not at the moment
     -- the sweep got around to noticing.
     last_confirmed_at timestamptz NOT NULL DEFAULT now(),
-    departed_at       timestamptz,
+    departed_at timestamptz,
     -- Why the episode closed, so a wrong closure is diagnosable:
     --   'elsewhere' — confirmed on another camera while this one went quiet
     --                 (median camera-to-camera transition: 6 s).
@@ -43,15 +43,15 @@ CREATE TABLE IF NOT EXISTS presence_episodes (
     --                 straight — measured over 7 days of churn gaps).
     --   'stale'     — nothing confirmed for a day; a dead camera must not
     --                 hold people present forever, but loudly, not silently.
-    closed_by         text        CHECK (closed_by IN ('elsewhere', 'absence', 'stale')),
+    closed_by text CHECK (closed_by IN ('elsewhere', 'absence', 'stale')),
     CHECK ((departed_at IS NULL) = (closed_by IS NULL))
 );
 
 -- One open episode per identity per camera; a person genuinely visible on two
 -- overlapping cameras holds one open episode on each, which is the truth.
 CREATE UNIQUE INDEX IF NOT EXISTS presence_episodes_open_idx
-    ON presence_episodes (global_id, camera_id) WHERE departed_at IS NULL;
+ON presence_episodes (global_id, camera_id) WHERE departed_at IS NULL;
 
 -- "Where has this person been" reads by identity and time.
 CREATE INDEX IF NOT EXISTS presence_episodes_gid_idx
-    ON presence_episodes (global_id, present_since DESC);
+ON presence_episodes (global_id, present_since DESC);

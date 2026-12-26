@@ -49,8 +49,7 @@ def test_a_dense_scan_stops_at_its_chunk_and_hands_the_rest_back(segment, monkey
     reader = PlateReader(None, segment.parent, stack)
     targets = _every_frame(100)
 
-    used, hits, rest = reader._scan_segment(segment, T0, targets, [], 1000, None,
-                                            WHOLE, True)
+    used, hits, rest = reader._scan_segment(segment, T0, targets, [], 1000, None, WHOLE, True)
 
     assert (used, hits, stack.frames) == (10, [], 10)
     assert rest == targets[10:]
@@ -61,8 +60,7 @@ def test_seeks_are_charged_as_the_footage_they_decode(segment, monkeypatch):
     reader = PlateReader(None, segment.parent, _Stack())
     targets = _every_frame(100)[::4]
 
-    used, _, rest = reader._scan_segment(segment, T0, targets, [], 1000, None,
-                                         WHOLE, False)
+    used, _, rest = reader._scan_segment(segment, T0, targets, [], 1000, None, WHOLE, False)
 
     # 2.5 s of footage per seek at 20 fps is 50 frames: four seeks fill 200.
     assert used == 4
@@ -71,8 +69,7 @@ def test_seeks_are_charged_as_the_footage_they_decode(segment, monkeypatch):
 
 def test_a_finished_scan_leaves_nothing_behind(segment):
     reader = PlateReader(None, segment.parent, _Stack())
-    used, _, rest = reader._scan_segment(segment, T0, _every_frame(5), [], 1000,
-                                         None, WHOLE, True)
+    used, _, rest = reader._scan_segment(segment, T0, _every_frame(5), [], 1000, None, WHOLE, True)
     assert (used, rest) == (5, [])
 
 
@@ -103,11 +100,18 @@ def test_the_window_is_read_through_bounded_calls_with_their_own_deadline(segmen
     reader = PlateReader(pool, segment.parent, stack)
     targets = _every_frame(100)
 
-    asyncio.run(reader._scan_window(
-        {"camera_id": None, "downscale_max_edge": None},
-        T0, targets[-1] + timedelta(seconds=1), targets, [], WHOLE, 1000,
-        sequential=True,
-    ))
+    asyncio.run(
+        reader._scan_window(
+            {"camera_id": None, "downscale_max_edge": None},
+            T0,
+            targets[-1] + timedelta(seconds=1),
+            targets,
+            [],
+            WHOLE,
+            1000,
+            sequential=True,
+        )
+    )
 
     assert stack.frames == 100
     assert calls == [(10, pr._CHUNK_DEADLINE_S)] * 10

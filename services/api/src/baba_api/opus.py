@@ -19,11 +19,11 @@ other OPUS modules carry. Config lives in `app_settings['opus']`.
 
 from __future__ import annotations
 
-import datetime as _dt
+import datetime as dt
 import json
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Self
 
 import asyncpg
 import httpx
@@ -31,7 +31,7 @@ import httpx
 log = logging.getLogger(__name__)
 
 OPUS_SETTINGS_KEY = "opus"
-_TOKEN_HEADER = "X-OPUS-Token"
+_TOKEN_HEADER = "X-OPUS-Token"  # noqa: S105 — a header's name, not a secret
 _TIMEOUT = httpx.Timeout(connect=5.0, read=30.0, write=10.0, pool=5.0)
 
 
@@ -85,7 +85,7 @@ class OpusFace:
 
     id: int
     photo: str
-    taken_at: _dt.datetime | None
+    taken_at: dt.datetime | None
     x: float
     y: float
     w: float
@@ -104,7 +104,7 @@ class OpusClient:
             follow_redirects=True,
         )
 
-    async def __aenter__(self) -> OpusClient:
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, *exc: object) -> None:
@@ -112,7 +112,9 @@ class OpusClient:
 
     async def _get(self, path: str, **params: Any) -> Any:
         try:
-            r = await self._http.get(path, params={k: v for k, v in params.items() if v is not None})
+            r = await self._http.get(
+                path, params={k: v for k, v in params.items() if v is not None}
+            )
         except httpx.HTTPError as e:
             raise OpusError(f"OPUS Library unreachable at {self._cfg.base_url}: {e}") from e
         return self._unwrap(r, path)
@@ -156,19 +158,19 @@ class OpusClient:
         people: list[OpusPerson] = []
         for p in data:
             try:
-                years = p.get("years") or [None, None]
+                first_year, last_year = p.get("years") or (None, None)
                 people.append(
                     OpusPerson(
                         id=int(p["id"]),
                         name=str(p["name"]),
                         given_name=str(p.get("given_name") or ""),
                         faces=int(p.get("faces") or 0),
-                        first_year=int(years[0]) if years[0] is not None else None,
-                        last_year=int(years[1]) if years[1] is not None else None,
+                        first_year=int(first_year) if first_year is not None else None,
+                        last_year=int(last_year) if last_year is not None else None,
                         cover_face_id=int(p["cover"]) if p.get("cover") is not None else None,
                     )
                 )
-            except (KeyError, TypeError, ValueError):
+            except KeyError, TypeError, ValueError:
                 log.warning("opus: skipping malformed person row %r", p)
         return people
 
@@ -179,7 +181,7 @@ class OpusClient:
         self,
         person_id: int,
         *,
-        since: _dt.date | None,
+        since: dt.date | None,
         min_px: int,
         per_day: int,
         limit: int,
@@ -205,7 +207,7 @@ class OpusClient:
                     OpusFace(
                         id=int(f["id"]),
                         photo=str(f["photo"]),
-                        taken_at=_dt.datetime.fromisoformat(taken) if taken else None,
+                        taken_at=dt.datetime.fromisoformat(taken) if taken else None,
                         x=float(f["x"]),
                         y=float(f["y"]),
                         w=float(f["w"]),
@@ -214,7 +216,7 @@ class OpusClient:
                         score=float(f.get("score") or 0.0),
                     )
                 )
-            except (KeyError, TypeError, ValueError):
+            except KeyError, TypeError, ValueError:
                 log.warning("opus: skipping malformed face row %r", f)
         return str(data.get("person", {}).get("name") or ""), faces
 

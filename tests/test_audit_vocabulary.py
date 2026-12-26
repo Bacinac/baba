@@ -22,7 +22,9 @@ def _calls() -> list[tuple[str, int, dict[str, ast.expr]]]:
                 continue
             name = getattr(node.func, "id", getattr(node.func, "attr", None))
             if name == "write_audit":
-                found.append((path.name, node.lineno, {k.arg: k.value for k in node.keywords if k.arg}))
+                found.append(
+                    (path.name, node.lineno, {k.arg: k.value for k in node.keywords if k.arg})
+                )
     return found
 
 
@@ -36,4 +38,6 @@ def test_every_call_uses_the_vocabulary() -> None:
         for arg, words in allowed.items():
             value = kwargs.get(arg)
             assert isinstance(value, ast.Constant), f"{where}:{line} passes {arg} as an expression"
-            assert value.value in words, f"{where}:{line} writes {arg}={value.value!r}, not in baba_api.audit"
+            assert value.value in words, (
+                f"{where}:{line} writes {arg}={value.value!r}, not in baba_api.audit"
+            )

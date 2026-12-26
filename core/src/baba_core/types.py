@@ -38,7 +38,6 @@ class BoundingBox:
         return self.width * self.height
 
 
-
 @dataclass(slots=True, frozen=True)
 class Detection:
     bbox: BoundingBox

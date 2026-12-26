@@ -9,12 +9,12 @@
 -- marked the region unsure, the committed state otherwise. One rule, read by
 -- the NOTIFY below and by the snapshot's seed alike.
 ALTER TABLE scene_region_status
-    ADD COLUMN IF NOT EXISTS unsure_since timestamptz,
-    ADD COLUMN IF NOT EXISTS unsure boolean NOT NULL DEFAULT false;
+ADD COLUMN IF NOT EXISTS unsure_since timestamptz,
+ADD COLUMN IF NOT EXISTS unsure boolean NOT NULL DEFAULT false;
 
 ALTER TABLE scene_region_status
-    ADD COLUMN IF NOT EXISTS published_state text
-        GENERATED ALWAYS AS (CASE WHEN unsure THEN 'unknown' ELSE current_state END) STORED;
+ADD COLUMN IF NOT EXISTS published_state text
+GENERATED ALWAYS AS (CASE WHEN unsure THEN 'unknown' ELSE current_state END) STORED;
 
 CREATE OR REPLACE FUNCTION scene_status_notify() RETURNS trigger AS $$
 BEGIN

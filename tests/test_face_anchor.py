@@ -21,11 +21,10 @@ def test_a_face_match_has_to_beat_the_next_identity_not_just_the_threshold():
     from baba_event_manager.identity_rules import face_match_survives_rivals
 
     ana, other = "6dd6c912", "77c52480"
-    coin_toss = [_cand(ana, 0.663), _cand(ana, 0.669),
-                 _cand(other, 0.709), _cand(ana, 0.723)]
+    coin_toss = [_cand(ana, 0.663), _cand(ana, 0.669), _cand(other, 0.709), _cand(ana, 0.723)]
     chosen, gap = face_match_survives_rivals(coin_toss)
     assert chosen is None, "0.046 apart is not an identification"
-    assert round(gap, 3) == 0.046
+    assert gap is not None and round(gap, 3) == 0.046
 
     # The honest case: measured average gap to the next identity is 0.304.
     clear = [_cand(ana, 0.31), _cand(other, 0.62)]

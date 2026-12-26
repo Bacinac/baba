@@ -46,42 +46,42 @@
 -- repairs itself the first time it is wrong.
 
 CREATE TABLE IF NOT EXISTS track_birth_spots (
-    id             uuid         PRIMARY KEY DEFAULT gen_random_uuid(),
-    camera_id      uuid         NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    camera_id uuid NOT NULL REFERENCES cameras (id) ON DELETE CASCADE,
     -- Stabilized class (majority vote), matching the parked-ghost registry:
     -- a one-frame class flip must not dodge or wrongly claim a spot.
-    class_name     text         NOT NULL,
+    class_name text NOT NULL,
     -- [x1, y1, x2, y2] normalised to [0,1]. Normalised, not pixels: the
     -- ingestor's adaptive downscale and per-camera resolution changes must
     -- not orphan a registry built at another size. Matched by IoU (same
     -- 0.5 as the parked-ghost registry), not by grid cell — a phantom's
     -- box jitters between tall/short hypotheses (~0.3-0.4 diag) and a grid
     -- keyed on any single anchor point smears that jitter across cells.
-    bbox           real[]       NOT NULL,
+    bbox real[] NOT NULL,
     -- Tracks born at this spot, ever.
-    births         integer      NOT NULL DEFAULT 0,
+    births integer NOT NULL DEFAULT 0,
     -- Of those, how many ever cleared the real-mover latch. Any value > 0
     -- disqualifies the spot from suppression permanently.
-    movers         integer      NOT NULL DEFAULT 0,
-    first_birth_at timestamptz  NOT NULL DEFAULT now(),
-    last_birth_at  timestamptz  NOT NULL DEFAULT now(),
-    updated_at     timestamptz  NOT NULL DEFAULT now()
+    movers integer NOT NULL DEFAULT 0,
+    first_birth_at timestamptz NOT NULL DEFAULT now(),
+    last_birth_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 -- The tracker's hot path: match a newborn bbox against same-camera,
 -- same-class spots. Cardinality per (camera, class) is small — a handful of
 -- real phantoms plus transient spots that age out.
 CREATE INDEX IF NOT EXISTS track_birth_spots_lookup_idx
-    ON track_birth_spots(camera_id, class_name);
+ON track_birth_spots (camera_id, class_name);
 
 -- Prune scan.
 CREATE INDEX IF NOT EXISTS track_birth_spots_last_birth_idx
-    ON track_birth_spots(last_birth_at);
+ON track_birth_spots (last_birth_at);
 
 DROP TRIGGER IF EXISTS track_birth_spots_touch ON track_birth_spots;
 CREATE TRIGGER track_birth_spots_touch
-    BEFORE UPDATE ON track_birth_spots
-    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+BEFORE UPDATE ON track_birth_spots
+FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 -- Operator-tunable, global layer (Settings -> Detection reads/writes
 -- app_settings.tracking_defaults; per-camera overrides are NOT offered
@@ -107,8 +107,10 @@ VALUES (
     )
 )
 ON CONFLICT (key) DO UPDATE
-SET value = app_settings.value
-          || jsonb_build_object(
-                'phantom_min_births', COALESCE(app_settings.value->'phantom_min_births', '20'::jsonb),
-                'phantom_min_span_s', COALESCE(app_settings.value->'phantom_min_span_s', '86400'::jsonb)
-             );
+    SET
+        value = app_settings.value
+        || jsonb_build_object(
+            'phantom_min_births', coalesce(app_settings.value -> 'phantom_min_births', '20'::jsonb),
+            'phantom_min_span_s',
+            coalesce(app_settings.value -> 'phantom_min_span_s', '86400'::jsonb)
+        );

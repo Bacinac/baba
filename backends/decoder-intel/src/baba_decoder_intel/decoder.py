@@ -47,8 +47,9 @@ def _ffmpeg_lists(kind: str) -> str:
             capture_output=True,
             text=True,
             timeout=5,
+            check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         return ""
     return result.stdout if result.returncode == 0 else ""
 
@@ -143,8 +144,14 @@ class FFmpegVaapiNV12Decoder(FFmpegSubprocessDecoder):
             or _DEFAULT_VAAPI_DEVICE
         ).strip()
         return [
-            "-hwaccel", "vaapi", "-hwaccel_device", device,
-            "-hwaccel_output_format", "vaapi", "-c:v", hw_decoder,
+            "-hwaccel",
+            "vaapi",
+            "-hwaccel_device",
+            device,
+            "-hwaccel_output_format",
+            "vaapi",
+            "-c:v",
+            hw_decoder,
         ]
 
     def _scale_filters(self, out_w: int, out_h: int) -> list[str]:

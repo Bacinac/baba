@@ -51,9 +51,16 @@ def _stream(times):
     async def main():
         slug = f"t{uuid.uuid4().hex[:10]}"
         worker = CameraWorker(
-            CameraSpec(id="0", slug=slug, stream_url="rtsp://unused", target_fps=4,
-                       downscale_max_edge=0, idle_fps=None),
-            "nats://unused", _decoder(times),
+            CameraSpec(
+                id="0",
+                slug=slug,
+                stream_url="rtsp://unused",
+                target_fps=4,
+                downscale_max_edge=0,
+                idle_fps=None,
+            ),
+            "nats://unused",
+            _decoder(times),
         )
         publisher = _Publisher()
         try:

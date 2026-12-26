@@ -10,4 +10,4 @@
 -- back to the auto-pick — better than dragging in delete-cascade
 -- semantics across two unrelated tables.
 ALTER TABLE identity_labels
-  ADD COLUMN IF NOT EXISTS cover_photo_path TEXT;
+ADD COLUMN IF NOT EXISTS cover_photo_path TEXT;

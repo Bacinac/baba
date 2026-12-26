@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Anonymise recorded BABA fixtures for the public demo.
 
 Two layers, both fail-closed:
@@ -10,6 +9,7 @@ Two layers, both fail-closed:
 
     python scrub_fixtures.py <in.json> <out.json>
 """
+
 import hashlib
 import json
 import pathlib
@@ -18,14 +18,16 @@ import sys
 
 cfg = json.loads((pathlib.Path(__file__).parent / "anon-map.json").read_text())
 NAMES, EXACT = cfg["names"], cfg["exact"]
-name_pat = re.compile(r"\b(" + "|".join(sorted(map(re.escape, NAMES), key=len, reverse=True)) + r")\b")
+name_pat = re.compile(
+    r"\b(" + "|".join(sorted(map(re.escape, NAMES), key=len, reverse=True)) + r")\b"
+)
 
 # Keys whose VALUE is a secret or an infra locator the demo must not carry. A
 # string stays a string: the screens read these as the API types them, and a
 # null where a URL is promised takes the camera page down.
-LOCATOR_KEYS = re.compile(r"(stream_url|substream_url|rtsp|go2rtc|webhook|dsn|host)", re.I)
+LOCATOR_KEYS = re.compile(r"(stream_url|substream_url|rtsp|go2rtc|webhook|dsn|host)", re.IGNORECASE)
 LOCATOR = "rtsp://camera.example/stream"
-MASK_KEYS = re.compile(r"(password|secret|token|api_?key|credential|passwd)", re.I)
+MASK_KEYS = re.compile(r"(password|secret|token|api_?key|credential|passwd)", re.IGNORECASE)
 IP = re.compile(r"\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b")
 DOC = "203.0.113"
 
@@ -34,7 +36,7 @@ DOC = "203.0.113"
 # free text), the same real plate always becoming the same fake one so an
 # identity and its sightings still agree. Fakes are ZG-1nnn-AB, the form
 # privacy_gate.py accepts.
-PLATE_KEY = re.compile(r"^plate(_text)?s?$", re.I)
+PLATE_KEY = re.compile(r"^plate(_text)?s?$", re.IGNORECASE)
 PLATE_TEXT = re.compile(r"\b[A-Z]{2}[ -]?\d{3,4}[ -]?[A-Z]{1,2}\b")
 FAKE_PLATE = re.compile(r"ZG-?1\d{3}-?AB")
 
@@ -50,12 +52,17 @@ def fake_plate(real):
     if FAKE_PLATE.fullmatch(real):
         return real
     n = norm(real)
-    fake = EXACT_PLATES.get(n) or f"ZG-1{int(hashlib.sha256(n.encode()).hexdigest(), 16) % 1000:03d}-AB"
+    fake = (
+        EXACT_PLATES.get(n)
+        or f"ZG-1{int(hashlib.sha256(n.encode()).hexdigest(), 16) % 1000:03d}-AB"
+    )
     return fake if "-" in real or " " in real else fake.replace("-", "")
 
 
 def looks_like_plate(v):
-    return isinstance(v, str) and re.fullmatch(r"[A-Z0-9][A-Z0-9 -]{2,10}", v) and re.search(r"\d", v)
+    return (
+        isinstance(v, str) and re.fullmatch(r"[A-Z0-9][A-Z0-9 -]{2,10}", v) and re.search(r"\d", v)
+    )
 
 
 def fake_ip(m):
@@ -67,10 +74,11 @@ def scrub_str(s):
         s = s.replace(a, b)
     s = name_pat.sub(lambda m: NAMES[m.group(1)], s)
     s = re.sub(r"rtsp://[^\s\"']+", "rtsp://camera.example/stream", s)
-    s = re.sub(r"https?://[^\s\"']*(user|password|token)=[^\s\"']+", "http://camera.example/stream", s)
+    s = re.sub(
+        r"https?://[^\s\"']*(user|password|token)=[^\s\"']+", "http://camera.example/stream", s
+    )
     s = IP.sub(fake_ip, s)
-    s = PLATE_TEXT.sub(lambda m: fake_plate(m.group(0)), s)
-    return s
+    return PLATE_TEXT.sub(lambda m: fake_plate(m.group(0)), s)
 
 
 def walk(x):
@@ -83,7 +91,13 @@ def walk(x):
         parked = "place" in x
         for k, v in x.items():
             if isinstance(k, str) and PLATE_KEY.match(k):
-                out[k] = [fake_plate(p) for p in v] if isinstance(v, list) else fake_plate(v) if isinstance(v, str) else v
+                out[k] = (
+                    [fake_plate(p) for p in v]
+                    if isinstance(v, list)
+                    else fake_plate(v)
+                    if isinstance(v, str)
+                    else v
+                )
             elif parked and k == "name" and looks_like_plate(v):
                 out[k] = fake_plate(v)
             elif isinstance(k, str) and LOCATOR_KEYS.search(k):

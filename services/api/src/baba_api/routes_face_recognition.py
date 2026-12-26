@@ -222,7 +222,9 @@ async def _load_settings(pool: asyncpg.Pool) -> FaceRecognitionSettingsOut:
         )
         job_id = await conn.fetchval(
             "SELECT id FROM face_recompute_jobs WHERE model_key = $1 AND detector_key = $2 "
-            "ORDER BY started_at DESC LIMIT 1", row["model_key"], row["detector_key"],
+            "ORDER BY started_at DESC LIMIT 1",
+            row["model_key"],
+            row["detector_key"],
         )
     return FaceRecognitionSettingsOut(
         model_key=row["model_key"],
@@ -230,8 +232,13 @@ async def _load_settings(pool: asyncpg.Pool) -> FaceRecognitionSettingsOut:
         match_threshold=float(row["match_threshold"]),
         active_model_key=row["active_model_key"],
         active_detector_key=row["active_detector_key"],
-        activation_status=("error" if row["api_error"] or row["embedder_error"] else
-                           "active" if row["active_revision"] == row["revision"] else "pending"),
+        activation_status=(
+            "error"
+            if row["api_error"] or row["embedder_error"]
+            else "active"
+            if row["active_revision"] == row["revision"]
+            else "pending"
+        ),
         activation_error=row["api_error"] or row["embedder_error"],
         recompute_job_id=str(job_id) if job_id is not None else None,
         updated_at=row["updated_at"].isoformat(),
@@ -288,7 +295,9 @@ async def put_face_recognition_settings(
 
     pool: asyncpg.Pool = request.app.state.pool
     async with pool.acquire() as conn, conn.transaction():
-        previous = await conn.fetchrow("SELECT * FROM face_recognition_settings WHERE id = 1 FOR UPDATE")
+        previous = await conn.fetchrow(
+            "SELECT * FROM face_recognition_settings WHERE id = 1 FOR UPDATE"
+        )
         selection = await conn.fetchrow(
             "UPDATE face_recognition_settings "
             "SET model_key = $1, detector_key = $2, match_threshold = $3, "
@@ -335,12 +344,17 @@ async def start_recompute(
         )
         if settings is None:
             raise HTTPException(500, "face_recognition_settings singleton missing")
-        if (settings["revision"] != settings["active_revision"]
-                or settings["api_error"] or settings["embedder_error"]):
+        if (
+            settings["revision"] != settings["active_revision"]
+            or settings["api_error"]
+            or settings["embedder_error"]
+        ):
             raise HTTPException(409, "face model activation is not complete")
         active_model = settings["active_model_key"]
         active_detector = settings["active_detector_key"]
-        if await conn.fetchval("SELECT EXISTS(SELECT 1 FROM face_recompute_jobs WHERE status IN ('pending', 'running'))"):
+        if await conn.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM face_recompute_jobs WHERE status IN ('pending', 'running'))"
+        ):
             raise HTTPException(409, "a recompute job is already queued or running")
         try:
             row = await conn.fetchrow(
@@ -447,7 +461,9 @@ async def _store_reembedding(conn, rid: UUID, model_key: str, result) -> None:
     )
 
 
-async def _recompute_selection_matches(conn, job_id: UUID, model_key: str, detector_key: str) -> bool:
+async def _recompute_selection_matches(
+    conn, job_id: UUID, model_key: str, detector_key: str
+) -> bool:
     selected = await conn.fetchrow(
         "SELECT model_key, detector_key FROM face_recognition_settings WHERE id = 1 FOR SHARE"
     )
@@ -455,7 +471,8 @@ async def _recompute_selection_matches(conn, job_id: UUID, model_key: str, detec
         return True
     await conn.execute(
         "UPDATE face_recompute_jobs SET status = 'cancelled', finished_at = now(), "
-        "error_message = 'superseded by a newer face selection' WHERE id = $1", job_id,
+        "error_message = 'superseded by a newer face selection' WHERE id = $1",
+        job_id,
     )
     return False
 
@@ -508,9 +525,7 @@ async def _run_recompute(
             path = media_root / r["photo_path"]
             aligned = r["source"] in _ALIGNED_FACE_SOURCES
             result = (
-                await run_native(_reembed, stack, path, aligned)
-                if path.exists()
-                else "missing"
+                await run_native(_reembed, stack, path, aligned) if path.exists() else "missing"
             )
             async with pool.acquire() as conn, conn.transaction():
                 if not await _recompute_selection_matches(conn, job_id, model_key, detector_key):

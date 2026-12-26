@@ -16,16 +16,16 @@
 ALTER TABLE tracks DROP COLUMN embedding;
 ALTER TABLE tracks ADD COLUMN embedding vector(512);
 CREATE INDEX tracks_embedding_idx ON tracks
-    USING hnsw (embedding vector_cosine_ops) WHERE embedding IS NOT NULL;
+USING hnsw (embedding vector_cosine_ops) WHERE embedding IS NOT NULL;
 CREATE INDEX tracks_face_verified_embedding_idx ON tracks
-    USING hnsw (embedding vector_cosine_ops)
-    WHERE embedding IS NOT NULL AND face_verified = true;
+USING hnsw (embedding vector_cosine_ops)
+WHERE embedding IS NOT NULL AND face_verified = TRUE;
 
 -- per-observation samples
 ALTER TABLE track_embedding_samples DROP COLUMN embedding;
 ALTER TABLE track_embedding_samples ADD COLUMN embedding vector(512);
 CREATE INDEX track_embedding_samples_embedding_idx ON track_embedding_samples
-    USING hnsw (embedding vector_cosine_ops);
+USING hnsw (embedding vector_cosine_ops);
 
 -- enrolled reference photos (body) — no index in the original schema
 ALTER TABLE identity_reference_photos DROP COLUMN body_embedding;
@@ -35,8 +35,8 @@ ALTER TABLE identity_reference_photos ADD COLUMN body_embedding vector(512);
 ALTER TABLE identity_labels DROP COLUMN reference_embedding;
 ALTER TABLE identity_labels ADD COLUMN reference_embedding vector(512);
 CREATE INDEX identity_labels_reference_embedding_idx ON identity_labels
-    USING hnsw (reference_embedding vector_cosine_ops) WHERE reference_embedding IS NOT NULL;
+USING hnsw (reference_embedding vector_cosine_ops) WHERE reference_embedding IS NOT NULL;
 
 -- Pending DINOv2-based suggestions are now meaningless (the model changed).
 UPDATE identity_suggestions SET status = 'rejected', resolved_at = now()
-    WHERE status = 'pending';
+WHERE status = 'pending';

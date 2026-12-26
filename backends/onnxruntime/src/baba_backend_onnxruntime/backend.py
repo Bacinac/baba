@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 from baba_core import (
@@ -14,7 +15,7 @@ from baba_core import (
     ModelOutput,
     Precision,
 )
-from baba_core.onnx_session import check_bound_provider, ort_provider
+from baba_core.onnx_session import Session, check_bound_provider, ort_provider
 
 log = logging.getLogger(__name__)
 
@@ -26,7 +27,7 @@ class ONNXRuntimeBackend(InferenceBackend):
     name = "onnxruntime"
 
     def __init__(self) -> None:
-        self._session: object | None = None
+        self._session: Session | None = None
         self._config: BackendConfig | None = None
         self._device: DeviceInfo | None = None
         self._input_names: list[str] = []
@@ -88,8 +89,11 @@ class ONNXRuntimeBackend(InferenceBackend):
             provider,
             config.precision,
         )
-        self._session = ort.InferenceSession(
-            str(model_path), sess_options=sess_opts, providers=[entry]
+        # Every detector graph produces dense tensors, the one output kind
+        # Session describes.
+        self._session = cast(
+            "Session",
+            ort.InferenceSession(str(model_path), sess_options=sess_opts, providers=[entry]),
         )
         check_bound_provider(self._session, provider, f"onnxruntime backend ({model_path.name})")
         self._input_names = [i.name for i in self._session.get_inputs()]

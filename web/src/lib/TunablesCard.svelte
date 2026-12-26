@@ -37,13 +37,7 @@
   // Group headings come from the api's group key, so a new group needs one
   // i18n entry and nothing else.
   let groups = $derived.by(() => {
-    const by = new Map<string, Tunable[]>();
-    for (const r of rows) {
-      const list = by.get(r.group) ?? [];
-      list.push(r);
-      by.set(r.group, list);
-    }
-    return [...by.entries()];
+    return [...Map.groupBy(rows, (r) => r.group)];
   });
 
   let dirty = $derived(Object.keys(edited).length > 0);
@@ -114,9 +108,11 @@
           </h4>
           <div class="space-y-1.5">
             {#each items as item (item.name)}
-              {@const pending = edited[item.name]}
-              {@const shown = pending !== undefined ? pending : (item.is_set ? String(item.value) : "")}
-              <div class="grid grid-cols-[1fr_7rem_auto] items-center gap-3 rounded border border-baba-border bg-baba-bg/40 px-3 py-1.5">
+              {@const pending = item.name in edited ? edited[item.name] : undefined}
+              {@const shown = pending ?? (item.is_set ? String(item.value) : "")}
+              <div
+                class="grid grid-cols-[1fr_7rem_auto] items-center gap-3 rounded border border-baba-border bg-baba-bg/40 px-3 py-1.5"
+              >
                 <div class="min-w-0">
                   <div class="truncate text-m">{label(item)}</div>
                   <div class="text-xs text-baba-text-faint tabular-nums">
@@ -135,11 +131,16 @@
                   step="any"
                   placeholder={String(item.default)}
                   value={shown}
-                  oninput={(e) => onInput(item.name, e.currentTarget.value)}
+                  oninput={(e) => {
+                    onInput(item.name, e.currentTarget.value);
+                  }}
                 />
-                <Button size="small"
+                <Button
+                  size="small"
                   disabled={!item.is_set && pending === undefined}
-                  onclick={() => reset(item.name)}
+                  onclick={() => {
+                    reset(item.name);
+                  }}
                 >
                   {t("tun_reset")}
                 </Button>

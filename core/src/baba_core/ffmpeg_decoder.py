@@ -68,9 +68,7 @@ def scaled_dims(width: int, height: int, max_edge: int) -> tuple[int, int]:
     return (new_w // 2) * 2, (new_h // 2) * 2
 
 
-async def ffprobe_stream(
-    url: str, options: dict[str, str] | None = None
-) -> tuple[str, int, int]:
+async def ffprobe_stream(url: str, options: dict[str, str] | None = None) -> tuple[str, int, int]:
     """Ask ffprobe for the first video stream's codec and dimensions. We need
     these before we can pick the `<codec>_<hw>` decoder and compute the scale
     target size — cheaper than opening a real decoder twice.
@@ -86,9 +84,7 @@ async def ffprobe_stream(
         # ffmpeg 8.x renamed the old -stimeout to -timeout (microseconds).
         # Accept either spelling from callers that still mirror PyAV's libav
         # option names.
-        socket_timeout_us = (
-            options.get("timeout") or options.get("stimeout") or "5000000"
-        )
+        socket_timeout_us = options.get("timeout") or options.get("stimeout") or "5000000"
         args += [
             "-rtsp_transport",
             options.get("rtsp_transport", "tcp"),
@@ -214,9 +210,7 @@ class FFmpegSubprocessDecoder(VideoDecoder):
         codec, in_w, in_h = await ffprobe_stream(config.url, options)
         hw_decoder = self._decoder_for_codec(codec)
         if hw_decoder is None:
-            raise RuntimeError(
-                f"{self.capabilities.name}: no hardware decoder for codec {codec!r}"
-            )
+            raise RuntimeError(f"{self.capabilities.name}: no hardware decoder for codec {codec!r}")
 
         out_w, out_h = scaled_dims(in_w, in_h, config.max_edge)
         self._out_w = out_w
@@ -354,6 +348,9 @@ class FFmpegSubprocessDecoder(VideoDecoder):
         if self._proc is None or self._config is None:
             raise RuntimeError("open() must be called before frames()")
         proc = self._proc
+        stdout = proc.stdout
+        if stdout is None:
+            raise RuntimeError("ffmpeg was started without a stdout pipe")
         out_w, out_h = self._out_w, self._out_h
         frame_bytes = self._frame_bytes
         index = 0
@@ -369,7 +366,7 @@ class FFmpegSubprocessDecoder(VideoDecoder):
                 # interval, and detect a wedged ffmpeg (network stall) without
                 # leaking the task. 5s is well over the worst-case frame interval.
                 buf = await asyncio.wait_for(
-                    proc.stdout.readexactly(frame_bytes),
+                    stdout.readexactly(frame_bytes),
                     timeout=min(5.0, max(0.001, frame_deadline - time.monotonic())),
                 )
             except TimeoutError:

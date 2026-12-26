@@ -38,13 +38,21 @@ def _readable(subject: str) -> bool:
 
 
 def test_the_mirror_reads_every_subject_it_mirrors():
-    for subject in (f"baba.state.{CAMERA}", f"baba.bell.{CAMERA}", f"baba.place.{CAMERA}",
-                    "baba.roster", "baba.health", "_INBOX.dida.Kx8Hq2VbN7mP4rT6yW1zAc.1"):
+    for subject in (
+        f"baba.state.{CAMERA}",
+        f"baba.bell.{CAMERA}",
+        f"baba.place.{CAMERA}",
+        "baba.roster",
+        "baba.health",
+        "_INBOX.dida.Kx8Hq2VbN7mP4rT6yW1zAc.1",
+    ):
         assert _readable(subject), subject
 
 
 def test_the_mirror_neither_reads_nor_answers_what_baba_says_to_itself():
-    rpc = [v for k, v in vars(wire).items() if k.startswith("SUBJECT_") and v.startswith("baba.rpc.")]
+    rpc = [
+        v for k, v in vars(wire).items() if k.startswith("SUBJECT_") and v.startswith("baba.rpc.")
+    ]
     assert len(rpc) >= 3
     service_reply = "_INBOX.Kx8Hq2VbN7mP4rT6yW1zAc.1"
     for subject in [*rpc, service_reply, f"baba.events.{CAMERA}", "baba.health.anything"]:

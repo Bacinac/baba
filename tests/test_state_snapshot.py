@@ -98,11 +98,19 @@ class Track:
 
 
 def _frame(pub, tracks=(), zones=None):
-    return asyncio.run(pub.update_vision(
-        "west-uuid", "West", list(tracks), zones or {"p1-uuid": True}, 0,
-        {"ivo-uuid": "Ivo"}, {"ivo-uuid": "face"}, {"ivo-uuid": "2026-12-09T07:00:00+00:00"},
-        lens_obstructed=True,
-    ))
+    return asyncio.run(
+        pub.update_vision(
+            "west-uuid",
+            "West",
+            list(tracks),
+            zones or {"p1-uuid": True},
+            0,
+            {"ivo-uuid": "Ivo"},
+            {"ivo-uuid": "face"},
+            {"ivo-uuid": "2026-12-09T07:00:00+00:00"},
+            lens_obstructed=True,
+        )
+    )
 
 
 def test_a_dead_camera_stops_looking_alive():
@@ -119,13 +127,21 @@ def test_a_dead_camera_stops_looking_alive():
     back = _frame(pub, [Track()])
     assert back == Liveness("west-uuid", True, clock.ns)
     body = nc.sent[-1][1]
-    assert (body["online"], body["light_condition"], body["zones"]) == (True, "normal", {"p1-uuid": True})
+    assert (body["online"], body["light_condition"], body["zones"]) == (
+        True,
+        "normal",
+        {"p1-uuid": True},
+    )
     last_frame = clock.ns
 
     clock.advance(OFFLINE_AFTER_S - 1)
-    assert asyncio.run(pub.sweep({"west-uuid": "West"})) == [], "a quiet minute is not a dead camera"
+    assert asyncio.run(pub.sweep({"west-uuid": "West"})) == [], (
+        "a quiet minute is not a dead camera"
+    )
     clock.advance(1)
-    assert asyncio.run(pub.sweep({"west-uuid": "West"})) == [Liveness("west-uuid", False, last_frame)]
+    assert asyncio.run(pub.sweep({"west-uuid": "West"})) == [
+        Liveness("west-uuid", False, last_frame)
+    ]
     body = nc.sent[-1][1]
     assert body["online"] is False
     assert body["since"] == datetime.fromtimestamp(last_frame / 1e9, tz=UTC).isoformat()
@@ -160,8 +176,12 @@ def test_a_restart_keeps_a_dark_camera_dark_from_its_real_silence():
     pub = StateSnapshotPublisher(nc, clock=clock)
     dark = datetime(2026, 12, 9, 6, 33, 51, tzinfo=UTC)
     pub.seed("west-uuid", "West", offline_since=dark, last_frame=dark)
-    pub.seed("gate-uuid", "Gate", offline_since=None,
-             last_frame=datetime.fromtimestamp(clock.ns / 1e9 - OFFLINE_AFTER_S, tz=UTC))
+    pub.seed(
+        "gate-uuid",
+        "Gate",
+        offline_since=None,
+        last_frame=datetime.fromtimestamp(clock.ns / 1e9 - OFFLINE_AFTER_S, tz=UTC),
+    )
     pub.seed("door-uuid", "Door", offline_since=None, last_frame=None)
     asyncio.run(pub.update_light("west-uuid", "West", "normal"))
     west = nc.sent[-1][1]

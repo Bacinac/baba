@@ -49,10 +49,17 @@ def held_out(frames: Path | None) -> dict[str, list[int]]:
 
 
 def grab(src: Path, offset: float, dst: Path, accurate: bool) -> bool:
-    seek = ["-ss", str(max(0.0, offset))] if accurate else \
-        ["-skip_frame", "nokey", "-noaccurate_seek", "-ss", str(max(0.0, offset - 1))]
-    r = subprocess.run(["ffmpeg", "-v", "error", *seek, "-i", str(src), "-frames:v", "1",
-                        "-q:v", "2", str(dst)], capture_output=True, text=True)
+    seek = (
+        ["-ss", str(max(0.0, offset))]
+        if accurate
+        else ["-skip_frame", "nokey", "-noaccurate_seek", "-ss", str(max(0.0, offset - 1))]
+    )
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", *seek, "-i", str(src), "-frames:v", "1", "-q:v", "2", str(dst)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if r.returncode or not dst.exists():
         print("fail", dst.name, r.stderr[-200:], file=sys.stderr)
         return False
@@ -70,7 +77,9 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     excl = held_out(args.exclude)
     moments = [ln.strip().split("|") for ln in sys.stdin if ln.strip()]
-    cams = sorted({m[0] for m in moments} | ({c.name for c in SEG.iterdir()} if args.segments else set()))
+    cams = sorted(
+        {m[0] for m in moments} | ({c.name for c in SEG.iterdir()} if args.segments else set())
+    )
     segs = {c: sorted(f for f in os.listdir(SEG / c) if f.endswith(".mp4")) for c in cams}
     indexed: dict[str, list[tuple[float, str]]] = {c: [] for c in cams}
     for ln in args.starts.read_text().splitlines():
@@ -92,7 +101,9 @@ def main() -> int:
             skip += 1
             continue
         dst = args.out / f"{cam}__{kind}__{ts}.jpg"
-        if dst.exists() or grab(SEG / cam / indexed[cam][i][1], ts - starts[cam][i], dst, args.accurate):
+        if dst.exists() or grab(
+            SEG / cam / indexed[cam][i][1], ts - starts[cam][i], dst, args.accurate
+        ):
             ok += 1
         else:
             fail += 1

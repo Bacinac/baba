@@ -45,7 +45,10 @@ def main() -> int:
         ),
     )
     backend.warmup(batch_size=8)
-    print(f"[prebuild] done in {time.monotonic() - t0:.0f}s — engine cached under {paths.model_cache}", flush=True)
+    print(
+        f"[prebuild] done in {time.monotonic() - t0:.0f}s — engine cached under {paths.model_cache}",
+        flush=True,
+    )
     return 0
 
 

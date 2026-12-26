@@ -40,7 +40,7 @@ KEEP=${BABA_DEPLOY_BACKUP_KEEP:-5}
 # instances legitimately arrive here with the stack down: a first deploy, and a
 # `park`ed one that was stopped at the end of its previous deploy.
 RUNNING=0
-if docker compose ps --status running --format '{{.Service}}' 2>/dev/null | grep -qx postgres; then
+if grep -qx postgres < <(docker compose ps --status running --format '{{.Service}}' 2>/dev/null); then
     RUNNING=1
 fi
 

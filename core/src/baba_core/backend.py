@@ -96,4 +96,3 @@ class InferenceBackend(ABC):
         contract.
         """
         raise NotImplementedError(f"{type(self).__name__} does not expose input_tensors()")
-

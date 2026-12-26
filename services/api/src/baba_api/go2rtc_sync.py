@@ -55,9 +55,7 @@ def _is_managed_name(name: str) -> bool:
 
 
 class Go2RtcSync:
-    def __init__(
-        self, dsn: str, go2rtc_url: str, auth: tuple[str, str]
-    ) -> None:
+    def __init__(self, dsn: str, go2rtc_url: str, auth: tuple[str, str]) -> None:
         self._dsn = dsn
         self._base = go2rtc_url.rstrip("/")
         self._auth = auth
@@ -227,7 +225,7 @@ class Go2RtcSync:
         if not masked and sorted(current_srcs) == sorted(desired_srcs):
             return False
         before = (self._put.get(name) if masked else current_srcs) if current_srcs else None
-        params = [("name", name)] + [("src", s) for s in desired_srcs]
+        params = (("name", name), *(("src", s) for s in desired_srcs))
         try:
             r = await self._client.put(f"{self._base}/api/streams", params=params)
             r.raise_for_status()

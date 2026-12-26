@@ -73,7 +73,6 @@ class StatsAggregator:
             }
         )
 
-
     def labels_for(self, service: str) -> dict[str, str]:
         """Non-numeric facts the given service reported about itself (see
         StatsSnapshot.labels). Empty until its first snapshot lands."""

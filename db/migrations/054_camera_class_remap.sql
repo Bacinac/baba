@@ -18,20 +18,20 @@
 -- detector's existing `detection_rules_changed` channel.
 
 CREATE TABLE IF NOT EXISTS camera_class_remap (
-    camera_id   uuid         NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
-    from_class  text         NOT NULL,
-    to_class    text         NOT NULL,
-    updated_at  timestamptz  NOT NULL DEFAULT now(),
+    camera_id uuid NOT NULL REFERENCES cameras (id) ON DELETE CASCADE,
+    from_class text NOT NULL,
+    to_class text NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (camera_id, from_class)
 );
 
 CREATE INDEX IF NOT EXISTS camera_class_remap_camera_idx
-    ON camera_class_remap(camera_id);
+ON camera_class_remap (camera_id);
 
 DROP TRIGGER IF EXISTS camera_class_remap_touch ON camera_class_remap;
 CREATE TRIGGER camera_class_remap_touch
-    BEFORE UPDATE ON camera_class_remap
-    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+BEFORE UPDATE ON camera_class_remap
+FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 -- Reuse the detector rules channel — the loader does a full refresh on any
 -- notify, so remap edits propagate alongside global + per-camera rules
@@ -40,11 +40,16 @@ CREATE TRIGGER camera_class_remap_touch
 -- fine (the loader refreshes everything regardless).
 DROP TRIGGER IF EXISTS camera_class_remap_notify ON camera_class_remap;
 CREATE TRIGGER camera_class_remap_notify
-    AFTER INSERT OR UPDATE OR DELETE ON camera_class_remap
-    FOR EACH ROW EXECUTE FUNCTION detection_rules_notify();
+AFTER INSERT OR UPDATE OR DELETE ON camera_class_remap
+FOR EACH ROW EXECUTE FUNCTION detection_rules_notify();
 
 -- Seed the known west incident by SLUG (UUIDs differ per deployment; slug
 -- is stable). No-op on installs where 'west' doesn't exist yet.
 INSERT INTO camera_class_remap (camera_id, from_class, to_class)
-SELECT id, 'suitcase', 'car' FROM cameras WHERE slug = 'west'
+SELECT
+    id,
+    'suitcase' AS from_class,
+    'car' AS to_class
+FROM cameras
+WHERE slug = 'west'
 ON CONFLICT (camera_id, from_class) DO NOTHING;

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
-import asyncpg
+from baba_core.dsn import PgConn
 
 log = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ class ZonesResolver:
         # uuid → slug for fast DELETE-by-zone-id reconciliation.
         self._slug_by_camera_id: dict[UUID, str] = {}
 
-    async def refresh(self, conn: asyncpg.Connection) -> None:
+    async def refresh(self, conn: PgConn) -> None:
         """Full reload. Cheap at v1 scale (zones table is small)."""
         from shapely.geometry import Polygon
 
@@ -229,7 +229,7 @@ def _as_float(v: Any) -> float | None:
         return None
     try:
         return float(v)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -238,5 +238,5 @@ def _as_int(v: Any) -> int | None:
         return None
     try:
         return int(v)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None

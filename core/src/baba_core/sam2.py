@@ -179,7 +179,12 @@ class Sam2Predictor:
         Returns a boolean (orig_h, orig_w) mask, or None on rejection
         / SAM2 failure. The caller should fall back to the VLM polygon.
         """
-        if self._image_embed is None or self._lb is None:
+        if (
+            self._image_embed is None
+            or self._high_res_0 is None
+            or self._high_res_1 is None
+            or self._lb is None
+        ):
             raise RuntimeError("sam2: call set_image() before predict_*()")
         poly = np.asarray(polygon_norm, dtype=np.float32)
         if poly.ndim != 2 or poly.shape[1] != 2 or len(poly) < 3:
@@ -312,7 +317,12 @@ class Sam2Predictor:
 
         Returns a boolean (orig_h, orig_w) mask, or None on failure.
         """
-        if self._image_embed is None or self._lb is None:
+        if (
+            self._image_embed is None
+            or self._high_res_0 is None
+            or self._high_res_1 is None
+            or self._lb is None
+        ):
             raise RuntimeError("sam2: call set_image() before predict_*()")
         if not positive_norm:
             return None
@@ -462,5 +472,4 @@ def mask_to_polygon(
             break  # safety: don't loop forever on weird contours
     if len(pts) < 3:
         return None
-    out = [[float(x) / w, float(y) / h] for x, y in pts]
-    return out
+    return [[float(x) / w, float(y) / h] for x, y in pts]

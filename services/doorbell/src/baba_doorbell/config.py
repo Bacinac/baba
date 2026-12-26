@@ -24,9 +24,7 @@ class DoorbellConfig:
     @classmethod
     def from_env(cls) -> DoorbellConfig:
         slugs = tuple(
-            s.strip()
-            for s in os.environ.get("BABA_DOORBELL_SLUGS", "").split(",")
-            if s.strip()
+            s.strip() for s in os.environ.get("BABA_DOORBELL_SLUGS", "").split(",") if s.strip()
         )
         return cls(
             dsn=dsn_from_env(),

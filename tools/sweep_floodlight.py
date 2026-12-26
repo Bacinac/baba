@@ -59,13 +59,14 @@ PEER_KEY = os.environ.get("BABA_PEER_KEY", "")
 
 
 def _light(camera_id: str, body: dict | None = None) -> dict:
-    req = urllib.request.Request(
+    # API is this instance's own address, from the operator's environment.
+    req = urllib.request.Request(  # noqa: S310
         f"{API}/cameras/{camera_id}/light",
         headers={"X-Peer-Key": PEER_KEY, "Content-Type": "application/json"},
         data=json.dumps(body).encode() if body else None,
         method="POST" if body else "GET",
     )
-    return json.loads(urllib.request.urlopen(req, timeout=20).read())
+    return json.loads(urllib.request.urlopen(req, timeout=20).read())  # noqa: S310
 
 
 def _measure(reader: FrameRingReader, box) -> tuple[float, float, float] | None:
@@ -77,7 +78,7 @@ def _measure(reader: FrameRingReader, box) -> tuple[float, float, float] | None:
     y = frame.pixels[:h]
     uv = frame.pixels[h:]
     x1, y1, x2, y2 = box
-    zone = y[int(y1 * h):int(y2 * h), int(x1 * w):int(x2 * w)]
+    zone = y[int(y1 * h) : int(y2 * h), int(x1 * w) : int(x2 * w)]
     chroma = float(np.abs(uv[::4, ::4].astype(np.int16) - 128).mean())
     return float(zone.mean()), float(y.mean()), chroma
 
@@ -102,8 +103,12 @@ async def main(slug: str) -> None:
     polys = [p for p in (polys or []) if p]
     if polys:
         pts = [pt for p in polys for pt in p]
-        box = (min(p[0] for p in pts), min(p[1] for p in pts),
-               max(p[0] for p in pts), max(p[1] for p in pts))
+        box = (
+            min(p[0] for p in pts),
+            min(p[1] for p in pts),
+            max(p[0] for p in pts),
+            max(p[1] for p in pts),
+        )
     else:
         box = (0.0, 0.0, 1.0, 1.0)
 
@@ -130,8 +135,11 @@ async def main(slug: str) -> None:
             zone = sum(r[0] for r in reads) / len(reads)
             whole = sum(r[1] for r in reads) / len(reads)
             chroma = sum(r[2] for r in reads) / len(reads)
-            print(f"{bright:>7} {zone:>7.1f} {whole:>7.1f} {chroma:>7.2f}  "
-                  f"{'colour' if chroma >= IR_CHROMA_DEV else 'mono'}", flush=True)
+            print(
+                f"{bright:>7} {zone:>7.1f} {whole:>7.1f} {chroma:>7.2f}  "
+                f"{'colour' if chroma >= IR_CHROMA_DEV else 'mono'}",
+                flush=True,
+            )
     finally:
         # Whatever happened, the yard goes back the way its owner left it.
         _light(row["id"], {"on": True, "bright": before["bright"]})

@@ -49,7 +49,9 @@ def _settled(*looks: np.ndarray) -> tuple[CameraViews, int]:
     """A camera whose learning day is over, knowing these looks of its view."""
     views = CameraViews()
     learned = T0 - 2 * LEARNING_NS
-    views.load("south", [Reference(learned + i, learned + i, signature(y)) for i, y in enumerate(looks)])
+    views.load(
+        "south", [Reference(learned + i, learned + i, signature(y)) for i, y in enumerate(looks)]
+    )
     return views, T0
 
 

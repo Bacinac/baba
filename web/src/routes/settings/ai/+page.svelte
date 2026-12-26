@@ -25,7 +25,14 @@
 {:else}
   <div class="grid max-w-5xl grid-cols-1 gap-5 lg:grid-cols-2">
     {#each ai.providers as provider (provider)}
-      <AiProviderCard {provider} {roles} stored={ai.settings.find((s) => s.provider === provider) ?? null} call={api.ai} />
+      <!-- eslint-disable @typescript-eslint/no-unsafe-member-access -- the kit declares the setting's type in a .svelte file, which the linter's TypeScript cannot read -->
+      <AiProviderCard
+        {provider}
+        {roles}
+        stored={ai.settings.find((s) => s.provider === provider) ?? null}
+        call={api.ai}
+      />
+      <!-- eslint-enable @typescript-eslint/no-unsafe-member-access -->
     {/each}
   </div>
   <p class="mt-4 max-w-2xl text-s text-baba-text-faint">

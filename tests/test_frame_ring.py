@@ -22,9 +22,9 @@ def rgb(seq: int, w: int = W, h: int = H) -> np.ndarray:
 
 
 def nv12(seq: int) -> np.ndarray:
-    return ((np.arange((H + H // 2) * W, dtype=np.uint32).reshape(H + H // 2, W) + seq) % 251).astype(
-        np.uint8
-    )
+    return (
+        (np.arange((H + H // 2) * W, dtype=np.uint32).reshape(H + H // 2, W) + seq) % 251
+    ).astype(np.uint8)
 
 
 @pytest.fixture
@@ -47,7 +47,13 @@ def test_a_pushed_frame_reads_back_by_its_sequence_as_a_private_copy(ring):
     w = ring()
     w.push(rgb(7), 7, 700)
     got = FrameRingReader(ring.slug).get_by_sequence(7)
-    assert (got.sequence, got.pts_ns, got.pixel_format, got.width, got.height) == (7, 700, "rgb", W, H)
+    assert (got.sequence, got.pts_ns, got.pixel_format, got.width, got.height) == (
+        7,
+        700,
+        "rgb",
+        W,
+        H,
+    )
     assert np.array_equal(got.pixels, rgb(7))
     for s in range(8, 8 + N):
         w.push(rgb(s), s, 100 * s)
@@ -57,7 +63,12 @@ def test_a_pushed_frame_reads_back_by_its_sequence_as_a_private_copy(ring):
 def test_nv12_keeps_its_logical_picture_size(ring):
     ring(fmt=PIXEL_FORMAT_NV12).push(nv12(3), 3, 300)
     got = FrameRingReader(ring.slug).get_by_sequence(3)
-    assert (got.pixel_format, got.width, got.height, got.pixels.shape) == ("nv12", W, H, (H + H // 2, W))
+    assert (got.pixel_format, got.width, got.height, got.pixels.shape) == (
+        "nv12",
+        W,
+        H,
+        (H + H // 2, W),
+    )
     assert np.array_equal(got.pixels, nv12(3))
 
 

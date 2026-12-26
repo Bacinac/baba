@@ -1,12 +1,30 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
+  import { dependsOn } from "#lib/depends.js";
   import { onDestroy, onMount, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { goto } from "$app/navigation";
-  import { api, identitiesFeed, thumbnailUrl,
-    type IdentitiesFilter, type IdentitySummary, type OpusPerson, type ReferenceSources,
+  import {
+    api,
+    identitiesFeed,
+    pictureUrl,
+    type IdentitiesFilter,
+    type IdentitySummary,
+    type OpusPerson,
+    type ReferenceSources,
     type Feed,
   } from "#lib/api/index.js";
   import OpusPeoplePicker from "#lib/OpusPeoplePicker.svelte";
-  import { dialog, plural, Button, Dialog, Heading, Picks, Tag, PageActions } from "#lib/kit/index.js";
+  import {
+    dialog,
+    plural,
+    Button,
+    Dialog,
+    Heading,
+    Picks,
+    Tag,
+    PageActions,
+  } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { identitySections, sectionOfClass, type IdentitySection } from "#lib/identities.js";
   import { dt } from "#lib/datetime.svelte.js";
@@ -16,20 +34,23 @@
   // backend expands to the full re-ID class group (e.g. clicking
   // "Vozila" passes class_id=2 and the server returns car+truck+bus+
   // motorcycle). null = no class filter at all.
-  type ClassChip = {
+  interface ClassChip {
     key: string;
-    label_key: "identities_filter_all" | "identities_filter_person"
-             | "identities_filter_vehicle" | "identities_filter_pet";
+    label_key:
+      | "identities_filter_all"
+      | "identities_filter_person"
+      | "identities_filter_vehicle"
+      | "identities_filter_pet";
     class_id: number | null;
-  };
+  }
   // Birds were considered but cut — random outdoor sightings, no
   // identity continuity worth modelling. Detector still tracks them
   // as raw objects in /events; just not surfaced here.
   const CLASS_CHIPS: ClassChip[] = [
-    { key: "all",     label_key: "identities_filter_all",     class_id: null },
-    { key: "person",  label_key: "identities_filter_person",  class_id: 0 },
+    { key: "all", label_key: "identities_filter_all", class_id: null },
+    { key: "person", label_key: "identities_filter_person", class_id: 0 },
     { key: "vehicle", label_key: "identities_filter_vehicle", class_id: 2 },
-    { key: "pet",     label_key: "identities_filter_pet",     class_id: 15 },
+    { key: "pet", label_key: "identities_filter_pet", class_id: 15 },
   ];
 
   let identities = $state<IdentitySummary[]>([]);
@@ -43,9 +64,9 @@
   let queryDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   function currentFilter(): IdentitiesFilter {
-    const chip = CLASS_CHIPS.find(c => c.key === classChip)!;
+    const classId = CLASS_CHIPS.find((c) => c.key === classChip)?.class_id ?? null;
     const f: IdentitiesFilter = { limit: 200, has_image: true };
-    if (chip.class_id !== null) f.class_id = chip.class_id;
+    if (classId !== null) f.class_id = classId;
     if (query.trim()) f.q = query.trim();
     return f;
   }
@@ -84,14 +105,16 @@
   // one in onQueryInput. untrack() keeps the query read out of the effect's
   // dependency set.
   $effect(() => {
-    void classChip;
+    dependsOn(classChip);
     untrack(() => void load());
   });
 
   function onQueryInput(e: Event) {
     query = (e.currentTarget as HTMLInputElement).value;
     if (queryDebounceTimer) clearTimeout(queryDebounceTimer);
-    queryDebounceTimer = setTimeout(() => { void load(); }, 250);
+    queryDebounceTimer = setTimeout(() => {
+      void load();
+    }, 250);
   }
 
   // What a card's class chip SAYS: the identity owns what it is. Species wins
@@ -112,37 +135,36 @@
   // The page is for managing the *tracked* set; anon entries sit in a
   // collapsed section below so daily car / bird sightings don't bury
   // the small handful of named people we actually care about.
-  let named   = $derived(identities.filter(i => i.label));
+  let named = $derived(identities.filter((i) => i.label));
   let namedSections = $derived(identitySections(named));
   const SECTION_LABEL: Record<IdentitySection, MessageKey> = {
-    person:  "identities_filter_person",
+    person: "identities_filter_person",
     vehicle: "identities_filter_vehicle",
-    pet:     "identities_filter_pet",
-    other:   "identities_add_kind_other",
+    pet: "identities_filter_pet",
+    other: "identities_add_kind_other",
   };
   // Groups materialised against the CURRENT anon card set (filters apply):
   // a group renders only when ≥2 of its members are visible; its remaining
   // members render as ordinary singles.
   let anonGrouped = $derived.by(() => {
-    const bySumm = new Map(identities.filter(i => !i.label).map(i => [i.global_id, i]));
+    const bySumm = new Map(identities.filter((i) => !i.label).map((i) => [i.global_id, i]));
     return anonGroupIds
-      .map(g => g.map(gid => bySumm.get(gid)).filter((x): x is IdentitySummary => !!x && !!x.crop_path))
-      .filter(m => m.length >= 2);
+      .map((g) =>
+        g.map((gid) => bySumm.get(gid)).filter((x): x is IdentitySummary => !!x && !!x.crop_path),
+      )
+      .filter((m) => m.length >= 2);
   });
-  let groupedGids = $derived(new Set(anonGrouped.flat().map(i => i.global_id)));
+  let groupedGids = $derived(new Set(anonGrouped.flat().map((i) => i.global_id)));
   // Group-assign flow: pick a group → pick the named identity → fold every
   // member in (sequential merges; the endpoint moves tracks + photos).
   let groupAssign = $state<IdentitySummary[] | null>(null);
   let groupCandidates = $state<IdentitySummary[]>([]);
   let groupCandLoading = $state(false);
   let groupAssignBusy = $state(false);
-  let expandedGroups = $state<Set<number>>(new Set());
+  const expandedGroups = new SvelteSet<number>();
 
   function toggleGroupExpand(idx: number) {
-    const n = new Set(expandedGroups);
-    if (n.has(idx)) n.delete(idx);
-    else n.add(idx);
-    expandedGroups = n;
+    if (!expandedGroups.delete(idx)) expandedGroups.add(idx);
   }
 
   async function openGroupAssign(members: IdentitySummary[]) {
@@ -244,17 +266,10 @@
   }
   // Only surface unnamed clusters that actually have a focused crop to show —
   // image-less singletons are un-reviewable noise.
-  let anon    = $derived(identities.filter(i => !i.label && i.crop_path));
+  let anon = $derived(identities.filter((i) => !i.label && i.crop_path));
   let anonByClass = $derived.by(() => {
-    const m = new Map<string, IdentitySummary[]>();
-    for (const id of anon) {
-      const k = id.class_name ?? "?";
-      const list = m.get(k) ?? [];
-      list.push(id);
-      m.set(k, list);
-    }
     // Stable order — most common class first.
-    return Array.from(m.entries()).sort((a, b) => b[1].length - a[1].length);
+    return [...Map.groupBy(anon, (id) => id.class_name)].sort((a, b) => b[1].length - a[1].length);
   });
   let showAnon = $state(false);
 
@@ -295,13 +310,18 @@
   // step fails, the empty identity card remains so the operator can
   // retry the upload from the detail page.
   type KindKey = "person" | "vehicle" | "pet" | "other";
-  const KIND_CHIPS: { key: KindKey; label_key:
-    "identities_add_kind_person" | "identities_add_kind_vehicle"
-    | "identities_add_kind_pet" | "identities_add_kind_other" }[] = [
-    { key: "person",  label_key: "identities_add_kind_person" },
+  const KIND_CHIPS: {
+    key: KindKey;
+    label_key:
+      | "identities_add_kind_person"
+      | "identities_add_kind_vehicle"
+      | "identities_add_kind_pet"
+      | "identities_add_kind_other";
+  }[] = [
+    { key: "person", label_key: "identities_add_kind_person" },
     { key: "vehicle", label_key: "identities_add_kind_vehicle" },
-    { key: "pet",     label_key: "identities_add_kind_pet" },
-    { key: "other",   label_key: "identities_add_kind_other" },
+    { key: "pet", label_key: "identities_add_kind_pet" },
+    { key: "other", label_key: "identities_add_kind_other" },
   ];
   // Relationship chips. These used to write Croatian strings into `tags`
   // (multi-select), which drifted immediately: one identity ended up with both
@@ -309,19 +329,26 @@
   // silently missed it. Now they set the structured `affiliation` column —
   // single-select, English in the DB, localised here. Applies to pets too (a
   // neighbour's cat is not ours).
-  const AFFILIATION_CHIPS: { key: string; label_key:
-    "identities_affiliation_family" | "identities_affiliation_friend"
-    | "identities_affiliation_neighbour" | "identities_affiliation_guest"
-    | "identities_affiliation_delivery" | "identities_affiliation_service"
-    | "identities_affiliation_official" | "identities_affiliation_unknown" }[] = [
-    { key: "family",    label_key: "identities_affiliation_family" },
-    { key: "friend",    label_key: "identities_affiliation_friend" },
+  const AFFILIATION_CHIPS: {
+    key: string;
+    label_key:
+      | "identities_affiliation_family"
+      | "identities_affiliation_friend"
+      | "identities_affiliation_neighbour"
+      | "identities_affiliation_guest"
+      | "identities_affiliation_delivery"
+      | "identities_affiliation_service"
+      | "identities_affiliation_official"
+      | "identities_affiliation_unknown";
+  }[] = [
+    { key: "family", label_key: "identities_affiliation_family" },
+    { key: "friend", label_key: "identities_affiliation_friend" },
     { key: "neighbour", label_key: "identities_affiliation_neighbour" },
-    { key: "guest",     label_key: "identities_affiliation_guest" },
-    { key: "delivery",  label_key: "identities_affiliation_delivery" },
-    { key: "service",   label_key: "identities_affiliation_service" },
-    { key: "official",  label_key: "identities_affiliation_official" },
-    { key: "unknown",   label_key: "identities_affiliation_unknown" },
+    { key: "guest", label_key: "identities_affiliation_guest" },
+    { key: "delivery", label_key: "identities_affiliation_delivery" },
+    { key: "service", label_key: "identities_affiliation_service" },
+    { key: "official", label_key: "identities_affiliation_official" },
+    { key: "unknown", label_key: "identities_affiliation_unknown" },
   ];
 
   let showAddModal = $state(false);
@@ -368,7 +395,7 @@
     crypto.getRandomValues(buf);
     buf[6] = (buf[6] & 0x0f) | 0x40;
     buf[8] = (buf[8] & 0x3f) | 0x80;
-    const hex = Array.from(buf, b => b.toString(16).padStart(2, "0")).join("");
+    const hex = Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   }
 
@@ -397,7 +424,7 @@
       }
       showAddModal = false;
       addBusy = "idle";
-      void goto(`/identities/${gid}`);
+      void goto(resolve("/identities/[gid]", { gid }));
     } catch (e) {
       addError = (e as Error).message;
       addBusy = "idle";
@@ -413,7 +440,11 @@
   let opusError = $state<string | null>(null);
   let sources = $state<ReferenceSources | null>(null);
   onMount(async () => {
-    try { sources = await api.referenceSources(); } catch { sources = null; }
+    try {
+      sources = await api.referenceSources();
+    } catch {
+      sources = null;
+    }
   });
 
   function openOpusModal(): void {
@@ -432,7 +463,10 @@
       // A same-named identity already here is the person: link and enrol
       // it, never a twin.
       const r = p.same_name
-        ? { ...(await api.referencePhotosFromOpus(p.same_name, { person_id: p.id })), global_id: p.same_name }
+        ? {
+            ...(await api.referencePhotosFromOpus(p.same_name, { person_id: p.id })),
+            global_id: p.same_name,
+          }
         : await api.identityFromOpus({ person_id: p.id });
       showOpusModal = false;
       if (r.used === 0) {
@@ -441,7 +475,7 @@
           message: `${t("identities_add_opus_none_used")}\n${r.skipped.join("\n")}`,
         });
       }
-      void goto(`/identities/${r.global_id}`);
+      void goto(resolve("/identities/[gid]", { gid: r.global_id }));
     } catch (e) {
       opusError = (e as Error).message;
     } finally {
@@ -450,12 +484,12 @@
   }
 
   // ---- Delete-identity (card-level) ---------------------------------------
-  let deleting = $state<Set<string>>(new Set());
+  const deleting = new SvelteSet<string>();
   // Identities whose card image failed to load (e.g. a reference photo
   // whose file is gone — embeddings live in Postgres but the JPEG can
   // be lost in a media move). Fall back to the neutral placeholder
   // instead of a broken black tile.
-  let imgFailed = $state<Set<string>>(new Set());
+  const imgFailed = new SvelteSet<string>();
   async function onDeleteCard(ev: Event, id: IdentitySummary): Promise<void> {
     ev.preventDefault();
     ev.stopPropagation();
@@ -469,17 +503,17 @@
       danger: true,
     });
     if (!ok) return;
-    const next = new Set(deleting); next.add(id.global_id); deleting = next;
+    deleting.add(id.global_id);
     try {
       await api.deleteIdentity(id.global_id);
-      identities = identities.filter(x => x.global_id !== id.global_id);
+      identities = identities.filter((x) => x.global_id !== id.global_id);
     } catch (e) {
       await dialog.alert({
         title: t("dialog_error_title"),
         message: (e as Error).message,
       });
     } finally {
-      const off = new Set(deleting); off.delete(id.global_id); deleting = off;
+      deleting.delete(id.global_id);
     }
   }
 
@@ -499,11 +533,17 @@
   {#if sources?.opus}
     <Button tone="accent" onclick={openOpusModal}>{t("identities_add_opus_button")}</Button>
   {/if}
-  <Button tone={sources?.opus ? "quiet" : "accent"} onclick={openAddModal}>{t("identities_add_button")}</Button>
+  <Button tone={sources?.opus ? "quiet" : "accent"} onclick={openAddModal}>
+    {t("identities_add_button")}
+  </Button>
 </PageActions>
 
 <div class="mb-4 flex flex-wrap items-center gap-2">
-  <Picks picks={CLASS_CHIPS.map((c) => ({ key: c.key, label: t(c.label_key) }))} chosen={[classChip]} onpick={(k) => (classChip = k)} />
+  <Picks
+    picks={CLASS_CHIPS.map((c) => ({ key: c.key, label: t(c.label_key) }))}
+    chosen={[classChip]}
+    onpick={(k: string) => (classChip = k)}
+  />
   <input
     type="text"
     value={query}
@@ -516,38 +556,53 @@
 {#snippet card(id: IdentitySummary, compact: boolean = false)}
   <li class="group relative">
     <a
-      href={`/identities/${id.global_id}`}
+      href={resolve("/identities/[gid]", { gid: id.global_id })}
       class="block overflow-hidden rounded-lg border border-baba-border bg-baba-panel hover:bg-baba-panel-2"
       class:opacity-50={deleting.has(id.global_id)}
     >
       <div class="relative aspect-square bg-black">
-        {#if (id.crop_path || id.thumbnail_path) && !imgFailed.has(id.global_id)}
+        {#if pictureUrl(id) && !imgFailed.has(id.global_id)}
           <img
-            src={thumbnailUrl((id.crop_path ?? id.thumbnail_path) as string)}
+            src={pictureUrl(id)}
             alt={cardClass(id)}
             class="h-full w-full object-cover"
             loading="lazy"
-            onerror={() => { const n = new Set(imgFailed); n.add(id.global_id); imgFailed = n; }}
+            onerror={() => {
+              imgFailed.add(id.global_id);
+            }}
           />
         {:else}
           <div class="grid h-full place-items-center text-s text-baba-text-faint">
             {t("identities_no_thumb")}
           </div>
         {/if}
-        <span class="absolute left-2 top-2"><Tag tone="busy" onpicture>
-          {cardClass(id)}
-        </Tag></span>
-        <span class="absolute right-2 bottom-2"><Tag onpicture>
-          {id.n_tracks} {sightingsLabel(id.n_tracks)}
-        </Tag></span>
+        <span class="absolute left-2 top-2">
+          <Tag tone="busy" onpicture>
+            {cardClass(id)}
+          </Tag>
+        </span>
+        <span class="absolute right-2 bottom-2">
+          <Tag onpicture>
+            {id.n_tracks}
+            {sightingsLabel(id.n_tracks)}
+          </Tag>
+        </span>
         <!-- Provenance: only meaningful for people (a car/pet has no face).
              Face-confirmed = trustworthy across sessions; appearance-only =
              grouped by body/clothing, weaker. -->
         {#if id.class_id === 0}
           {#if id.face_confirmed}
-            <span class="absolute left-2 bottom-2"><Tag tone="ok" onpicture title={t("identities_face_confirmed_hint")}>{t("identities_face_confirmed_badge")}</Tag></span>
+            <span class="absolute left-2 bottom-2">
+              <Tag tone="ok" onpicture title={t("identities_face_confirmed_hint")}>
+                {t("identities_face_confirmed_badge")}
+              </Tag>
+            </span>
           {:else}
-            <span class="absolute left-2 bottom-2"><Tag tone="busy" onpicture title={t("identities_appearance_only_hint")}>{t("identities_appearance_only_badge")}</Tag></span>
+            <span class="absolute left-2 bottom-2">
+              <Tag tone="busy" onpicture title={t("identities_appearance_only_hint")}>
+                {t("identities_appearance_only_badge")}
+              </Tag>
+            </span>
           {/if}
         {/if}
       </div>
@@ -556,11 +611,17 @@
           {#if id.label}
             <span class="truncate">{id.label.name}</span>
             {#if id.label.source === "ai"}
-              <span class="shrink-0 rounded bg-baba-accent/15 px-1 text-2xs font-medium text-baba-accent"
-                    title="AI suggestion, not reviewed yet">✨</span>
+              <span
+                class="shrink-0 rounded bg-baba-accent/15 px-1 text-2xs font-medium text-baba-accent"
+                title="AI suggestion, not reviewed yet"
+              >
+                ✨
+              </span>
             {/if}
             {#if id.label.has_reference_embedding}
-              <span class="shrink-0 text-baba-accent" title="enrolled with reference photos">★</span>
+              <span class="shrink-0 text-baba-accent" title="enrolled with reference photos">
+                ★
+              </span>
             {/if}
           {:else}
             <span class="text-baba-text-faint">{t("identities_unnamed")}</span>
@@ -579,16 +640,20 @@
         {/if}
       </div>
     </a>
-    <span class="absolute right-2 top-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+    <span
+      class="absolute right-2 top-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+    >
       <Button
         tone="danger"
         size="small"
         square
-        onclick={(e) => onDeleteCard(e, id)}
+        onclick={(e: MouseEvent) => onDeleteCard(e, id)}
         disabled={deleting.has(id.global_id)}
         title={t("identities_delete_card_tooltip")}
         label={t("identities_delete_card_tooltip")}
-      >✕</Button>
+      >
+        ✕
+      </Button>
     </span>
   </li>
 {/snippet}
@@ -629,12 +694,21 @@
           {t("identities_section_anon")}
           <span class="text-s font-normal text-baba-text-faint">({anon.length})</span>
         </button>
-        <span class="ml-auto flex flex-wrap items-center gap-2 text-s font-normal text-baba-text-muted">
-          <Button tone="danger" size="small" onclick={doDeleteAllAnon} disabled={deleteAllBusy}>{deleteAllBusy
-            ? t("identities_delete_all_busy").replace("{n}", String(anon.length))
-            : t("identities_delete_all_button")}</Button>
+        <span
+          class="ml-auto flex flex-wrap items-center gap-2 text-s font-normal text-baba-text-muted"
+        >
+          <Button tone="danger" size="small" onclick={doDeleteAllAnon} disabled={deleteAllBusy}>
+            {deleteAllBusy
+              ? t("identities_delete_all_busy").replace("{n}", String(anon.length))
+              : t("identities_delete_all_button")}
+          </Button>
           {#each anonByClass as [klass, list] (klass)}
-            <Button size="small" onclick={() => focusAnonClass(klass)}>
+            <Button
+              size="small"
+              onclick={() => {
+                focusAnonClass(klass);
+              }}
+            >
               {klass} · {list.length}
             </Button>
           {/each}
@@ -648,26 +722,62 @@
             {#each anonGrouped as members, gi (members[0].global_id)}
               <div class="rounded-lg border border-baba-border bg-baba-panel p-2">
                 <div class="flex items-center gap-3">
-                  <a href={`/identities/${members[0].global_id}`} aria-label={t("search_match_open_identity")} class="block h-16 w-16 shrink-0 overflow-hidden rounded bg-black">
-                    <img src={thumbnailUrl(members[0].crop_path as string)} alt="" class="h-full w-full object-cover" loading="lazy" />
+                  <a
+                    href={resolve("/identities/[gid]", { gid: members[0].global_id })}
+                    aria-label={t("search_match_open_identity")}
+                    class="block h-16 w-16 shrink-0 overflow-hidden rounded bg-black"
+                  >
+                    <img
+                      src={pictureUrl(members[0])}
+                      alt=""
+                      class="h-full w-full object-cover"
+                      loading="lazy"
+                    />
                   </a>
                   <div class="min-w-0 flex-1">
                     <div class="text-m font-medium">
                       {t("identities_group_similar").replace("{n}", String(members.length))}
-                      <span class="ml-1 text-s font-normal text-baba-text-faint">{classLabel(members[0].class_name)}</span>
+                      <span class="ml-1 text-s font-normal text-baba-text-faint">
+                        {classLabel(members[0].class_name)}
+                      </span>
                     </div>
                     <div class="text-s text-baba-text-faint">{dt.short(members[0].last_seen)}</div>
                   </div>
-                  <Button size="small" onclick={() => toggleGroupExpand(gi)}>{expandedGroups.has(gi) ? "▾" : "▸"}</Button>
-                  <Button tone="accent" size="small" onclick={() => openGroupAssign(members)}>{t("identities_assign_button")}</Button>
-                  <Button tone="danger" size="small" onclick={() => doGroupDelete(members)} disabled={groupDeleteBusy}>{t("dialog_delete")}</Button>
+                  <Button
+                    size="small"
+                    onclick={() => {
+                      toggleGroupExpand(gi);
+                    }}
+                  >
+                    {expandedGroups.has(gi) ? "▾" : "▸"}
+                  </Button>
+                  <Button tone="accent" size="small" onclick={() => openGroupAssign(members)}>
+                    {t("identities_assign_button")}
+                  </Button>
+                  <Button
+                    tone="danger"
+                    size="small"
+                    onclick={() => doGroupDelete(members)}
+                    disabled={groupDeleteBusy}
+                  >
+                    {t("dialog_delete")}
+                  </Button>
                 </div>
                 {#if expandedGroups.has(gi)}
                   <ul class="mt-2 flex flex-wrap gap-2">
                     {#each members as m (m.global_id)}
                       <li>
-                        <a href={`/identities/${m.global_id}`} aria-label={t("search_match_open_identity")} class="block h-20 w-20 overflow-hidden rounded border border-baba-border bg-black hover:border-baba-accent/50">
-                          <img src={thumbnailUrl(m.crop_path as string)} alt="" class="h-full w-full object-cover" loading="lazy" />
+                        <a
+                          href={resolve("/identities/[gid]", { gid: m.global_id })}
+                          aria-label={t("search_match_open_identity")}
+                          class="block h-20 w-20 overflow-hidden rounded border border-baba-border bg-black hover:border-baba-accent/50"
+                        >
+                          <img
+                            src={pictureUrl(m)}
+                            alt=""
+                            class="h-full w-full object-cover"
+                            loading="lazy"
+                          />
                         </a>
                       </li>
                     {/each}
@@ -685,143 +795,159 @@
       {/if}
     </section>
   {/if}
-
 {/if}
 
 {#if groupAssign}
-  <Dialog title={t("identities_assign_title")} onclose={() => { if (!groupAssignBusy) groupAssign = null; }}>
-      <p class="text-s text-baba-text-faint">{t("identities_assign_hint")}</p>
-      {#if groupCandLoading}
-        <p class="mt-4 text-m text-baba-text-faint">{t("identities_merge_loading")}</p>
-      {:else if groupCandidates.length === 0}
-        <p class="mt-4 text-m text-baba-text-faint">{t("identities_assign_empty")}</p>
-      {:else}
-        <ul class="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-          {#each groupCandidates as c (c.global_id)}
-            <li>
-              <button
-                type="button"
-                onclick={() => doGroupAssign(c)}
-                disabled={groupAssignBusy}
-                class="block w-full overflow-hidden rounded border border-baba-border bg-baba-panel-2 text-left hover:border-baba-accent/50 hover:bg-baba-panel disabled:opacity-50"
-              >
-                <div class="aspect-square bg-black">
-                  {#if c.crop_path || c.thumbnail_path}
-                    <img
-                      src={thumbnailUrl((c.crop_path ?? c.thumbnail_path) as string)}
-                      alt={c.label?.name ?? c.class_name}
-                      class="h-full w-full object-cover"
-                      loading="lazy"
-                    />
-                  {/if}
-                </div>
-                <div class="truncate px-2 py-1.5 text-s font-medium">{c.label?.name}</div>
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
+  <Dialog
+    title={t("identities_assign_title")}
+    onclose={() => {
+      if (!groupAssignBusy) groupAssign = null;
+    }}
+  >
+    <p class="text-s text-baba-text-faint">{t("identities_assign_hint")}</p>
+    {#if groupCandLoading}
+      <p class="mt-4 text-m text-baba-text-faint">{t("identities_merge_loading")}</p>
+    {:else if groupCandidates.length === 0}
+      <p class="mt-4 text-m text-baba-text-faint">{t("identities_assign_empty")}</p>
+    {:else}
+      <ul class="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+        {#each groupCandidates as c (c.global_id)}
+          <li>
+            <button
+              type="button"
+              onclick={() => doGroupAssign(c)}
+              disabled={groupAssignBusy}
+              class="block w-full overflow-hidden rounded border border-baba-border bg-baba-panel-2 text-left hover:border-baba-accent/50 hover:bg-baba-panel disabled:opacity-50"
+            >
+              <div class="aspect-square bg-black">
+                {#if pictureUrl(c)}
+                  <img
+                    src={pictureUrl(c)}
+                    alt={c.label?.name ?? c.class_name}
+                    class="h-full w-full object-cover"
+                    loading="lazy"
+                  />
+                {/if}
+              </div>
+              <div class="truncate px-2 py-1.5 text-s font-medium">{c.label?.name}</div>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
   </Dialog>
 {/if}
 
 {#if showAddModal}
   <Dialog title={t("identities_add_title")} size="narrow" onclose={closeAddModal}>
-      <p class="text-s text-baba-text-faint">{t("identities_add_desc")}</p>
+    <p class="text-s text-baba-text-faint">{t("identities_add_desc")}</p>
 
-      <div class="mt-4 space-y-3">
+    <div class="mt-4 space-y-3">
+      <label class="block">
+        <span class="block text-s text-baba-text-muted">{t("identities_label_name")}</span>
+        <input
+          type="text"
+          bind:value={addName}
+          placeholder={t("identities_label_name_placeholder")}
+          class="mt-1 w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m focus:border-baba-accent focus:outline-none"
+          {@attach (el: HTMLInputElement) => {
+            el.focus();
+          }}
+        />
+      </label>
+
+      <div>
+        <span class="block text-s text-baba-text-muted">{t("identities_label_kind")}</span>
+        <div class="mt-1 flex flex-wrap gap-1.5">
+          <Picks
+            picks={KIND_CHIPS.map((k) => ({ key: k.key, label: t(k.label_key) }))}
+            chosen={[addKind]}
+            onpick={(k) => (addKind = k as KindKey)}
+          />
+        </div>
+      </div>
+
+      <div>
+        <span class="block text-s text-baba-text-muted">{t("identities_label_affiliation")}</span>
+        <div class="mt-1 flex flex-wrap gap-1.5">
+          <Picks
+            picks={AFFILIATION_CHIPS.map((a) => ({ key: a.key, label: t(a.label_key) }))}
+            chosen={[addAffiliation]}
+            onpick={(k: string) => (addAffiliation = k)}
+          />
+        </div>
+      </div>
+
+      {#if addKind === "person" || addKind === "pet"}
+        <label class="flex cursor-pointer items-center gap-2 text-s text-baba-text-muted">
+          <input type="checkbox" bind:checked={addResident} class="accent-baba-accent" />
+          {t("identities_label_resident")}
+        </label>
+      {/if}
+
+      {#if addKind === "pet"}
         <label class="block">
-          <span class="block text-s text-baba-text-muted">{t("identities_label_name")}</span>
+          <span class="block text-s text-baba-text-muted">{t("identities_label_species")}</span>
           <input
-            type="text"
-            bind:value={addName}
-            placeholder={t("identities_label_name_placeholder")}
+            bind:value={addSpecies}
+            placeholder="cat / dog"
             class="mt-1 w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m focus:border-baba-accent focus:outline-none"
-            {@attach (el: HTMLInputElement) => { el.focus(); }}
           />
         </label>
+      {/if}
 
-        <div>
-          <span class="block text-s text-baba-text-muted">{t("identities_label_kind")}</span>
-          <div class="mt-1 flex flex-wrap gap-1.5">
-            <Picks picks={KIND_CHIPS.map((k) => ({ key: k.key, label: t(k.label_key) }))} chosen={[addKind]} onpick={(k) => (addKind = k as KindKey)} />
-          </div>
-        </div>
-
-        <div>
-          <span class="block text-s text-baba-text-muted">{t("identities_label_affiliation")}</span>
-          <div class="mt-1 flex flex-wrap gap-1.5">
-            <Picks picks={AFFILIATION_CHIPS.map((a) => ({ key: a.key, label: t(a.label_key) }))} chosen={[addAffiliation]} onpick={(k) => (addAffiliation = k)} />
-          </div>
-        </div>
-
-        {#if addKind === "person" || addKind === "pet"}
-          <label class="flex cursor-pointer items-center gap-2 text-s text-baba-text-muted">
-            <input type="checkbox" bind:checked={addResident} class="accent-baba-accent" />
-            {t("identities_label_resident")}
-          </label>
-        {/if}
-
-        {#if addKind === "pet"}
-          <label class="block">
-            <span class="block text-s text-baba-text-muted">{t("identities_label_species")}</span>
-            <input
-              bind:value={addSpecies}
-              placeholder="cat / dog"
-              class="mt-1 w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m focus:border-baba-accent focus:outline-none"
-            />
-          </label>
-        {/if}
-
-        <div>
-          <label class="block">
-            <span class="block text-s text-baba-text-muted">{t("identities_add_photos_label")}</span>
-            <input
-              type="file"
-              accept="image/jpeg,image/png"
-              multiple
-              bind:this={addFileInput}
-              onchange={onAddFiles}
-              class="mt-1 block w-full text-s text-baba-text-muted
+      <div>
+        <label class="block">
+          <span class="block text-s text-baba-text-muted">{t("identities_add_photos_label")}</span>
+          <input
+            type="file"
+            accept="image/jpeg,image/png"
+            multiple
+            bind:this={addFileInput}
+            onchange={onAddFiles}
+            class="mt-1 block w-full text-s text-baba-text-muted
                      file:mr-3 file:rounded file:border file:border-baba-border
                      file:bg-baba-panel-2 file:px-3 file:py-1.5 file:text-s
                      file:text-baba-text-muted hover:file:bg-baba-panel"
-            />
-          </label>
-          <p class="mt-1 text-xs text-baba-text-faint">{t("identities_add_photos_hint")}</p>
-          {#if addFiles.length > 0}
-            <p class="mt-1 text-xs text-baba-accent">
-              {addFiles.length} × {addFiles.map(f => f.name).join(", ")}
-            </p>
-          {/if}
-        </div>
-
-        {#if addError}
-          <p class="text-s text-red-400">{addError}</p>
+          />
+        </label>
+        <p class="mt-1 text-xs text-baba-text-faint">{t("identities_add_photos_hint")}</p>
+        {#if addFiles.length > 0}
+          <p class="mt-1 text-xs text-baba-accent">
+            {addFiles.length} × {addFiles.map((f) => f.name).join(", ")}
+          </p>
         {/if}
       </div>
 
-      <div class="mt-5 flex justify-end gap-2">
-        <Button size="small" onclick={closeAddModal} disabled={addBusy !== "idle"}>{t("common.cancel")}</Button>
-        <Button tone="accent" size="small" onclick={submitAdd} disabled={addBusy !== "idle"}>
-          {#if addBusy === "creating"}{t("identities_add_busy")}
-          {:else if addBusy === "uploading"}{t("identities_add_uploading")}
-          {:else}{t("identities_add_submit")}{/if}
-        </Button>
-      </div>
+      {#if addError}
+        <p class="text-s text-red-400">{addError}</p>
+      {/if}
+    </div>
+
+    <div class="mt-5 flex justify-end gap-2">
+      <Button size="small" onclick={closeAddModal} disabled={addBusy !== "idle"}>
+        {t("common.cancel")}
+      </Button>
+      <Button tone="accent" size="small" onclick={submitAdd} disabled={addBusy !== "idle"}>
+        {#if addBusy === "creating"}{t("identities_add_busy")}
+        {:else if addBusy === "uploading"}{t("identities_add_uploading")}
+        {:else}{t("identities_add_submit")}{/if}
+      </Button>
+    </div>
   </Dialog>
 {/if}
 
 {#if showOpusModal}
   <Dialog title={t("identities_add_opus_title")} size="narrow" onclose={closeOpusModal}>
-      <p class="text-s text-baba-text-faint">{t("identities_add_opus_desc")}</p>
-      <div class="mt-4">
-        <OpusPeoplePicker busy={opusBusy} onpick={addFromOpus} oncancel={closeOpusModal} />
-      </div>
-      {#if opusBusy}
-        <p class="mt-3 text-s text-baba-text-muted">{t("identities_add_opus_busy")}</p>
-      {/if}
-      {#if opusError}
-        <p class="mt-3 text-s text-red-400">{opusError}</p>
-      {/if}
+    <p class="text-s text-baba-text-faint">{t("identities_add_opus_desc")}</p>
+    <div class="mt-4">
+      <OpusPeoplePicker busy={opusBusy} onpick={addFromOpus} oncancel={closeOpusModal} />
+    </div>
+    {#if opusBusy}
+      <p class="mt-3 text-s text-baba-text-muted">{t("identities_add_opus_busy")}</p>
+    {/if}
+    {#if opusError}
+      <p class="mt-3 text-s text-red-400">{opusError}</p>
+    {/if}
   </Dialog>
 {/if}

@@ -29,5 +29,6 @@
 -- moved.
 UPDATE app_settings
 SET value = value || jsonb_build_object('phantom_min_span_s', 86400)
-WHERE key = 'tracking_defaults'
-  AND value->>'phantom_min_span_s' = '7200';
+WHERE
+    key = 'tracking_defaults'
+    AND value ->> 'phantom_min_span_s' = '7200';

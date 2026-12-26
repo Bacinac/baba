@@ -1,6 +1,12 @@
 import http from "node:http";
-import { handler } from "./build/handler.js";
 import { assertProxyConfig, handleProxy } from "./proxy.mjs";
+
+// The handler exists only once the application is built, and a literal import
+// would have the type check read the whole build output wherever one lies.
+// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- the linter's syntax tree drops the parentheses that carry a JSDoc cast
+const { handler } = /** @type {{ handler: http.RequestListener }} */ (
+  await import(new URL("./build/handler.js", import.meta.url).href)
+);
 
 assertProxyConfig();
 const PORT = Number(process.env.PORT || 5173);
@@ -24,7 +30,9 @@ const server = http.createServer((req, res) => {
   handler(req, res);
 });
 
-server.listen(PORT, "0.0.0.0", () => console.log(`baba-web (production) listening on :${PORT}`));
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`baba-web (production) listening on :${PORT}`);
+});
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.once(signal, () => {
     server.close(() => process.exit(0));

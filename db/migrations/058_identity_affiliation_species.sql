@@ -35,63 +35,66 @@
 -- the identity's species wins over the per-frame label.
 
 ALTER TABLE identity_labels
-    ADD COLUMN IF NOT EXISTS affiliation text NOT NULL DEFAULT 'unknown',
-    ADD COLUMN IF NOT EXISTS resident boolean NOT NULL DEFAULT false,
-    ADD COLUMN IF NOT EXISTS species text;
+ADD COLUMN IF NOT EXISTS affiliation text NOT NULL DEFAULT 'unknown',
+ADD COLUMN IF NOT EXISTS resident boolean NOT NULL DEFAULT false,
+ADD COLUMN IF NOT EXISTS species text;
 
 ALTER TABLE identity_labels DROP CONSTRAINT IF EXISTS identity_labels_affiliation_check;
 ALTER TABLE identity_labels
-    ADD CONSTRAINT identity_labels_affiliation_check
-    CHECK (affiliation IN ('family', 'friend', 'neighbour', 'guest',
-                           'delivery', 'service', 'official', 'unknown'));
+ADD CONSTRAINT identity_labels_affiliation_check
+CHECK (affiliation IN (
+    'family', 'friend', 'neighbour', 'guest',
+    'delivery', 'service', 'official', 'unknown'
+));
 
 CREATE INDEX IF NOT EXISTS identity_labels_affiliation_idx
-    ON identity_labels(affiliation) WHERE affiliation <> 'unknown';
+ON identity_labels (affiliation) WHERE affiliation <> 'unknown';
 CREATE INDEX IF NOT EXISTS identity_labels_resident_idx
-    ON identity_labels(resident) WHERE resident;
+ON identity_labels (resident) WHERE resident;
 
 -- ---------------------------------------- seed from the old role/species tags
 
 -- Relationship. Ordered most- to least-specific so a multi-tagged identity
 -- lands on the strongest claim (Ana is stanar+obitelj+family → family).
 UPDATE identity_labels SET affiliation = 'family'
- WHERE affiliation = 'unknown' AND tags && ARRAY['obitelj', 'family'];
+WHERE affiliation = 'unknown' AND tags && ARRAY['obitelj', 'family'];
 UPDATE identity_labels SET affiliation = 'neighbour'
- WHERE affiliation = 'unknown' AND tags && ARRAY['susjed', 'neighbour'];
+WHERE affiliation = 'unknown' AND tags && ARRAY['susjed', 'neighbour'];
 UPDATE identity_labels SET affiliation = 'guest'
- WHERE affiliation = 'unknown' AND tags && ARRAY['gost', 'guest'];
+WHERE affiliation = 'unknown' AND tags && ARRAY['gost', 'guest'];
 UPDATE identity_labels SET affiliation = 'delivery'
- WHERE affiliation = 'unknown' AND tags && ARRAY['dostava', 'delivery'];
+WHERE affiliation = 'unknown' AND tags && ARRAY['dostava', 'delivery'];
 UPDATE identity_labels SET affiliation = 'service'
- WHERE affiliation = 'unknown' AND tags && ARRAY['servis', 'service'];
+WHERE affiliation = 'unknown' AND tags && ARRAY['servis', 'service'];
 UPDATE identity_labels SET affiliation = 'official'
- WHERE affiliation = 'unknown' AND tags && ARRAY['sluzbeno', 'službeno', 'official'];
+WHERE affiliation = 'unknown' AND tags && ARRAY['sluzbeno', 'službeno', 'official'];
 
 -- Residency: the old `stanar` chip meant exactly this.
 UPDATE identity_labels SET resident = true
- WHERE NOT resident AND tags && ARRAY['stanar', 'ukućanin'];
+WHERE NOT resident AND tags && ARRAY['stanar', 'ukućanin'];
 
 -- Species.
 UPDATE identity_labels SET species = 'cat'
- WHERE species IS NULL AND tags && ARRAY['cat', 'mačka', 'macka'];
+WHERE species IS null AND tags && ARRAY['cat', 'mačka', 'macka'];
 UPDATE identity_labels SET species = 'dog'
- WHERE species IS NULL AND tags && ARRAY['dog', 'pas'];
+WHERE species IS null AND tags && ARRAY['dog', 'pas'];
 
 -- ------------------------------------- strip promoted tags (one fact, one place)
 
 UPDATE identity_labels
-   SET tags = ARRAY(
-           SELECT t FROM unnest(tags) AS t
-            WHERE t <> ALL (ARRAY[
-                'stanar', 'ukućanin', 'obitelj', 'family', 'susjed', 'neighbour',
-                'gost', 'guest', 'dostava', 'delivery', 'servis', 'service',
-                'sluzbeno', 'službeno', 'official', 'nepoznato', 'unknown',
-                'cat', 'mačka', 'macka', 'dog', 'pas'
-            ])
-       )
- WHERE tags && ARRAY[
-           'stanar', 'ukućanin', 'obitelj', 'family', 'susjed', 'neighbour',
-           'gost', 'guest', 'dostava', 'delivery', 'servis', 'service',
-           'sluzbeno', 'službeno', 'official', 'nepoznato', 'unknown',
-           'cat', 'mačka', 'macka', 'dog', 'pas'
-       ];
+SET
+    tags = ARRAY(
+        SELECT t FROM UNNEST(tags) AS t
+        WHERE t <> ALL(ARRAY[
+            'stanar', 'ukućanin', 'obitelj', 'family', 'susjed', 'neighbour',
+            'gost', 'guest', 'dostava', 'delivery', 'servis', 'service',
+            'sluzbeno', 'službeno', 'official', 'nepoznato', 'unknown',
+            'cat', 'mačka', 'macka', 'dog', 'pas'
+        ])
+    )
+WHERE tags && ARRAY[
+    'stanar', 'ukućanin', 'obitelj', 'family', 'susjed', 'neighbour',
+    'gost', 'guest', 'dostava', 'delivery', 'servis', 'service',
+    'sluzbeno', 'službeno', 'official', 'nepoznato', 'unknown',
+    'cat', 'mačka', 'macka', 'dog', 'pas'
+];

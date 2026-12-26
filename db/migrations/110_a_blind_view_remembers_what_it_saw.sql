@@ -14,18 +14,21 @@
 ALTER TABLE scene_region_status ADD COLUMN IF NOT EXISTS sighted_state text;
 
 UPDATE scene_region_status SET sighted_state = current_state
- WHERE current_state IS DISTINCT FROM 'blinded';
+WHERE current_state IS DISTINCT FROM 'blinded';
 
 -- A region blind right now: the state it went blind from is on the last
 -- transition into `blinded`.
 UPDATE scene_region_status s
-   SET sighted_state = (
-       SELECT e.payload->>'from_state'
-         FROM events e
-        WHERE e.kind = 'scene_state_change'
-          AND e.payload->>'region_id' = s.region_id::text
-          AND e.payload->>'to_state' = 'blinded'
-          AND e.payload->>'from_state' IS DISTINCT FROM 'blinded'
+SET
+    sighted_state = (
+        SELECT e.payload ->> 'from_state'
+        FROM events AS e
+        WHERE
+            e.kind = 'scene_state_change'
+            AND e.payload ->> 'region_id' = s.region_id::text
+            AND e.payload ->> 'to_state' = 'blinded'
+            AND e.payload ->> 'from_state' IS DISTINCT FROM 'blinded'
         ORDER BY e.at DESC
-        LIMIT 1)
- WHERE s.current_state = 'blinded';
+        LIMIT 1
+    )
+WHERE s.current_state = 'blinded';

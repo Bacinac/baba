@@ -18,5 +18,7 @@
 -- own `after`.
 ALTER TABLE camera_setting_changes DROP CONSTRAINT IF EXISTS camera_setting_changes_source_check;
 ALTER TABLE camera_setting_changes ADD CONSTRAINT camera_setting_changes_source_check
-    CHECK (source IN ('incident_apply', 'manual', 'profile_switch', 'revert',
-                      'hold', 'release'));
+CHECK (source IN (
+    'incident_apply', 'manual', 'profile_switch', 'revert',
+    'hold', 'release'
+));

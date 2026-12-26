@@ -1,0 +1,7 @@
+{
+  "config": {
+    // The Markdown under web/ is the help articles: an article's title is said
+    // in index.json, so its file opens with its first paragraph.
+    "MD041": false
+  }
+}

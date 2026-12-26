@@ -12,15 +12,15 @@ This is not legal advice. If you plan commercial use, check with a lawyer.
 `--models=minimal` fetches only the default detector and re-identification
 model. Every one of them is licensed for commercial use.
 
-| Role | Model | License |
-|---|---|---|
-| Detection (default) | RT-DETRv2 R18 | Apache 2.0 |
+| Role                     | Model                                                 | License    |
+| ------------------------ | ----------------------------------------------------- | ---------- |
+| Detection (default)      | RT-DETRv2 R18                                         | Apache 2.0 |
 | Detection (alternatives) | RT-DETRv2 R34, R50, R101; D-FINE N to X; RF-DETR Nano | Apache 2.0 |
-| Re-identification | DINOv2 ViT-S/14, ViT-B/14 | Apache 2.0 |
-| Tracking appearance | OSNet x0.25 (MSMT17) | MIT |
-| Face detection | YuNet | MIT |
-| Face recognition | AuraFace | Apache 2.0 |
-| Zones | SAM2 Hiera Tiny | Apache 2.0 |
+| Re-identification        | DINOv2 ViT-S/14, ViT-B/14                             | Apache 2.0 |
+| Tracking appearance      | OSNet x0.25 (MSMT17)                                  | MIT        |
+| Face detection           | YuNet                                                 | MIT        |
+| Face recognition         | AuraFace                                              | Apache 2.0 |
+| Zones                    | SAM2 Hiera Tiny                                       | Apache 2.0 |
 
 ## Models you bring yourself
 
@@ -44,18 +44,18 @@ and their license is then yours to satisfy.
 
 ## Runtimes and services
 
-| Component | License | Note |
-|---|---|---|
-| TensorRT, CUDA | NVIDIA proprietary | runtime libraries may be redistributed; NVIDIA hardware only |
-| OpenVINO | Apache 2.0 | |
-| ONNX Runtime | MIT | |
-| FFmpeg | LGPL 2.1+ | BABA's images build it without `--enable-gpl` and without nonfree parts (CUDA kernels through clang), so the binaries stay redistributable |
-| PyAV | BSD-3-Clause | |
-| go2rtc | MIT | |
-| Norfair | BSD-3-Clause | |
-| NATS | Apache 2.0 | |
-| PostgreSQL, pgvector | PostgreSQL License | |
-| AI assistant (optional) | provider terms | Anthropic or OpenAI under your own account and API key |
+| Component               | License            | Note                                                                                                                                       |
+| ----------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| TensorRT, CUDA          | NVIDIA proprietary | runtime libraries may be redistributed; NVIDIA hardware only                                                                               |
+| OpenVINO                | Apache 2.0         |                                                                                                                                            |
+| ONNX Runtime            | MIT                |                                                                                                                                            |
+| FFmpeg                  | LGPL 2.1+          | BABA's images build it without `--enable-gpl` and without nonfree parts (CUDA kernels through clang), so the binaries stay redistributable |
+| PyAV                    | BSD-3-Clause       |                                                                                                                                            |
+| go2rtc                  | MIT                |                                                                                                                                            |
+| Norfair                 | BSD-3-Clause       |                                                                                                                                            |
+| NATS                    | Apache 2.0         |                                                                                                                                            |
+| PostgreSQL, pgvector    | PostgreSQL License |                                                                                                                                            |
+| AI assistant (optional) | provider terms     | Anthropic or OpenAI under your own account and API key                                                                                     |
 
 ## Patents
 

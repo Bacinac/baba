@@ -135,8 +135,7 @@ def episode_departure_row(
     """
     left = ep["released_at"]
     # Only a caller that did not select the registry's window lands here.
-    from_ = ep.get("departure_from") or left - timedelta(
-        seconds=DEPARTURE_BOOKEND_S)
+    from_ = ep.get("departure_from") or left - timedelta(seconds=DEPARTURE_BOOKEND_S)
     # A place is not a camera, but every row in this feed is played from one —
     # so the row carries a camera that actually watches the spot, and there is
     # no row at all when none does. An empty id here reached UUID() downstream
@@ -146,8 +145,11 @@ def episode_departure_row(
         return None
     return {
         "id": f"dep:{ep['place']}:{int(left.timestamp())}",
-        "camera": {"id": cam.get("id", ""), "slug": cam.get("slug", ""),
-                   "name": cam.get("name") or ep["place"]},
+        "camera": {
+            "id": cam.get("id", ""),
+            "slug": cam.get("slug", ""),
+            "name": cam.get("name") or ep["place"],
+        },
         "global_id": str(ep["global_id"]) if ep["global_id"] else "",
         "identity": {"name": ep["name"], "kind": ep["kind"] or "vehicle"} if ep["name"] else None,
         "class_name": "car",
@@ -194,8 +196,10 @@ def row_covering(feed: list[dict[str, Any]], lwv: dict[str, Any]) -> dict | None
             continue
         if r.get("class_name") not in VEHICLE_CLASSES:
             continue
-        if (datetime.fromisoformat(r["started_at"]) <= a1
-                and datetime.fromisoformat(r["ended_at"]) >= a0):
+        if (
+            datetime.fromisoformat(r["started_at"]) <= a1
+            and datetime.fromisoformat(r["ended_at"]) >= a0
+        ):
             return r
     return None
 
@@ -264,7 +268,9 @@ def fold_arrival_walk(feed: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for p in people:
             if id(p) in absorbed or p["camera"]["id"] != v["camera"]["id"]:
                 continue
-            if (opens <= datetime.fromisoformat(p["started_at"])
-                    and datetime.fromisoformat(p["ended_at"]) <= closes):
+            if (
+                opens <= datetime.fromisoformat(p["started_at"])
+                and datetime.fromisoformat(p["ended_at"]) <= closes
+            ):
                 absorbed.add(id(p))
     return [r for r in feed if id(r) not in absorbed]

@@ -109,7 +109,7 @@ class PresenceRegistry:
         # restart the FIRST write re-learns the true start of an episode that
         # was already open — the snapshot's "since" must not reset to the
         # moment the process happened to come back.
-        self._since: dict[tuple[str, str], object] = {}
+        self._since: dict[tuple[str, str], datetime] = {}
 
     async def observe(self, camera_id: UUID, matched: dict) -> None:
         """Fold one tracks message's verdicts in. `matched` is the live
@@ -198,8 +198,7 @@ class PresenceRegistry:
         )
         self._forget(rows)
         for r in rows:
-            log.info("presence: %s left camera %s (seen elsewhere)",
-                     r["global_id"], r["camera_id"])
+            log.info("presence: %s left camera %s (seen elsewhere)", r["global_id"], r["camera_id"])
 
         rows = await self._pool.fetch(
             f"""
@@ -225,8 +224,9 @@ class PresenceRegistry:
         )
         self._forget(rows)
         for r in rows:
-            log.info("presence: %s left camera %s (camera person-free)",
-                     r["global_id"], r["camera_id"])
+            log.info(
+                "presence: %s left camera %s (camera person-free)", r["global_id"], r["camera_id"]
+            )
 
         rows = await self._pool.fetch(
             f"""
@@ -272,8 +272,7 @@ class PresenceRegistry:
         )
         self._forget(rows)
         for r in rows:
-            log.info("presence: %s left with vehicle %s",
-                     r["global_id"], r["vehicle_gid"])
+            log.info("presence: %s left with vehicle %s", r["global_id"], r["vehicle_gid"])
             # One Activity event per departure. A person open on three cameras
             # left once, and their episodes go quiet minutes apart, so the
             # already-written event is what says so — a set held for the length
@@ -293,10 +292,12 @@ class PresenceRegistry:
                 """,
                 r["via_camera"],
                 r["ended_at"],
-                json.dumps({
-                    "person_gid": str(r["global_id"]),
-                    "vehicle_gid": str(r["vehicle_gid"]),
-                }),
+                json.dumps(
+                    {
+                        "person_gid": str(r["global_id"]),
+                        "vehicle_gid": str(r["vehicle_gid"]),
+                    }
+                ),
                 str(r["global_id"]),
                 str(r["vehicle_gid"]),
             )
@@ -312,16 +313,18 @@ class PresenceRegistry:
         )
         self._forget(rows)
         for r in rows:
-            log.warning("presence: episode of %s on camera %s closed STALE — "
-                        "nothing confirmed for a day, check the camera",
-                        r["global_id"], r["camera_id"])
+            log.warning(
+                "presence: episode of %s on camera %s closed STALE — "
+                "nothing confirmed for a day, check the camera",
+                r["global_id"],
+                r["camera_id"],
+            )
 
         # The debounce map grows one entry per (person, camera) pair; prune
         # entries whose episode has closed so it cannot grow unbounded.
         if len(self._last_write) > 512:
             open_rows = await self._pool.fetch(
-                "SELECT global_id, camera_id FROM presence_episodes "
-                "WHERE departed_at IS NULL"
+                "SELECT global_id, camera_id FROM presence_episodes WHERE departed_at IS NULL"
             )
             keep = {(str(r["global_id"]), str(r["camera_id"])) for r in open_rows}
             self._last_write = {k: v for k, v in self._last_write.items() if k in keep}

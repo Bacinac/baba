@@ -18,8 +18,21 @@ from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 # through the masking untouched — into the logs, and into the audit payload
 # written precisely so passwords would not land there.
 _SECRET_PARAMS = frozenset(
-    {"password", "passwd", "pwd", "pass", "user", "username", "token",
-     "auth", "secret", "key", "apikey", "api_key", "access_token"}
+    {
+        "password",
+        "passwd",
+        "pwd",
+        "pass",
+        "user",
+        "username",
+        "token",
+        "auth",
+        "secret",
+        "key",
+        "apikey",
+        "api_key",
+        "access_token",
+    }
 )
 _REDACTED = "***"
 
@@ -51,13 +64,15 @@ def mask_credentials(url: str) -> str:
         if p.query:
             pairs = parse_qsl(p.query, keep_blank_values=True)
             if any(k.lower() in _SECRET_PARAMS for k, _ in pairs):
-                p = p._replace(query=urlencode(
-                    [(k, _REDACTED if k.lower() in _SECRET_PARAMS else v)
-                     for k, v in pairs],
-                    # The placeholder is for a human reading a log line, and
-                    # percent-encoded asterisks read as noise.
-                    quote_via=quote, safe="*",
-                ))
+                p = p._replace(
+                    query=urlencode(
+                        [(k, _REDACTED if k.lower() in _SECRET_PARAMS else v) for k, v in pairs],
+                        # The placeholder is for a human reading a log line, and
+                        # percent-encoded asterisks read as noise.
+                        quote_via=quote,
+                        safe="*",
+                    )
+                )
                 changed = True
         if changed:
             return urlunparse(p)

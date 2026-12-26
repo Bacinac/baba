@@ -8,9 +8,9 @@
 -- than in the tracker's memory because a restart after a move would learn the
 -- wrong view as home and announce the camera's return.
 CREATE TABLE IF NOT EXISTS camera_view_refs (
-    camera_id  uuid        NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
+    camera_id uuid NOT NULL REFERENCES cameras (id) ON DELETE CASCADE,
     learned_at timestamptz NOT NULL,
     matched_at timestamptz NOT NULL,
-    signature  bytea       NOT NULL,
+    signature bytea NOT NULL,
     PRIMARY KEY (camera_id, learned_at)
 );

@@ -36,8 +36,7 @@ def test_the_patio_face_of_31_08_is_refused():
     0.709 and 0.723, while she had driven away 44 minutes earlier. Her own
     enrolled photographs are 0.994 from that face. The whole neighbourhood is
     inside the undecidable cloud — even the 0.040 to the next identity."""
-    chosen, gap = face_match_survives_rivals(
-        [_row("ana", 0.669), _row("someone", 0.709)])
+    chosen, gap = face_match_survives_rivals([_row("ana", 0.669), _row("someone", 0.709)])
     assert chosen is None and gap is not None and gap < FACE_RIVAL_MARGIN
 
 
@@ -70,7 +69,7 @@ def test_no_naming_query_takes_the_nearest_and_asks_nothing():
     identity there to confuse with a second one."""
     for name in ("identity_rules.py", "__main__.py"):
         body = (SRC / name).read_text()
-        for sql in re.findall(r'"""(.*?)"""', body, re.S):
+        for sql in re.findall(r'"""(.*?)"""', body, re.DOTALL):
             if "named_face" not in sql:
                 continue
             # Two shapes carry a runner-up honestly: asking for two rows, or
@@ -80,7 +79,8 @@ def test_no_naming_query_takes_the_nearest_and_asks_nothing():
             carries_runner_up = "next_dist" in sql or "LEAD(" in sql
             assert carries_runner_up or (limits and min(limits) >= 2), (
                 f"{name}: a naming query hands the caller a winner and no "
-                f"runner-up, so the rule cannot be asked")
+                f"runner-up, so the rule cannot be asked"
+            )
 
 
 def test_the_floor_on_who_may_name_anybody_is_the_measured_one():
@@ -100,8 +100,9 @@ def test_the_live_face_query_is_bounded_in_time():
 
 def test_face_verification_is_written_from_the_row_not_from_a_verdict():
     body = (SRC / "__main__.py").read_text()
-    setters = [sql for sql in re.findall(r'"""(.*?)"""', body, re.S)
-               if "face_verified = true" in sql]
+    setters = [
+        sql for sql in re.findall(r'"""(.*?)"""', body, re.DOTALL) if "face_verified = true" in sql
+    ]
     assert len(setters) == 2
     for sql in setters:
         assert "s.track_id = t.id" in sql and "{ELIGIBLE_FACE}" in sql

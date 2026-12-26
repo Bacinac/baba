@@ -30,7 +30,7 @@ def test_the_measurement_is_of_the_luma_plane_only():
     exactly the range a bloom is judged against."""
     h, w = 40, 40
     buf = np.full((h + h // 2, w), 200, dtype=np.uint8)
-    buf[:h] = 50                       # the picture is dark
+    buf[:h] = 50  # the picture is dark
     frame = Frame(buf, w, h)
     assert zone_luma(frame, (0.0, 0.0, 1.0, 1.0)) == 50.0
 
@@ -105,7 +105,9 @@ class FakeNats:
 
 def _watcher(luma_per_call, nats):
     row = {
-        "id": "cam", "slug": "west", "light_condition": "ir",
+        "id": "cam",
+        "slug": "west",
+        "light_condition": "ir",
         "polygons": [[[0, 0], [1, 0], [1, 1], [0, 1]]],
     }
     seq = iter(luma_per_call)
@@ -129,9 +131,9 @@ def test_the_bloom_cannot_raise_the_baseline_that_would_have_caught_it():
     async def _run():
         for _ in range(12):
             await w._tick()
-        await w._tick()                       # the headlight
+        await w._tick()  # the headlight
         for _ in range(3):
-            await w._tick()                   # held: three bright frames
+            await w._tick()  # held: three bright frames
 
     asyncio.run(_run())
     assert [a["release"] for a in nats.asked] == [False], "held once, asked once"
@@ -145,7 +147,7 @@ def test_the_camera_is_handed_back_when_the_hold_runs_out():
     async def _run():
         for _ in range(13):
             await w._tick()
-        w._held_until["west"] -= _HOLD_S + 1   # the hold has run out
+        w._held_until["west"] -= _HOLD_S + 1  # the hold has run out
         await w._tick()
 
     asyncio.run(_run())

@@ -30,7 +30,9 @@ def face_args(config) -> tuple[str, float, float]:
     return config.face_embedding_model, config.reid_face_sample_min_score, FACE_ID_MIN_PX
 
 
-async def enrolled_match(conn, config, *, track_id=None, camera_id=None, local_ids=None, since=None):
+async def enrolled_match(
+    conn, config, *, track_id=None, camera_id=None, local_ids=None, since=None
+):
     rows = await conn.fetch(
         f"""
         WITH named_face AS ({ENROLLED_FACES}), faces AS (
@@ -46,7 +48,11 @@ async def enrolled_match(conn, config, *, track_id=None, camera_id=None, local_i
          GROUP BY nf.global_id, nf.name
          ORDER BY dist LIMIT 2
         """,  # noqa: S608
-        *face_args(config), track_id, camera_id, local_ids, since,
+        *face_args(config),
+        track_id,
+        camera_id,
+        local_ids,
+        since,
     )
     if not rows or rows[0]["dist"] >= config.reid_face_cosine_threshold:
         return None
@@ -86,15 +92,17 @@ def face_match_survives_rivals(
     chosen = rows[0]
     gid = chosen["global_id"]
     rivals = [
-        float(r["dist"]) for r in rows[1:]
-        if r["global_id"] is not None and gid is not None
-        and r["global_id"] != gid and r["dist"] is not None
+        float(r["dist"])
+        for r in rows[1:]
+        if r["global_id"] is not None
+        and gid is not None
+        and r["global_id"] != gid
+        and r["dist"] is not None
     ]
     if not rivals or chosen["dist"] is None:
         return chosen, None
     gap = min(rivals) - float(chosen["dist"])
     return (chosen if gap >= margin else None), gap
-
 
 
 def survives_rivals(

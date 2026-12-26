@@ -1,0 +1,21 @@
+extends: default
+
+ignore:
+  # Installed or scratch, never written by hand.
+  - .git/
+  - .venv/
+  - node_modules/
+  # Each submodule is its own repository with its own gate.
+  - core/src/home_core/
+  - web/src/lib/kit/
+
+rules:
+  # The long lines are compose values (an image reference, the message of a
+  # required variable, a health check's shell line) that do not fold without
+  # changing the string.
+  line-length: disable
+  # Prettier, which lays these files out, writes one space before a comment.
+  comments:
+    min-spaces-from-content: 1
+  # Every file here is one document; the marker separates several in a stream.
+  document-start: disable

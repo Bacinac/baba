@@ -231,8 +231,8 @@ async def claim_place(conn: Any, place: str) -> None:
     )
     if not arrived:
         log.warning(
-            "place %s reported occupied with no vehicle behind it — "
-            "no episode opened", place,
+            "place %s reported occupied with no vehicle behind it — no episode opened",
+            place,
         )
         return
 
@@ -358,7 +358,10 @@ async def open_missing_episodes(conn: Any) -> None:
         # on the next tick is not a gate.
         arrived = await conn.fetchval(
             f"SELECT {vehicle_behind_place_sql(first_param=1)}",
-            cand["place"], list(VEHICLE_CLASS_IDS), cand["since"], PLACE_CLAIM_WINDOW,
+            cand["place"],
+            list(VEHICLE_CLASS_IDS),
+            cand["since"],
+            PLACE_CLAIM_WINDOW,
         )
         if not arrived:
             # Only while the contradiction is fresh. A phantom stays present
@@ -368,7 +371,8 @@ async def open_missing_episodes(conn: Any) -> None:
                 log.warning(
                     "place %s says occupied with no episode and no vehicle "
                     "behind it around %s — leaving it unopened",
-                    cand["place"], cand["since"],
+                    cand["place"],
+                    cand["since"],
                 )
             continue
         row = await conn.fetchrow(
@@ -378,18 +382,18 @@ async def open_missing_episodes(conn: Any) -> None:
             ON CONFLICT (place) WHERE released_at IS NULL DO NOTHING
             RETURNING place, occupied_since
             """,
-            cand["place"], cand["since"],
+            cand["place"],
+            cand["since"],
         )
         if row is not None:
             log.warning(
-                "place %s was occupied with no episode — opened one, "
-                "backdated to %s", row["place"], row["occupied_since"],
+                "place %s was occupied with no episode — opened one, backdated to %s",
+                row["place"],
+                row["occupied_since"],
             )
 
 
-async def demote_rival_places(
-    conn: Any, global_id: Any, *, keeping: Any
-) -> list[Any]:
+async def demote_rival_places(conn: Any, global_id: Any, *, keeping: Any) -> list[Any]:
     """Take this identity off every other place it is still standing in.
 
     One car is in one bay. A place proven to hold it now settles the question
@@ -416,7 +420,8 @@ async def demote_rival_places(
            AND id <> $2
         RETURNING place
         """,
-        global_id, keeping,
+        global_id,
+        keeping,
     )
 
 
@@ -499,7 +504,9 @@ async def reconcile_places(conn: Any) -> None:
             async with conn.transaction():
                 if row["global_id"] is not None:
                     demoted = await demote_rival_places(
-                        conn, row["global_id"], keeping=row["id"],
+                        conn,
+                        row["global_id"],
+                        keeping=row["id"],
                     )
                 named = await conn.fetchrow(
                     """
@@ -511,7 +518,9 @@ async def reconcile_places(conn: Any) -> None:
                                         WHERE o2.plate_read_id = $3)
                     RETURNING id
                     """,
-                    row["id"], row["global_id"], row["read_id"],
+                    row["id"],
+                    row["global_id"],
+                    row["read_id"],
                 )
                 if named is None:
                     # The read was consumed between the SELECT and here (two
@@ -526,18 +535,20 @@ async def reconcile_places(conn: Any) -> None:
             # One episode's step failing (a concurrent reconciler winning a
             # unique-index race, a transient error) must not abort the rest
             # of the pass; the next sweep retries what was rolled back.
-            log.exception("reconcile step failed for place %s — continuing",
-                          row["place"])
+            log.exception("reconcile step failed for place %s — continuing", row["place"])
             continue
         for d in demoted:
             log.warning(
                 "place %s gives up %s — the car was just read arriving "
                 "at %s, so whatever stands here is somebody else",
-                d["place"], row["global_id"], row["place"],
+                d["place"],
+                row["global_id"],
+                row["place"],
             )
         log.warning(
             "place %s taken by %s (plate %r)",
-            row["place"], row["global_id"] or "an unenrolled visitor",
+            row["place"],
+            row["global_id"] or "an unenrolled visitor",
             row["plate_text"],
         )
 
@@ -605,17 +616,19 @@ async def name_departures(conn: Any) -> None:
                                     WHERE o2.plate_read_id = $3)
                 RETURNING id
                 """,
-                row["id"], row["global_id"], row["read_id"],
+                row["id"],
+                row["global_id"],
+                row["read_id"],
             )
         except Exception:
-            log.exception("departure naming failed for place %s — continuing",
-                          row["place"])
+            log.exception("departure naming failed for place %s — continuing", row["place"])
             continue
         if named is None:
             continue
         log.warning(
             "place %s was left by %s (plate %r) — named from the departure read",
-            row["place"], row["global_id"] or "an unenrolled visitor",
+            row["place"],
+            row["global_id"] or "an unenrolled visitor",
             row["plate_text"],
         )
 
@@ -653,8 +666,7 @@ async def announce_episodes(conn: Any) -> None:
         named = "(o.global_id IS NOT NULL OR o.plate_read_id IS NOT NULL)"
         edge = "occupied_since" if kind == "vehicle_arrived" else "released_at"
         ready = (
-            f"o.{edge} IS NOT NULL AND ({named} OR "
-            f"o.{edge} < now() - interval '{_ANNOUNCE_GRACE}')"
+            f"o.{edge} IS NOT NULL AND ({named} OR o.{edge} < now() - interval '{_ANNOUNCE_GRACE}')"
         )
         fresh = f"o.{at_col} > now() - interval '{_ANNOUNCE_WINDOW}'"
         # How long it stood belongs to the departure. An arrival announced late
@@ -707,8 +719,7 @@ async def announce_episodes(conn: Any) -> None:
             """  # noqa: S608
         )
         for r in rows:
-            log.info("%s: %s at %s", kind, r["name"] or "an unidentified vehicle",
-                     r["place"])
+            log.info("%s: %s at %s", kind, r["name"] or "an unidentified vehicle", r["place"])
 
 
 async def release_place_if_free(conn: Any, place: str) -> None:
@@ -737,8 +748,7 @@ async def release_place_if_free(conn: Any, place: str) -> None:
     if views is None or views["any_present"] or not views["any_empty"]:
         return
     if views["held_blind"]:
-        log.info("place %s read empty, held: a view that saw it present "
-                 "cannot see now", place)
+        log.info("place %s read empty, held: a view that saw it present cannot see now", place)
         return
     closed = await conn.fetchrow(
         """
@@ -754,5 +764,7 @@ async def release_place_if_free(conn: Any, place: str) -> None:
         return
     log.info(
         "place %s released after %d s by %s",
-        place, closed["held"], closed["global_id"] or "an unidentified vehicle",
+        place,
+        closed["held"],
+        closed["global_id"] or "an unidentified vehicle",
     )

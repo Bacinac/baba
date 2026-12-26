@@ -13,4 +13,4 @@
 ALTER TABLE tracks ADD COLUMN IF NOT EXISTS rest_bbox real[];
 
 CREATE INDEX IF NOT EXISTS tracks_rest_idx
-    ON tracks (ended_at DESC) WHERE rest_bbox IS NOT NULL;
+ON tracks (ended_at DESC) WHERE rest_bbox IS NOT NULL;

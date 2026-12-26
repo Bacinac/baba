@@ -77,9 +77,7 @@ async def run_auto_analyzer(
                     # else (snapshot 502, camera gone) is per-incident.
                     if e.status_code == 400:
                         if not misconfigured_warned:
-                            log.warning(
-                                "auto-analyze is ON but unusable: %s", e.detail
-                            )
+                            log.warning("auto-analyze is ON but unusable: %s", e.detail)
                             misconfigured_warned = True
                         break
                     log.warning(

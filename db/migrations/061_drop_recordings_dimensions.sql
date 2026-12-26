@@ -28,5 +28,5 @@
 -- allowed to trust. If a future feature needs these in bulk, add them back
 -- together with the writer that fills them, in one change.
 ALTER TABLE recordings
-    DROP COLUMN IF EXISTS width,
-    DROP COLUMN IF EXISTS height;
+DROP COLUMN IF EXISTS width,
+DROP COLUMN IF EXISTS height;

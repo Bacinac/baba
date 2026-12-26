@@ -36,7 +36,8 @@ for a in "$@"; do
     esac
 done
 if [[ -z "$ARCHIVE" ]]; then
-    ARCHIVE=$(ls -1t "$BACKUP_HOST"/baba-backup-*.tar.gz 2>/dev/null | head -1 || true)
+    ARCHIVE=$(find "$BACKUP_HOST" -maxdepth 1 -name 'baba-backup-*.tar.gz' -printf '%T@ %p\n' 2>/dev/null \
+              | sort -rn | sed -n '1s/^[^ ]* //p' || true)
     [[ -n "$ARCHIVE" ]] || die "no archive given and none found in $BACKUP_HOST"
     log "using newest archive: $ARCHIVE"
 fi
@@ -65,7 +66,7 @@ cat "$STAGE/manifest.json"
 
 # Safety: don't restore a DB newer than the code's migrations.
 ARCHIVE_VER=$(sed -n 's/.*"schema_version"[: ]*"\([^"]*\)".*/\1/p' "$STAGE/manifest.json" 2>/dev/null | head -1)
-CODE_VER=$(ls -1 "$SCRIPT_DIR/db/migrations"/*.sql 2>/dev/null | xargs -n1 basename 2>/dev/null | sed 's/\.sql$//' | sort | tail -1)
+CODE_VER=$(find "$SCRIPT_DIR/db/migrations" -maxdepth 1 -name '*.sql' -printf '%f\n' 2>/dev/null | sed 's/\.sql$//' | sort | tail -1 || true)
 [[ -n "$ARCHIVE_VER" && "$ARCHIVE_VER" != "unknown" && -n "$CODE_VER" ]] \
     || die "archive or checkout has no known schema version"
 if [[ -n "$ARCHIVE_VER" ]]; then

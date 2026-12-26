@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dependsOn } from "#lib/depends.js";
   import { dialog, formatNumber, i18n, Button, Card, Tag } from "#lib/kit/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import { onMount, onDestroy } from "svelte";
@@ -48,18 +49,18 @@
   // here?" without a real track-id feed. Good enough at 5 FPS with
   // pedestrian-speed motion; not a substitute for the server-side
   // tracker but matches its decisions closely for the dwell preview.
-  type LiveTrack = {
+  interface LiveTrack {
     id: number;
     classId: number;
     className: string;
-    bbox: [number, number, number, number];  // frame coords
+    bbox: [number, number, number, number]; // frame coords
     firstSeenMs: number;
     lastSeenMs: number;
     // For each zone, the performance.now() of first sustained entry.
     // Cleared on exit so re-entry resets the clock — same semantics as
     // event-manager's `inside_zones`.
     zoneEntries: Record<string, number>;
-  };
+  }
   // Plain mutable buffer — NOT $state. The soft-tracker's whole point
   // is to hold per-frame derived data that the canvas redraw consults;
   // it isn't read in any reactive template. Wrapping it in $state was
@@ -74,7 +75,8 @@
   let nextLiveTrackId = 1;
 
   function iouBox(
-    a: [number, number, number, number], b: [number, number, number, number],
+    a: [number, number, number, number],
+    b: [number, number, number, number],
   ): number {
     const xx1 = Math.max(a[0], b[0]);
     const yy1 = Math.max(a[1], b[1]);
@@ -91,35 +93,35 @@
 
   function updateSoftTracker(msg: DetectionsMessage) {
     const nowMs = performance.now();
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for this one pass; the soft tracker is plain on purpose (see liveTracks)
     const used = new Set<number>();
     for (const det of msg.detections) {
       const detBbox: [number, number, number, number] = [det.x1, det.y1, det.x2, det.y2];
-      let bestI = -1, bestIou = 0;
+      let bestI = -1,
+        bestIou = 0;
       for (let i = 0; i < liveTracks.length; i++) {
         if (used.has(i) || liveTracks[i].classId !== det.class_id) continue;
         const iou = iouBox(liveTracks[i].bbox, detBbox);
-        if (iou > bestIou) { bestIou = iou; bestI = i; }
+        if (iou > bestIou) {
+          bestIou = iou;
+          bestI = i;
+        }
       }
-      if (bestI >= 0 && bestIou > 0.30) {
+      if (bestI >= 0 && bestIou > 0.3) {
         const lt = liveTracks[bestI];
         lt.bbox = detBbox;
         lt.lastSeenMs = nowMs;
         // Recompute zone membership against current bbox.
-        const cxNorm = ((det.x1 + det.x2) / 2) / msg.frame_width;
+        const cxNorm = (det.x1 + det.x2) / 2 / msg.frame_width;
         const yBotNorm = det.y2 / msg.frame_height;
-        const nowInside = new Set<string>();
-        for (const z of zones) {
-          if (pointInPolygonNorm(cxNorm, yBotNorm, z.polygon)) {
-            nowInside.add(z.id);
-            if (!(z.id in lt.zoneEntries)) lt.zoneEntries[z.id] = nowMs;
-          }
-        }
-        for (const zid of Object.keys(lt.zoneEntries)) {
-          if (!nowInside.has(zid)) delete lt.zoneEntries[zid];
-        }
+        lt.zoneEntries = Object.fromEntries(
+          zones
+            .filter((z) => pointInPolygonNorm(cxNorm, yBotNorm, z.polygon))
+            .map((z) => [z.id, lt.zoneEntries[z.id] ?? nowMs]),
+        );
         used.add(bestI);
       } else {
-        const cxNorm = ((det.x1 + det.x2) / 2) / msg.frame_width;
+        const cxNorm = (det.x1 + det.x2) / 2 / msg.frame_width;
         const yBotNorm = det.y2 / msg.frame_height;
         const entries: Record<string, number> = {};
         for (const z of zones) {
@@ -142,22 +144,31 @@
     }
   }
 
-  $effect(() => { if (lastMessage) updateSoftTracker(lastMessage); });
+  $effect(() => {
+    if (lastMessage) updateSoftTracker(lastMessage);
+  });
 
   // Look up the soft-track for a given detection (same IoU + class
   // match logic, abbreviated). Returns null when nothing matches.
-  function findLiveTrackFor(
-    det: { x1: number; y1: number; x2: number; y2: number; class_id: number },
-  ): LiveTrack | null {
+  function findLiveTrackFor(det: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    class_id: number;
+  }): LiveTrack | null {
     let best: LiveTrack | null = null;
     let bestIou = 0;
     const detBbox: [number, number, number, number] = [det.x1, det.y1, det.x2, det.y2];
     for (const lt of liveTracks) {
       if (lt.classId !== det.class_id) continue;
       const iou = iouBox(lt.bbox, detBbox);
-      if (iou > bestIou) { bestIou = iou; best = lt; }
+      if (iou > bestIou) {
+        bestIou = iou;
+        best = lt;
+      }
     }
-    return bestIou > 0.30 ? best : null;
+    return bestIou > 0.3 ? best : null;
   }
 
   // Live video — replaces the static snapshot. Zone polygons and AI
@@ -197,7 +208,7 @@
   // Kept names `imgEl/imgWidth/imgHeight` so all polygon/click handlers
   // below keep working without renames. `imgEl` now points at the video
   // box rather than an image.
-  let imgEl = $state<HTMLElement | null>(null);
+  let imgEl = $derived<HTMLElement | null>(videoBox);
   let imgWidth = $state(0);
   let imgHeight = $state(0);
   let resizeObs: ResizeObserver | null = null;
@@ -230,9 +241,7 @@
   //   ai-click — user clicks on an object, SAM2 segments it (point prompt)
   //   circle   — click center, drag to set radius, release commits
   //   rect     — click one corner, drag to opposite corner, release commits
-  type Mode =
-    | "view" | "draw" | "meta" | "shape"
-    | "ai-click" | "circle" | "rect";
+  type Mode = "view" | "draw" | "meta" | "shape" | "ai-click" | "circle" | "rect";
   let mode = $state<Mode>("view");
   let drawingPts = $state<[number, number][]>([]);
   let savingZone = $state(false);
@@ -252,7 +261,6 @@
   let aiClickError = $state<string | null>(null);
   let aiClassifyBusy = $state(false);
 
-
   // New zone form
   let zoneName = $state("");
   let zoneKind = $state<string>("generic");
@@ -270,13 +278,16 @@
   // when null.
   let rulesZonePreview = $state<Zone | null>(null);
   let rulesZoneSaved = $derived(
-    rulesZoneId ? zones.find((z) => z.id === rulesZoneId) ?? null : null,
+    rulesZoneId ? (zones.find((z) => z.id === rulesZoneId) ?? null) : null,
   );
   let rulesZone = $derived(rulesZonePreview ?? rulesZoneSaved);
 
   // Shape edit — moving vertices of an existing zone in place, or dragging the
   // whole zone by its body.
-  type ShapeTarget = { kind: "zone"; id: string };
+  interface ShapeTarget {
+    kind: "zone";
+    id: string;
+  }
   let shapeTarget = $state<ShapeTarget | null>(null);
   let shapePolygon = $state<[number, number][]>([]);
   let dragVertexIdx = $state<number | null>(null);
@@ -303,11 +314,11 @@
   // returned proposals show in a card with per-zone diff vs the current
   // rules, accept/reject individually.
   const _TUNE_WINDOW_MS = 30000;
-  type TuneObservation = {
+  interface TuneObservation {
     class_name: string;
     confidence: number;
-    area_pct: number;  // bbox area / frame area
-  };
+    area_pct: number; // bbox area / frame area
+  }
   let tuneCollecting = $state(false);
   let tuneRemainingMs = $state(0);
   let tuneAsking = $state(false);
@@ -357,16 +368,20 @@
 
   // Evaluate whether a detection passes the rule for its class within
   // the active zone. Mirrors event-manager's _zone_class_rule logic.
+  function zoneClassRule(zone: Zone, cls: string): ZoneClassRule | undefined {
+    return cls in zone.rules.enabled_classes ? zone.rules.enabled_classes[cls] : undefined;
+  }
+
   function passesZoneRule(
     det: { class_name: string; confidence: number; x1: number; y1: number; x2: number; y2: number },
     zone: Zone,
     frameW: number,
     frameH: number,
   ): boolean {
-    const rules = zone.rules?.enabled_classes;
-    if (!rules) return true;       // No allowlist defined → everything passes
-    const rule = rules[det.class_name];
-    if (rule === undefined) return false;  // class not in allowlist → reject
+    // An empty allowlist restricts nothing, as in event-manager's zone rules.
+    if (Object.keys(zone.rules.enabled_classes).length === 0) return true;
+    const rule = zoneClassRule(zone, det.class_name);
+    if (rule === undefined) return false; // class not in allowlist → reject
     if (rule.min_confidence != null && det.confidence < rule.min_confidence) return false;
     if (rule.min_area_pct != null) {
       const area = ((det.x2 - det.x1) / frameW) * ((det.y2 - det.y1) / frameH);
@@ -392,8 +407,8 @@
     const fit = Math.min(elemW / natW, elemH / natH);
     const contentW = natW * fit;
     const contentH = natH * fit;
-    const contentX = (imgRect.left - boxRect.left) + (elemW - contentW) / 2;
-    const contentY = (imgRect.top - boxRect.top) + (elemH - contentH) / 2;
+    const contentX = imgRect.left - boxRect.left + (elemW - contentW) / 2;
+    const contentY = imgRect.top - boxRect.top + (elemH - contentH) / 2;
     const sx = contentW / lastMessage.frame_width;
     const sy = contentH / lastMessage.frame_height;
 
@@ -412,9 +427,13 @@
     // accepted at a stricter IoU so the flip frames still resolve to their
     // track instead of dangling as unlabeled strangers.
     const trackerBoxes = lastTracksMsg?.tracks ?? [];
-    const findMotion = (
-      det: { x1: number; y1: number; x2: number; y2: number; class_id: number },
-    ): { state: string; sinceNs: number; classId: number; className: string } | null => {
+    const findMotion = (det: {
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      class_id: number;
+    }): { state: string; sinceNs: number; classId: number; className: string } | null => {
       let bestSame = null as (typeof trackerBoxes)[number] | null;
       let bestSameIou = 0;
       let bestAny = null as (typeof trackerBoxes)[number] | null;
@@ -498,8 +517,7 @@
         alpha = DEAD_END_ALPHA;
         labelExtra = deadEndLabel(dead);
       } else if (previewZone) {
-        const cxNorm =
-          ((det.x1 + det.x2) / 2) / lastMessage.frame_width;
+        const cxNorm = (det.x1 + det.x2) / 2 / lastMessage.frame_width;
         const yBottomNorm = det.y2 / lastMessage.frame_height;
         const inside = pointInPolygonNorm(cxNorm, yBottomNorm, previewZone.polygon);
         if (inside) {
@@ -509,12 +527,17 @@
           //   green  — would fire right now
           //   amber  — class+conf ok but still waiting on dwell
           //   red    — class rejected or below min_confidence
-          const ruleOk = passesZoneRule(det, previewZone, lastMessage.frame_width, lastMessage.frame_height);
+          const ruleOk = passesZoneRule(
+            det,
+            previewZone,
+            lastMessage.frame_width,
+            lastMessage.frame_height,
+          );
           const lt = findLiveTrackFor(det);
-          const rules = previewZone.rules?.enabled_classes?.[det.class_name];
+          const rules = zoneClassRule(previewZone, det.class_name);
           const dwellGateMs = rules?.min_dwell_ms ?? 0;
           const entryMs = lt?.zoneEntries[previewZone.id];
-          const dwellMs = entryMs != null ? (performance.now() - entryMs) : 0;
+          const dwellMs = entryMs != null ? performance.now() - entryMs : 0;
           const dwellOk = dwellGateMs <= 0 || dwellMs >= dwellGateMs;
           // The backend also runs the motion gate (`_motion_gate_allows`):
           // under "moving_only" a track only fires while its motion state is
@@ -532,11 +555,11 @@
             dash = [4, 3];
             labelExtra = ` ${t("zone_preview_parked")}`;
           } else if (ruleOk && !dwellOk) {
-            stroke = "#ffb300";  // vivid amber — waiting on dwell
+            stroke = "#ffb300"; // vivid amber — waiting on dwell
             dash = [4, 3];
             labelExtra = ` ⏱ ${formatNumber(dwellMs / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}s/${formatNumber(dwellGateMs / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}s`;
           } else {
-            stroke = "#ff1744";  // vivid red — suppressed by class/conf/area
+            stroke = "#ff1744"; // vivid red — suppressed by class/conf/area
             dash = [6, 4];
             labelExtra = " ✕";
           }
@@ -568,12 +591,11 @@
       }
       let motionLabel = "";
       if (motion && motion.state !== "active") {
-        const ageSec = motion.sinceNs
-          ? Math.max(0, (Date.now() * 1e6 - motion.sinceNs) / 1e9)
-          : 0;
-        const ageStr = ageSec >= 60
-          ? `${Math.floor(ageSec / 60)}m ${Math.floor(ageSec % 60)}s`
-          : `${formatNumber(ageSec, { maximumFractionDigits: 0 })}s`;
+        const ageSec = motion.sinceNs ? Math.max(0, (Date.now() * 1e6 - motion.sinceNs) / 1e9) : 0;
+        const ageStr =
+          ageSec >= 60
+            ? `${Math.floor(ageSec / 60)}m ${Math.floor(ageSec % 60)}s`
+            : `${formatNumber(ageSec, { maximumFractionDigits: 0 })}s`;
         motionLabel = ` · ${motionStateLabel(motion.state, motion.classId)} ${ageStr}`;
         // Override colour so parked/stationary read differently from live
         // detections — but at FULL strength (the old grey + 0.55 alpha was
@@ -622,10 +644,7 @@
   // Redraw whenever a new detections message arrives OR when the
   // operator changes zones-rules state — the preview must follow live.
   $effect(() => {
-    void lastMessage;
-    void lastTracksMsg;
-    void rulesZone;
-    void rulesZone?.rules;
+    dependsOn(lastMessage, lastTracksMsg, rulesZone, rulesZone?.rules);
     drawDetections();
   });
 
@@ -636,9 +655,9 @@
   let dwellTicker: ReturnType<typeof setInterval> | null = null;
   $effect(() => {
     if (rulesZone) {
-      if (dwellTicker === null) {
-        dwellTicker = setInterval(() => drawDetections(), 125);
-      }
+      dwellTicker ??= setInterval(() => {
+        drawDetections();
+      }, 125);
     } else if (dwellTicker !== null) {
       clearInterval(dwellTicker);
       dwellTicker = null;
@@ -705,7 +724,7 @@
       }
     } else if (mode === "shape") {
       if (e.key === "Escape") cancelShape();
-      else if (e.key === "Enter" && shapePolygon.length >= 3) saveShape();
+      else if (e.key === "Enter" && shapePolygon.length >= 3) void saveShape();
     } else if (mode === "ai-click") {
       if (e.key === "Escape") cancelAiClick();
     } else if (mode === "circle" || mode === "rect") {
@@ -800,7 +819,7 @@
     const p = pointerToNorm(e);
     if (!p) return;
     e.preventDefault();
-    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
     shapeStart = p;
     shapeCursor = p;
   }
@@ -820,7 +839,7 @@
       shapeCursor = null;
       return;
     }
-    (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
+    (e.currentTarget as Element).releasePointerCapture(e.pointerId);
 
     const dx = (shapeCursor[0] - shapeStart[0]) * imgWidth;
     const dy = (shapeCursor[1] - shapeStart[1]) * imgHeight;
@@ -831,9 +850,10 @@
       return;
     }
 
-    const poly = mode === "circle"
-      ? circlePolygon(shapeStart, shapeCursor)
-      : rectPolygon(shapeStart, shapeCursor);
+    const poly =
+      mode === "circle"
+        ? circlePolygon(shapeStart, shapeCursor)
+        : rectPolygon(shapeStart, shapeCursor);
     drawingPts = poly;
     shapeStart = null;
     shapeCursor = null;
@@ -841,9 +861,7 @@
     mode = "meta";
   }
 
-  function circlePolygon(
-    center: [number, number], edge: [number, number],
-  ): [number, number][] {
+  function circlePolygon(center: [number, number], edge: [number, number]): [number, number][] {
     // Generate a 32-gon. Work in pixels so the circle looks circular even
     // when the image isn't square, then re-normalize to [0, 1].
     const cxPx = center[0] * imgWidth;
@@ -857,22 +875,22 @@
       const t = (i / N) * Math.PI * 2;
       const x = (cxPx + rPx * Math.cos(t)) / imgWidth;
       const y = (cyPx + rPx * Math.sin(t)) / imgHeight;
-      out.push([
-        Math.max(0, Math.min(1, x)),
-        Math.max(0, Math.min(1, y)),
-      ]);
+      out.push([Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))]);
     }
     return out;
   }
 
-  function rectPolygon(
-    a: [number, number], b: [number, number],
-  ): [number, number][] {
+  function rectPolygon(a: [number, number], b: [number, number]): [number, number][] {
     const x1 = Math.min(a[0], b[0]);
     const x2 = Math.max(a[0], b[0]);
     const y1 = Math.min(a[1], b[1]);
     const y2 = Math.max(a[1], b[1]);
-    return [[x1, y1], [x2, y1], [x2, y2], [x1, y2]];
+    return [
+      [x1, y1],
+      [x2, y1],
+      [x2, y2],
+      [x1, y2],
+    ];
   }
 
   // --- AI click segmentation ----------------------------------------------
@@ -961,7 +979,7 @@
     const fh = msg.frame_height;
     if (fw === 0 || fh === 0) return;
     for (const det of msg.detections) {
-      const cx = ((det.x1 + det.x2) / 2) / fw;
+      const cx = (det.x1 + det.x2) / 2 / fw;
       const yBot = det.y2 / fh;
       const area = ((det.x2 - det.x1) * (det.y2 - det.y1)) / (fw * fh);
       let landed = false;
@@ -1001,27 +1019,34 @@
       const obs = tuneBuffer[z.id] ?? [];
       const byClass: Record<string, TuneObservation[]> = {};
       for (const o of obs) (byClass[o.class_name] ??= []).push(o);
-      const stats: Record<string, {
-        count: number; conf_p25: number; conf_p50: number;
-        conf_p75: number; conf_max: number; area_p50: number;
-      }> = {};
+      const stats: Record<
+        string,
+        {
+          count: number;
+          conf_p25: number;
+          conf_p50: number;
+          conf_p75: number;
+          conf_max: number;
+          area_p50: number;
+        }
+      > = {};
       for (const [cls, arr] of Object.entries(byClass)) {
         const confs = arr.map((o) => o.confidence).sort((a, b) => a - b);
         const areas = arr.map((o) => o.area_pct).sort((a, b) => a - b);
         stats[cls] = {
           count: arr.length,
           conf_p25: quantile(confs, 0.25),
-          conf_p50: quantile(confs, 0.50),
+          conf_p50: quantile(confs, 0.5),
           conf_p75: quantile(confs, 0.75),
           conf_max: confs[confs.length - 1],
-          area_p50: quantile(areas, 0.50),
+          area_p50: quantile(areas, 0.5),
         };
       }
       return {
         zone_id: z.id,
         zone_name: z.name,
         zone_kind: z.kind,
-        current_rules: z.rules ?? null,
+        current_rules: z.rules,
         class_stats: stats,
       };
     });
@@ -1039,7 +1064,7 @@
       const elapsed = performance.now() - tuneStartedAt;
       tuneRemainingMs = Math.max(0, _TUNE_WINDOW_MS - elapsed);
       if (tuneRemainingMs <= 0) {
-        finishTune();
+        void finishTune();
       } else {
         tuneTimer = setTimeout(tick, 200);
       }
@@ -1261,7 +1286,7 @@
     if (!p) return;
     e.preventDefault();
     e.stopPropagation();
-    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
     dragBodyAnchor = p;
     dragBodySnapshot = shapePolygon.map(([x, y]) => [x, y] as [number, number]);
   }
@@ -1283,9 +1308,10 @@
 
   function onPolyPointerUp(e: PointerEvent) {
     if (!dragBodyAnchor) return;
-    const el = e.currentTarget as Element;
-    if (el && "releasePointerCapture" in el) {
-      try { el.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    try {
+      (e.currentTarget as Element).releasePointerCapture(e.pointerId);
+    } catch {
+      /* already released */
     }
     dragBodyAnchor = null;
     dragBodySnapshot = [];
@@ -1293,9 +1319,10 @@
 
   function onVertexPointerUp(e: PointerEvent) {
     if (dragVertexIdx === null) return;
-    const el = e.currentTarget as Element;
-    if (el && "releasePointerCapture" in el) {
-      try { el.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    try {
+      (e.currentTarget as Element).releasePointerCapture(e.pointerId);
+    } catch {
+      /* already released */
     }
     dragVertexIdx = null;
   }
@@ -1382,19 +1409,19 @@
   );
 
   const KIND_KEYS: { value: string; key: MessageKey }[] = [
-    { value: "entry",      key: "zone_kind_entry" },
-    { value: "exit",       key: "zone_kind_exit" },
+    { value: "entry", key: "zone_kind_entry" },
+    { value: "exit", key: "zone_kind_exit" },
     { value: "restricted", key: "zone_kind_restricted" },
-    { value: "parking",    key: "zone_kind_parking" },
-    { value: "no_go",      key: "zone_kind_no_go" },
-    { value: "interest",   key: "zone_kind_interest" },
-    { value: "alpr",       key: "zone_kind_alpr" },
-    { value: "generic",    key: "zone_kind_generic" },
+    { value: "parking", key: "zone_kind_parking" },
+    { value: "no_go", key: "zone_kind_no_go" },
+    { value: "interest", key: "zone_kind_interest" },
+    { value: "alpr", key: "zone_kind_alpr" },
+    { value: "generic", key: "zone_kind_generic" },
     // Last, and labelled "(ne prati)" / "(don't track)" on purpose: every
     // other kind ADDS events, this one removes them. It sits one line below
     // "Zabranjena zona", which sounds like a synonym and is its opposite —
     // picking it by mistake blinds that ground instead of alarming on it.
-    { value: "ignore",     key: "zone_kind_ignore" },
+    { value: "ignore", key: "zone_kind_ignore" },
   ];
 
   function kindLabel(kind: string): string {
@@ -1405,10 +1432,12 @@
   // --- lifecycle ----------------------------------------------------------
 
   onMount(() => {
-    refresh();
+    void refresh();
     window.addEventListener("keydown", onKeyDown);
     if (typeof ResizeObserver !== "undefined") {
-      resizeObs = new ResizeObserver(() => syncImgSize());
+      resizeObs = new ResizeObserver(() => {
+        syncImgSize();
+      });
     }
   });
 
@@ -1432,17 +1461,15 @@
     });
     measuredFps = null;
     fpsArrivals = [];
-    if (fpsStaleTimer === null) {
-      fpsStaleTimer = setInterval(() => {
-        const last = fpsArrivals[fpsArrivals.length - 1];
-        // 5 s without a frame even at idle 1 fps means the feed is stalled —
-        // show "no signal" instead of a frozen number.
-        if (last !== undefined && performance.now() - last > 5000) {
-          measuredFps = null;
-          fpsArrivals = [];
-        }
-      }, 2000);
-    }
+    fpsStaleTimer ??= setInterval(() => {
+      const last = fpsArrivals.at(-1);
+      // 5 s without a frame even at idle 1 fps means the feed is stalled —
+      // show "no signal" instead of a frozen number.
+      if (last !== undefined && performance.now() - last > 5000) {
+        measuredFps = null;
+        fpsArrivals = [];
+      }
+    }, 2000);
 
     // Parallel tracker feed — same camera, carries motion_state per
     // bbox so PARKED labels reflect the server's view, not a client-
@@ -1458,18 +1485,23 @@
   // Keep `imgEl` (the legacy name the polygon/click handlers use)
   // pointed at the video box element. Updating it via $effect avoids the
   // Svelte-5 limitation that bind:this doesn't accept an arrow callback.
-  $effect(() => { imgEl = videoBox; });
 
   // Drop the in-flight preview whenever the operator switches to a
   // different zone or closes the editor — otherwise stale slider state
   // from the previous zone would tint the overlay on the new one.
-  $effect(() => { void rulesZoneId; rulesZonePreview = null; });
+  $effect(() => {
+    dependsOn(rulesZoneId);
+    rulesZonePreview = null;
+  });
 
   $effect(() => {
-    if (imgEl && resizeObs) {
-      resizeObs.observe(imgEl);
-      return () => resizeObs?.unobserve(imgEl!);
-    }
+    const el = imgEl;
+    const obs = resizeObs;
+    if (!el || !obs) return undefined;
+    obs.observe(el);
+    return () => {
+      obs.unobserve(el);
+    };
   });
 
   onDestroy(() => {
@@ -1478,7 +1510,10 @@
     // Stop the auto-tune sampling chain — it self-reschedules for ~30s and
     // would otherwise fire finishTune() (an AI API call) after unmount, writing
     // to dead component state.
-    if (tuneTimer) { clearTimeout(tuneTimer); tuneTimer = null; }
+    if (tuneTimer) {
+      clearTimeout(tuneTimer);
+      tuneTimer = null;
+    }
     if (detectionsSocket) {
       detectionsSocket.close();
     }
@@ -1509,271 +1544,289 @@
           class="pointer-events-none absolute right-2 top-2 z-10 rounded bg-black/65 px-1.5 py-0.5 font-mono text-xs text-white"
           title={t("camera_live_fps_help")}
         >
-          {measuredFps !== null ? `${formatNumber(measuredFps, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} fps` : t("camera_live_fps_none")}
+          {measuredFps !== null
+            ? `${formatNumber(measuredFps, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} fps`
+            : t("camera_live_fps_none")}
         </div>
       {/if}
       <LiveStream
         slug={camera.slug}
         class="block h-auto w-full select-none"
-        bindVideo={(el) => { videoEl = el; }}
-        onready={() => { syncImgSize(); drawDetections(); }}
+        bindVideo={(el: HTMLVideoElement) => {
+          videoEl = el;
+        }}
+        onready={() => {
+          syncImgSize();
+          drawDetections();
+        }}
       />
-      <canvas
-        bind:this={canvas}
-        class="pointer-events-none absolute inset-0"
-      ></canvas>
+      <canvas bind:this={canvas} class="pointer-events-none absolute inset-0"></canvas>
 
       {#if imgWidth > 0 && imgHeight > 0}
-          <svg
-            class="pointer-events-auto absolute inset-0 h-full w-full"
-            style="cursor: {mode === 'draw' || mode === 'ai-click' || mode === 'circle' || mode === 'rect' ? 'crosshair' : 'default'}; touch-action: {mode === 'circle' || mode === 'rect' ? 'none' : 'auto'};"
-            viewBox="0 0 {imgWidth} {imgHeight}"
-            onclick={onSvgClick}
-            ondblclick={onSvgDblClick}
-            onpointerdown={onSvgPointerDown}
-            onpointermove={onSvgPointerMove}
-            onpointerup={onSvgPointerUp}
-            role="presentation"
-          >
-            <!-- Existing zones (hideable — the fills can bury detection bboxes).
+        <svg
+          class="pointer-events-auto absolute inset-0 h-full w-full"
+          style="cursor: {mode === 'draw' ||
+          mode === 'ai-click' ||
+          mode === 'circle' ||
+          mode === 'rect'
+            ? 'crosshair'
+            : 'default'}; touch-action: {mode === 'circle' || mode === 'rect' ? 'none' : 'auto'};"
+          viewBox="0 0 {imgWidth} {imgHeight}"
+          onclick={onSvgClick}
+          ondblclick={onSvgDblClick}
+          onpointerdown={onSvgPointerDown}
+          onpointermove={onSvgPointerMove}
+          onpointerup={onSvgPointerUp}
+          role="presentation"
+        >
+          <!-- Existing zones (hideable — the fills can bury detection bboxes).
                  Click one to edit its shape; largest first so a big zone can't
                  bury a small one (see zonesByArea). -->
-            {#if showZones}
-              {#each zonesByArea as z (z.id)}
-                {#if !(mode === "shape" && shapeTarget?.id === z.id)}
-                  <polygon
-                    points={pointsAttr(z.polygon)}
-                    fill={z.color}
-                    fill-opacity={z.enabled ? 0.22 : 0.08}
-                    stroke={z.color}
-                    stroke-width="2"
-                    stroke-opacity={z.enabled ? 0.9 : 0.4}
-                    stroke-dasharray={z.enabled ? "" : "6 4"}
-                    role="button"
-                    tabindex={mode === "view" ? 0 : -1}
-                    aria-label="{t('zone_edit_shape')}: {z.name}"
-                    style="cursor: {mode === 'view' ? 'pointer' : 'default'};
+          {#if showZones}
+            {#each zonesByArea as z (z.id)}
+              {#if !(mode === "shape" && shapeTarget?.id === z.id)}
+                <polygon
+                  points={pointsAttr(z.polygon)}
+                  fill={z.color}
+                  fill-opacity={z.enabled ? 0.22 : 0.08}
+                  stroke={z.color}
+                  stroke-width="2"
+                  stroke-opacity={z.enabled ? 0.9 : 0.4}
+                  stroke-dasharray={z.enabled ? "" : "6 4"}
+                  role="button"
+                  tabindex={mode === "view" ? 0 : -1}
+                  aria-label="{t('zone_edit_shape')}: {z.name}"
+                  style="cursor: {mode === 'view' ? 'pointer' : 'default'};
                            pointer-events: {mode === 'view' ? 'auto' : 'none'}"
-                    onclick={(e) => { e.stopPropagation(); startEditZone(z); }}
-                    onkeydown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        // stopPropagation is load-bearing, not hygiene: startEditZone
-                        // flips mode to "shape" synchronously, and this same keydown
-                        // would then reach the window listener (onMount) — which reads
-                        // the NEW mode, takes the "Enter saves the shape" branch, and
-                        // saves+closes the editor on the very keystroke that opened it
-                        // (firing a pointless PATCH). The list's ✎ <button> is immune
-                        // because there Enter's synthetic click lands after keydown
-                        // propagation has already finished.
-                        e.stopPropagation();
-                        startEditZone(z);
-                      }
-                    }}
-                  />
-                  {#if z.polygon.length > 0}
-                    <text
-                      x={z.polygon[0][0] * imgWidth + 6}
-                      y={z.polygon[0][1] * imgHeight + 14}
-                      fill="white"
-                      stroke="black"
-                      stroke-width="3"
-                      paint-order="stroke"
-                      font-size="12"
-                      font-weight="600"
-                      style="pointer-events: none"
-                    >{z.name}</text>
-                  {/if}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    startEditZone(z);
+                  }}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      // stopPropagation is load-bearing, not hygiene: startEditZone
+                      // flips mode to "shape" synchronously, and this same keydown
+                      // would then reach the window listener (onMount) — which reads
+                      // the NEW mode, takes the "Enter saves the shape" branch, and
+                      // saves+closes the editor on the very keystroke that opened it
+                      // (firing a pointless PATCH). The list's ✎ <button> is immune
+                      // because there Enter's synthetic click lands after keydown
+                      // propagation has already finished.
+                      e.stopPropagation();
+                      startEditZone(z);
+                    }
+                  }}
+                />
+                {#if z.polygon.length > 0}
+                  <text
+                    x={z.polygon[0][0] * imgWidth + 6}
+                    y={z.polygon[0][1] * imgHeight + 14}
+                    fill="white"
+                    stroke="black"
+                    stroke-width="3"
+                    paint-order="stroke"
+                    font-size="12"
+                    font-weight="600"
+                    style="pointer-events: none"
+                  >
+                    {z.name}
+                  </text>
                 {/if}
-              {/each}
-            {/if}
+              {/if}
+            {/each}
+          {/if}
 
-            <!-- Bulk VLM suggestions (pending acceptance). Inert to the pointer,
+          <!-- Bulk VLM suggestions (pending acceptance). Inert to the pointer,
                  like every other transient overlay here: they are drawn last, so
                  an SVG fill (hit-testable however transparent it is) would sit on
                  top of the saved zones and swallow the click-to-edit for any zone
                  a suggestion happens to overlap. -->
-            {#each suggestions as s, i (i)}
-              <polygon
-                points={pointsAttr(s.polygon)}
-                fill={s.color}
-                fill-opacity="0.18"
-                stroke={s.color}
-                stroke-width="2"
-                stroke-dasharray="4 4"
+          {#each suggestions as s, i (i)}
+            <polygon
+              points={pointsAttr(s.polygon)}
+              fill={s.color}
+              fill-opacity="0.18"
+              stroke={s.color}
+              stroke-width="2"
+              stroke-dasharray="4 4"
+              style="pointer-events: none"
+            />
+            {#if s.polygon.length > 0}
+              <text
+                x={s.polygon[0][0] * imgWidth + 6}
+                y={s.polygon[0][1] * imgHeight + 14}
+                fill="white"
+                stroke="black"
+                stroke-width="3"
+                paint-order="stroke"
+                font-size="12"
+                font-style="italic"
                 style="pointer-events: none"
-              />
-              {#if s.polygon.length > 0}
-                <text
-                  x={s.polygon[0][0] * imgWidth + 6}
-                  y={s.polygon[0][1] * imgHeight + 14}
-                  fill="white"
-                  stroke="black"
-                  stroke-width="3"
-                  paint-order="stroke"
-                  font-size="12"
-                  font-style="italic"
-                  style="pointer-events: none"
-                >AI: {s.name}</text>
-              {/if}
-            {/each}
+              >
+                AI: {s.name}
+              </text>
+            {/if}
+          {/each}
 
-            <!-- Shape being edited: polygon + drag/insert handles. The body is
+          <!-- Shape being edited: polygon + drag/insert handles. The body is
                  grabbable to move the whole zone; the handles below are drawn
                  after it, so they take precedence in the hit-test. -->
-            {#if mode === "shape" && shapePolygon.length > 0}
-              {#if shapePolygon.length >= 3}
-                <polygon
-                  points={pointsAttr(shapePolygon)}
-                  fill={zoneColor}
-                  fill-opacity="0.22"
-                  stroke={zoneColor}
-                  stroke-width="2"
-                  role="button"
-                  tabindex="-1"
-                  aria-label={t("zone_move")}
-                  style="cursor: {dragBodyAnchor ? 'grabbing' : 'grab'}; touch-action: none"
-                  onpointerdown={onPolyPointerDown}
-                  onpointermove={onPolyPointerMove}
-                  onpointerup={onPolyPointerUp}
-                />
-              {/if}
-              <!-- Edge midpoints: click to insert a new vertex -->
-              {#each shapePolygon as p, i}
-                {@const next = shapePolygon[(i + 1) % shapePolygon.length]}
-                <circle
-                  role="button"
-                  aria-label={t("zone_edit_shape")}
-                  tabindex="-1"
-                  cx={((p[0] + next[0]) / 2) * imgWidth}
-                  cy={((p[1] + next[1]) / 2) * imgHeight}
-                  r="5"
-                  fill="white"
-                  fill-opacity="0.4"
-                  stroke={zoneColor}
-                  stroke-width="1.5"
-                  stroke-dasharray="2 2"
-                  style="cursor: copy"
-                  onclick={(e) => onMidpointClick(i, e)}
-                  onkeydown={() => {}}
-                />
-              {/each}
-              <!-- Vertices: drag to move, right-click to remove -->
-              {#each shapePolygon as p, i}
-                <circle
-                  role="button"
-                  aria-label={t("zone_edit_shape")}
-                  tabindex="-1"
-                  cx={p[0] * imgWidth}
-                  cy={p[1] * imgHeight}
-                  r={dragVertexIdx === i ? 8 : 6}
-                  fill="white"
-                  stroke={zoneColor}
-                  stroke-width="2.5"
-                  style="cursor: grab; touch-action: none"
-                  onpointerdown={(e) => onVertexPointerDown(i, e)}
-                  onpointermove={onVertexPointerMove}
-                  onpointerup={onVertexPointerUp}
-                  oncontextmenu={(e) => onVertexContextMenu(i, e)}
-                />
-              {/each}
-              {#if shapePolygon.length > 0 && zoneName}
-                <text
-                  x={shapePolygon[0][0] * imgWidth + 10}
-                  y={shapePolygon[0][1] * imgHeight - 6}
-                  fill="white"
-                  stroke="black"
-                  stroke-width="3"
-                  paint-order="stroke"
-                  font-size="12"
-                  font-weight="600"
-                >{zoneName}</text>
-              {/if}
+          {#if mode === "shape" && shapePolygon.length > 0}
+            {#if shapePolygon.length >= 3}
+              <polygon
+                points={pointsAttr(shapePolygon)}
+                fill={zoneColor}
+                fill-opacity="0.22"
+                stroke={zoneColor}
+                stroke-width="2"
+                role="button"
+                tabindex="-1"
+                aria-label={t("zone_move")}
+                style="cursor: {dragBodyAnchor ? 'grabbing' : 'grab'}; touch-action: none"
+                onpointerdown={onPolyPointerDown}
+                onpointermove={onPolyPointerMove}
+                onpointerup={onPolyPointerUp}
+              />
             {/if}
-
-            <!-- AI-click result polygon + click markers -->
-            {#if mode === "ai-click"}
-              {#if aiClickPolygon.length >= 3}
-                <polygon
-                  points={pointsAttr(aiClickPolygon)}
-                  fill={zoneColor}
-                  fill-opacity="0.24"
-                  stroke={zoneColor}
-                  stroke-width="2"
-                  style="pointer-events: none"
-                />
-              {/if}
-              {#each aiClickPositive as [x, y]}
-                <circle
-                  cx={x * imgWidth}
-                  cy={y * imgHeight}
-                  r="6"
-                  fill="#10b981"
-                  stroke="white"
-                  stroke-width="2"
-                  style="pointer-events: none"
-                />
-              {/each}
-              {#each aiClickNegative as [x, y]}
-                <circle
-                  cx={x * imgWidth}
-                  cy={y * imgHeight}
-                  r="6"
-                  fill="#ef4444"
-                  stroke="white"
-                  stroke-width="2"
-                  style="pointer-events: none"
-                />
-              {/each}
+            <!-- Edge midpoints: click to insert a new vertex -->
+            {#each shapePolygon as p, i (i)}
+              {@const next = shapePolygon[(i + 1) % shapePolygon.length]}
+              <!-- svelte-ignore a11y_click_events_have_key_events (tabindex -1 keeps the point out of keyboard reach, so no key ever lands on it) -->
+              <circle
+                role="button"
+                aria-label={t("zone_edit_shape")}
+                tabindex="-1"
+                cx={((p[0] + next[0]) / 2) * imgWidth}
+                cy={((p[1] + next[1]) / 2) * imgHeight}
+                r="5"
+                fill="white"
+                fill-opacity="0.4"
+                stroke={zoneColor}
+                stroke-width="1.5"
+                stroke-dasharray="2 2"
+                style="cursor: copy"
+                onclick={(e) => {
+                  onMidpointClick(i, e);
+                }}
+              />
+            {/each}
+            <!-- Vertices: drag to move, right-click to remove -->
+            {#each shapePolygon as p, i (i)}
+              <circle
+                role="button"
+                aria-label={t("zone_edit_shape")}
+                tabindex="-1"
+                cx={p[0] * imgWidth}
+                cy={p[1] * imgHeight}
+                r={dragVertexIdx === i ? 8 : 6}
+                fill="white"
+                stroke={zoneColor}
+                stroke-width="2.5"
+                style="cursor: grab; touch-action: none"
+                onpointerdown={(e) => {
+                  onVertexPointerDown(i, e);
+                }}
+                onpointermove={onVertexPointerMove}
+                onpointerup={onVertexPointerUp}
+                oncontextmenu={(e) => {
+                  onVertexContextMenu(i, e);
+                }}
+              />
+            {/each}
+            {#if shapePolygon.length > 0 && zoneName}
+              <text
+                x={shapePolygon[0][0] * imgWidth + 10}
+                y={shapePolygon[0][1] * imgHeight - 6}
+                fill="white"
+                stroke="black"
+                stroke-width="3"
+                paint-order="stroke"
+                font-size="12"
+                font-weight="600"
+              >
+                {zoneName}
+              </text>
             {/if}
+          {/if}
 
-            <!-- Live preview while dragging a circle or rectangle -->
-            {#if (mode === "circle" || mode === "rect") && shapeStart && shapeCursor}
-              {#if mode === "circle"}
-                {@const cxPx = shapeStart[0] * imgWidth}
-                {@const cyPx = shapeStart[1] * imgHeight}
-                {@const exPx = shapeCursor[0] * imgWidth}
-                {@const eyPx = shapeCursor[1] * imgHeight}
-                {@const rPx = Math.hypot(exPx - cxPx, eyPx - cyPx)}
-                <circle
-                  cx={cxPx}
-                  cy={cyPx}
-                  r={rPx}
-                  fill={zoneColor}
-                  fill-opacity="0.18"
-                  stroke={zoneColor}
-                  stroke-width="2"
-                  stroke-dasharray="6 3"
-                  style="pointer-events: none"
-                />
-                <circle
-                  cx={cxPx}
-                  cy={cyPx}
-                  r="3"
-                  fill={zoneColor}
-                  style="pointer-events: none"
-                />
-              {:else}
-                {@const x1 = Math.min(shapeStart[0], shapeCursor[0]) * imgWidth}
-                {@const x2 = Math.max(shapeStart[0], shapeCursor[0]) * imgWidth}
-                {@const y1 = Math.min(shapeStart[1], shapeCursor[1]) * imgHeight}
-                {@const y2 = Math.max(shapeStart[1], shapeCursor[1]) * imgHeight}
-                <rect
-                  x={x1}
-                  y={y1}
-                  width={x2 - x1}
-                  height={y2 - y1}
-                  fill={zoneColor}
-                  fill-opacity="0.18"
-                  stroke={zoneColor}
-                  stroke-width="2"
-                  stroke-dasharray="6 3"
-                  style="pointer-events: none"
-                />
-              {/if}
+          <!-- AI-click result polygon + click markers -->
+          {#if mode === "ai-click"}
+            {#if aiClickPolygon.length >= 3}
+              <polygon
+                points={pointsAttr(aiClickPolygon)}
+                fill={zoneColor}
+                fill-opacity="0.24"
+                stroke={zoneColor}
+                stroke-width="2"
+                style="pointer-events: none"
+              />
             {/if}
+            {#each aiClickPositive as [x, y], i (i)}
+              <circle
+                cx={x * imgWidth}
+                cy={y * imgHeight}
+                r="6"
+                fill="#10b981"
+                stroke="white"
+                stroke-width="2"
+                style="pointer-events: none"
+              />
+            {/each}
+            {#each aiClickNegative as [x, y], i (i)}
+              <circle
+                cx={x * imgWidth}
+                cy={y * imgHeight}
+                r="6"
+                fill="#ef4444"
+                stroke="white"
+                stroke-width="2"
+                style="pointer-events: none"
+              />
+            {/each}
+          {/if}
 
-            <!-- In-progress polygon. Kept on screen through "meta" (the
+          <!-- Live preview while dragging a circle or rectangle -->
+          {#if (mode === "circle" || mode === "rect") && shapeStart && shapeCursor}
+            {#if mode === "circle"}
+              {@const cxPx = shapeStart[0] * imgWidth}
+              {@const cyPx = shapeStart[1] * imgHeight}
+              {@const exPx = shapeCursor[0] * imgWidth}
+              {@const eyPx = shapeCursor[1] * imgHeight}
+              {@const rPx = Math.hypot(exPx - cxPx, eyPx - cyPx)}
+              <circle
+                cx={cxPx}
+                cy={cyPx}
+                r={rPx}
+                fill={zoneColor}
+                fill-opacity="0.18"
+                stroke={zoneColor}
+                stroke-width="2"
+                stroke-dasharray="6 3"
+                style="pointer-events: none"
+              />
+              <circle cx={cxPx} cy={cyPx} r="3" fill={zoneColor} style="pointer-events: none" />
+            {:else}
+              {@const x1 = Math.min(shapeStart[0], shapeCursor[0]) * imgWidth}
+              {@const x2 = Math.max(shapeStart[0], shapeCursor[0]) * imgWidth}
+              {@const y1 = Math.min(shapeStart[1], shapeCursor[1]) * imgHeight}
+              {@const y2 = Math.max(shapeStart[1], shapeCursor[1]) * imgHeight}
+              <rect
+                x={x1}
+                y={y1}
+                width={x2 - x1}
+                height={y2 - y1}
+                fill={zoneColor}
+                fill-opacity="0.18"
+                stroke={zoneColor}
+                stroke-width="2"
+                stroke-dasharray="6 3"
+                style="pointer-events: none"
+              />
+            {/if}
+          {/if}
+
+          <!-- In-progress polygon. Kept on screen through "meta" (the
                  name/kind/colour form) too: finishDraw and the circle/rect
                  commit both switch to meta with drawingPts still populated, so
                  gating on "draw" alone made the shape you had just drawn vanish
@@ -1782,155 +1835,191 @@
                  nothing. The sibling modes both keep their geometry up
                  (ai-click draws aiClickPolygon, shape draws shapePolygon);
                  meta was the odd one out. -->
-            {#if (mode === "draw" || mode === "meta") && drawingPts.length > 0}
-              {#if drawingPts.length >= 3}
-                <polygon
-                  points={pointsAttr(drawingPts)}
-                  fill={zoneColor}
-                  fill-opacity="0.2"
-                  stroke={zoneColor}
-                  stroke-width="2"
-                />
-              {:else}
-                <polyline
-                  points={pointsAttr(drawingPts)}
-                  fill="none"
-                  stroke={zoneColor}
-                  stroke-width="2"
-                />
-              {/if}
-              {#each drawingPts as [x, y]}
-                <circle
-                  cx={x * imgWidth}
-                  cy={y * imgHeight}
-                  r="4"
-                  fill="white"
-                  stroke={zoneColor}
-                  stroke-width="2"
-                />
-              {/each}
+          {#if (mode === "draw" || mode === "meta") && drawingPts.length > 0}
+            {#if drawingPts.length >= 3}
+              <polygon
+                points={pointsAttr(drawingPts)}
+                fill={zoneColor}
+                fill-opacity="0.2"
+                stroke={zoneColor}
+                stroke-width="2"
+              />
+            {:else}
+              <polyline
+                points={pointsAttr(drawingPts)}
+                fill="none"
+                stroke={zoneColor}
+                stroke-width="2"
+              />
             {/if}
-          </svg>
-        {/if}
-      </div>
+            {#each drawingPts as [x, y], i (i)}
+              <circle
+                cx={x * imgWidth}
+                cy={y * imgHeight}
+                r="4"
+                fill="white"
+                stroke={zoneColor}
+                stroke-width="2"
+              />
+            {/each}
+          {/if}
+        </svg>
+      {/if}
+    </div>
 
-      <!-- Toolbar -->
-      <div class="mt-3 flex flex-wrap items-center gap-3">
-        {#if mode === "view"}
-          <Button tone="primary" onclick={startAiClick}>✦ {t("zone_ai_click")}</Button>
-          <Button tone="accent" onclick={() => suggestZonesWith()} disabled={suggesting}>{suggesting ? t("zone_ai_suggesting") : `✨ ${t("zone_ai_suggest")}`}</Button>
-          <!-- Auto-tune zone rules. Only useful once zones exist. -->
-          {#if zones.length > 0}
-            <Button tone="accent" onclick={tuneCollecting || tuneAsking ? cancelTune : startTune} title={t("zone_tune_help")}>
-              {#if tuneCollecting}
-                ⏱ {formatNumber(tuneRemainingMs / 1000, { maximumFractionDigits: 0 })} s · {t("zone_tune_cancel")}
-              {:else if tuneAsking}
-                ✦ {t("zone_tune_asking")}
-              {:else}
-                ✦ {t("zone_tune_button")}
-              {/if}
-            </Button>
-          {/if}
-          {#if zones.length > 0}
-            <Button onclick={toggleZones} title={t("zone_overlay_toggle_help")}>{showZones ? `◉ ${t("zone_overlay_hide")}` : `◎ ${t("zone_overlay_show")}`}</Button>
-          {/if}
-          <div class="relative">
-            <Button onclick={() => (shapeMenuOpen = !shapeMenuOpen)}>+ {t("zone_shape_menu")} ▾</Button>
-            {#if shapeMenuOpen}
-              <ul
-                class="absolute left-0 top-full z-10 mt-1 min-w-[12rem] overflow-hidden rounded border border-baba-border bg-baba-panel shadow-lg"
-                {@attach (el: HTMLElement) => {
-                  const onDocPointer = (e: PointerEvent) => {
-                    if (!el.contains(e.target as Node)) shapeMenuOpen = false;
-                  };
-                  // Defer one tick so the same click that opened us
-                  // doesn't immediately close us via this listener.
-                  const id = setTimeout(() => {
-                    document.addEventListener("pointerdown", onDocPointer);
-                  }, 0);
-                  return () => {
-                    clearTimeout(id);
-                    document.removeEventListener("pointerdown", onDocPointer);
-                  };
-                }}
-              >
-                <li>
-                  <button
-                    type="button"
-                    onclick={() => { shapeMenuOpen = false; startDraw(); }}
-                    class="block w-full px-3 py-1.5 text-left text-m text-baba-text hover:bg-baba-panel-2"
-                  >✎ {t("zone_polygon")}</button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onclick={() => { shapeMenuOpen = false; startCircle(); }}
-                    class="block w-full px-3 py-1.5 text-left text-m text-baba-text hover:bg-baba-panel-2"
-                  >◯ {t("zone_circle")}</button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onclick={() => { shapeMenuOpen = false; startRect(); }}
-                    class="block w-full px-3 py-1.5 text-left text-m text-baba-text hover:bg-baba-panel-2"
-                  >▭ {t("zone_rect")}</button>
-                </li>
-              </ul>
+    <!-- Toolbar -->
+    <div class="mt-3 flex flex-wrap items-center gap-3">
+      {#if mode === "view"}
+        <Button tone="primary" onclick={startAiClick}>✦ {t("zone_ai_click")}</Button>
+        <Button tone="accent" onclick={() => suggestZonesWith()} disabled={suggesting}>
+          {suggesting ? t("zone_ai_suggesting") : `✨ ${t("zone_ai_suggest")}`}
+        </Button>
+        <!-- Auto-tune zone rules. Only useful once zones exist. -->
+        {#if zones.length > 0}
+          <Button
+            tone="accent"
+            onclick={tuneCollecting || tuneAsking ? cancelTune : startTune}
+            title={t("zone_tune_help")}
+          >
+            {#if tuneCollecting}
+              ⏱ {formatNumber(tuneRemainingMs / 1000, { maximumFractionDigits: 0 })} s · {t(
+                "zone_tune_cancel",
+              )}
+            {:else if tuneAsking}
+              ✦ {t("zone_tune_asking")}
+            {:else}
+              ✦ {t("zone_tune_button")}
             {/if}
-          </div>
-        {:else if mode === "draw"}
-          <span class="text-m text-baba-text-muted">{t("zone_add_drawing")}</span>
-          <Tag tone="quiet">
-            {t("zone_drawing_points")}: {drawingPts.length}
-          </Tag>
-          <Button tone="primary" onclick={finishDraw} disabled={drawingPts.length < 3}>{t("zone_drawing_finish")}</Button>
-          <Button onclick={cancelDraw}>{t("zone_drawing_cancel")}</Button>
-        {:else if mode === "meta"}
-          <span class="text-m text-baba-text-muted">{t("zone_drawing_points")}: {drawingPts.length}</span>
-          <Button onclick={cancelDraw}>{t("zone_drawing_cancel")}</Button>
-        {:else if mode === "shape"}
-          <span class="text-m text-baba-text-muted">{t("zone_edit_shape")}: {zoneName}</span>
-          <Tag tone="quiet">
-            {t("zone_drawing_points")}: {shapePolygon.length}
-          </Tag>
-          <Button onclick={cancelShape}>{t("zone_drawing_cancel")}</Button>
-        {:else if mode === "circle" || mode === "rect"}
-          <span class="text-m text-baba-text-muted">
-            {mode === "circle" ? t("zone_circle_hint") : t("zone_rect_hint")}
-          </span>
-          <Button onclick={cancelPrimitive}>{t("zone_drawing_cancel")}</Button>
-        {:else if mode === "ai-click"}
-          {#if aiClickBusy}
-            <span class="text-m text-baba-accent">{t("zone_ai_click_segmenting")}</span>
-          {:else if aiClickPolygon.length >= 3}
-            <Tag tone="busy">
-              ✦ {aiClickPositive.length}+ / {aiClickNegative.length}−
-            </Tag>
-            <Button tone="accent" onclick={aiClassifyCurrent} disabled={aiClassifyBusy}>{aiClassifyBusy ? t("zone_ai_click_classifying") : t("zone_ai_classify")}</Button>
-            <Button tone="primary" onclick={saveAiClick} disabled={savingZone}>{savingZone ? t("zone_saving") : t("zone_save")}</Button>
-          {:else}
-            <span class="text-m text-baba-text-muted">{t("zone_ai_click_hint")}</span>
-          {/if}
-          <Button onclick={cancelAiClick}>{t("zone_drawing_cancel")}</Button>
+          </Button>
         {/if}
-      </div>
+        {#if zones.length > 0}
+          <Button onclick={toggleZones} title={t("zone_overlay_toggle_help")}>
+            {showZones ? `◉ ${t("zone_overlay_hide")}` : `◎ ${t("zone_overlay_show")}`}
+          </Button>
+        {/if}
+        <div class="relative">
+          <Button onclick={() => (shapeMenuOpen = !shapeMenuOpen)}>
+            + {t("zone_shape_menu")} ▾
+          </Button>
+          {#if shapeMenuOpen}
+            <ul
+              class="absolute left-0 top-full z-10 mt-1 min-w-[12rem] overflow-hidden rounded border border-baba-border bg-baba-panel shadow-lg"
+              {@attach (el: HTMLElement) => {
+                const onDocPointer = (e: PointerEvent) => {
+                  if (!el.contains(e.target as Node)) shapeMenuOpen = false;
+                };
+                // Defer one tick so the same click that opened us
+                // doesn't immediately close us via this listener.
+                const id = setTimeout(() => {
+                  document.addEventListener("pointerdown", onDocPointer);
+                }, 0);
+                return () => {
+                  clearTimeout(id);
+                  document.removeEventListener("pointerdown", onDocPointer);
+                };
+              }}
+            >
+              <li>
+                <button
+                  type="button"
+                  onclick={() => {
+                    shapeMenuOpen = false;
+                    startDraw();
+                  }}
+                  class="block w-full px-3 py-1.5 text-left text-m text-baba-text hover:bg-baba-panel-2"
+                >
+                  ✎ {t("zone_polygon")}
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onclick={() => {
+                    shapeMenuOpen = false;
+                    startCircle();
+                  }}
+                  class="block w-full px-3 py-1.5 text-left text-m text-baba-text hover:bg-baba-panel-2"
+                >
+                  ◯ {t("zone_circle")}
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onclick={() => {
+                    shapeMenuOpen = false;
+                    startRect();
+                  }}
+                  class="block w-full px-3 py-1.5 text-left text-m text-baba-text hover:bg-baba-panel-2"
+                >
+                  ▭ {t("zone_rect")}
+                </button>
+              </li>
+            </ul>
+          {/if}
+        </div>
+      {:else if mode === "draw"}
+        <span class="text-m text-baba-text-muted">{t("zone_add_drawing")}</span>
+        <Tag tone="quiet">
+          {t("zone_drawing_points")}: {drawingPts.length}
+        </Tag>
+        <Button tone="primary" onclick={finishDraw} disabled={drawingPts.length < 3}>
+          {t("zone_drawing_finish")}
+        </Button>
+        <Button onclick={cancelDraw}>{t("zone_drawing_cancel")}</Button>
+      {:else if mode === "meta"}
+        <span class="text-m text-baba-text-muted">
+          {t("zone_drawing_points")}: {drawingPts.length}
+        </span>
+        <Button onclick={cancelDraw}>{t("zone_drawing_cancel")}</Button>
+      {:else if mode === "shape"}
+        <span class="text-m text-baba-text-muted">{t("zone_edit_shape")}: {zoneName}</span>
+        <Tag tone="quiet">
+          {t("zone_drawing_points")}: {shapePolygon.length}
+        </Tag>
+        <Button onclick={cancelShape}>{t("zone_drawing_cancel")}</Button>
+      {:else if mode === "circle" || mode === "rect"}
+        <span class="text-m text-baba-text-muted">
+          {mode === "circle" ? t("zone_circle_hint") : t("zone_rect_hint")}
+        </span>
+        <Button onclick={cancelPrimitive}>{t("zone_drawing_cancel")}</Button>
+      {:else}
+        {#if aiClickBusy}
+          <span class="text-m text-baba-accent">{t("zone_ai_click_segmenting")}</span>
+        {:else if aiClickPolygon.length >= 3}
+          <Tag tone="busy">
+            ✦ {aiClickPositive.length}+ / {aiClickNegative.length}−
+          </Tag>
+          <Button tone="accent" onclick={aiClassifyCurrent} disabled={aiClassifyBusy}>
+            {aiClassifyBusy ? t("zone_ai_click_classifying") : t("zone_ai_classify")}
+          </Button>
+          <Button tone="primary" onclick={saveAiClick} disabled={savingZone}>
+            {savingZone ? t("zone_saving") : t("zone_save")}
+          </Button>
+        {:else}
+          <span class="text-m text-baba-text-muted">{t("zone_ai_click_hint")}</span>
+        {/if}
+        <Button onclick={cancelAiClick}>{t("zone_drawing_cancel")}</Button>
+      {/if}
+    </div>
 
-      {#if mode === "shape"}
-        <p class="mt-2 text-s text-baba-text-muted">{t("zone_shape_hint")}</p>
-      {:else if mode === "view" && showZones && zones.length > 0}
-        <!-- Without this the click affordance stays invisible: the only other
+    {#if mode === "shape"}
+      <p class="mt-2 text-s text-baba-text-muted">{t("zone_shape_hint")}</p>
+    {:else if mode === "view" && showZones && zones.length > 0}
+      <!-- Without this the click affordance stays invisible: the only other
              entry point is the unlabelled ✎ in the list, which is why nobody
              found editing at all. -->
-        <p class="mt-2 text-s text-baba-text-muted">{t("zone_click_hint")}</p>
-      {:else if mode === "ai-click"}
-        <p class="mt-2 text-s text-baba-text-muted">{t("zone_ai_click_hint")}</p>
-        {#if aiClickError}
-          <p class="mt-1 text-s text-red-400">{aiClickError}</p>
-        {/if}
+      <p class="mt-2 text-s text-baba-text-muted">{t("zone_click_hint")}</p>
+    {:else if mode === "ai-click"}
+      <p class="mt-2 text-s text-baba-text-muted">{t("zone_ai_click_hint")}</p>
+      {#if aiClickError}
+        <p class="mt-1 text-s text-red-400">{aiClickError}</p>
       {/if}
+    {/if}
 
-      {#if (mode === "meta") || (mode === "shape") || (mode === "ai-click" && aiClickPolygon.length >= 3 && !aiClickBusy)}
-        <div class="mt-4"><Card>
+    {#if mode === "meta" || mode === "shape" || (mode === "ai-click" && aiClickPolygon.length >= 3 && !aiClickBusy)}
+      <div class="mt-4">
+        <Card>
           <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
             <label class="block md:col-span-2">
               <span class="block text-s text-baba-text-muted">{t("zone_name")}</span>
@@ -1945,7 +2034,7 @@
                 bind:value={zoneKind}
                 class="w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
               >
-                {#each KIND_KEYS as k}
+                {#each KIND_KEYS as k (k)}
                   {#if k.value === "alpr" && plateReading !== true}
                     <option value={k.value} disabled>{t("zone_kind_alpr_off")}</option>
                   {:else}
@@ -1954,7 +2043,9 @@
                 {/each}
               </select>
               {#if zoneKind === "alpr"}
-                <span class="mt-1 block text-s text-baba-text-faint">{t("zone_kind_alpr_hint")}</span>
+                <span class="mt-1 block text-s text-baba-text-faint">
+                  {t("zone_kind_alpr_hint")}
+                </span>
               {/if}
             </label>
             <label class="flex items-center gap-2 text-m">
@@ -1967,14 +2058,17 @@
             </label>
           </div>
           <div class="mt-3">
-            <Button tone="primary" onclick={
-                mode === "shape" ? saveShape
-                : mode === "ai-click" ? saveAiClick
-                : saveDrawn
-              } disabled={mode === "shape" ? (savingShape || shapePolygon.length < 3) : savingZone}>{(mode === "shape" ? savingShape : savingZone) ? t("zone_saving") : t("zone_save")}</Button>
+            <Button
+              tone="primary"
+              onclick={mode === "shape" ? saveShape : mode === "ai-click" ? saveAiClick : saveDrawn}
+              disabled={mode === "shape" ? savingShape || shapePolygon.length < 3 : savingZone}
+            >
+              {(mode === "shape" ? savingShape : savingZone) ? t("zone_saving") : t("zone_save")}
+            </Button>
           </div>
-        </Card></div>
-      {/if}
+        </Card>
+      </div>
+    {/if}
 
     <!-- Zone list + per-zone rules + AI suggestions (full-width, below stream) -->
     <div class="space-y-4">
@@ -1984,18 +2078,52 @@
         {:else}
           <ul class="space-y-2">
             {#each zones as z (z.id)}
-              <li class="flex items-center gap-2 rounded border border-baba-border bg-baba-panel-2 p-2">
-                <span class="inline-block h-4 w-4 shrink-0 rounded" style="background:{z.color}"></span>
+              <li
+                class="flex items-center gap-2 rounded border border-baba-border bg-baba-panel-2 p-2"
+              >
+                <span class="inline-block h-4 w-4 shrink-0 rounded" style="background:{z.color}"
+                ></span>
                 <div class="min-w-0 flex-1">
                   <div class="truncate text-m font-medium">{z.name}</div>
                   <div class="text-s text-baba-text-faint">
                     {kindLabel(z.kind)} · {z.enabled ? t("zone_enabled") : t("zone_disabled")}
                   </div>
                 </div>
-                <Button size="small" title={t("zone_edit_shape")} label={t("zone_edit_shape")} disabled={mode !== "view"} onclick={() => startEditZone(z)}>✎</Button>
-                <Button size="small" selected={rulesZoneId === z.id} title={t("detection_rules_zone_title")} label={t("detection_rules_zone_title")} onclick={() => rulesZoneId = rulesZoneId === z.id ? null : z.id}>⚙</Button>
-                <Button size="small" title={z.enabled ? t("zone_disabled") : t("zone_enabled")} onclick={() => toggleZoneEnabled(z)}>{z.enabled ? "●" : "○"}</Button>
-                <Button tone="danger" size="small" onclick={() => deleteZone(z)} label={t("dialog_delete")}>✕</Button>
+                <Button
+                  size="small"
+                  title={t("zone_edit_shape")}
+                  label={t("zone_edit_shape")}
+                  disabled={mode !== "view"}
+                  onclick={() => {
+                    startEditZone(z);
+                  }}
+                >
+                  ✎
+                </Button>
+                <Button
+                  size="small"
+                  selected={rulesZoneId === z.id}
+                  title={t("detection_rules_zone_title")}
+                  label={t("detection_rules_zone_title")}
+                  onclick={() => (rulesZoneId = rulesZoneId === z.id ? null : z.id)}
+                >
+                  ⚙
+                </Button>
+                <Button
+                  size="small"
+                  title={z.enabled ? t("zone_disabled") : t("zone_enabled")}
+                  onclick={() => toggleZoneEnabled(z)}
+                >
+                  {z.enabled ? "●" : "○"}
+                </Button>
+                <Button
+                  tone="danger"
+                  size="small"
+                  onclick={() => deleteZone(z)}
+                  label={t("dialog_delete")}
+                >
+                  ✕
+                </Button>
               </li>
             {/each}
           </ul>
@@ -2006,12 +2134,14 @@
         {#key rulesZone.id}
           <ZoneRulesCard
             zone={rulesZone}
-            onUpdate={(updated) => {
+            onUpdate={(updated: Zone) => {
               zones = zones.map((z) => (z.id === updated.id ? updated : z));
               // Saved state caught up with the preview — drop the override.
               rulesZonePreview = null;
             }}
-            onPreview={(preview) => { rulesZonePreview = preview; }}
+            onPreview={(preview: Zone) => {
+              rulesZonePreview = preview;
+            }}
           />
         {/key}
       {/if}
@@ -2023,7 +2153,14 @@
               ✦ {t("zone_tune_title")}
             </h3>
             {#if tuneProposals.length > 0}
-              <Button size="small" onclick={() => { tuneProposals = []; }}>{t("zone_ai_dismiss_all")}</Button>
+              <Button
+                size="small"
+                onclick={() => {
+                  tuneProposals = [];
+                }}
+              >
+                {t("zone_ai_dismiss_all")}
+              </Button>
             {/if}
           </div>
           {#if tuneError}
@@ -2036,13 +2173,26 @@
                 <div class="mb-2 flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2">
                     {#if currentZone}
-                      <span class="inline-block h-4 w-4 shrink-0 rounded" style="background:{currentZone.color}"></span>
+                      <span
+                        class="inline-block h-4 w-4 shrink-0 rounded"
+                        style="background:{currentZone.color}"
+                      ></span>
                     {/if}
                     <span class="font-medium">{p.zone_name}</span>
                   </div>
                   <div class="flex gap-1">
-                    <Button tone="primary" size="small" onclick={() => applyProposal(p)}>{t("zone_tune_apply")}</Button>
-                    <Button size="small" onclick={() => dismissProposal(p)} label={t("zone_ai_dismiss")}>✕</Button>
+                    <Button tone="primary" size="small" onclick={() => applyProposal(p)}>
+                      {t("zone_tune_apply")}
+                    </Button>
+                    <Button
+                      size="small"
+                      onclick={() => {
+                        dismissProposal(p);
+                      }}
+                      label={t("zone_ai_dismiss")}
+                    >
+                      ✕
+                    </Button>
                   </div>
                 </div>
                 {#if p.rationale}
@@ -2050,15 +2200,32 @@
                 {/if}
                 <div class="grid grid-cols-1 gap-1 text-s sm:grid-cols-2">
                   {#each Object.entries(p.enabled_classes) as [cls, rule] (cls)}
-                    {@const current = currentZone?.rules?.enabled_classes?.[cls]}
+                    {@const current = currentZone ? zoneClassRule(currentZone, cls) : undefined}
                     {@const curConf = current?.min_confidence}
-                    <div class="flex items-center gap-2 rounded border border-baba-border bg-baba-panel px-2 py-1.5">
+                    <div
+                      class="flex items-center gap-2 rounded border border-baba-border bg-baba-panel px-2 py-1.5"
+                    >
                       <span class="font-mono">{classLabel(cls)}</span>
                       <span class="ml-auto font-mono text-baba-text-muted">
                         {#if curConf != null}
-                          {formatNumber(curConf, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} → <span class="font-medium text-emerald-300">{formatNumber(rule.min_confidence ?? 0, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                          {formatNumber(curConf, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })} →
+                          <span class="font-medium text-emerald-300">
+                            {formatNumber(rule.min_confidence ?? 0, {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </span>
                         {:else}
-                          {t("zone_tune_new")} → <span class="font-medium text-emerald-300">{formatNumber(rule.min_confidence ?? 0, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                          {t("zone_tune_new")} →
+                          <span class="font-medium text-emerald-300">
+                            {formatNumber(rule.min_confidence ?? 0, {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </span>
                         {/if}
                       </span>
                     </div>
@@ -2077,7 +2244,9 @@
               ✨ {t("zone_ai_suggestions_title")}
             </h3>
             {#if suggestions.length > 0}
-              <Button size="small" onclick={dismissAllSuggestions}>{t("zone_ai_dismiss_all")}</Button>
+              <Button size="small" onclick={dismissAllSuggestions}>
+                {t("zone_ai_dismiss_all")}
+              </Button>
             {/if}
           </div>
           {#if suggestError}
@@ -2087,17 +2256,29 @@
             {#each suggestions as s, i (i)}
               <li class="rounded border border-baba-border bg-baba-panel-2 p-2 text-m">
                 <div class="flex items-center gap-2">
-                  <span class="inline-block h-4 w-4 shrink-0 rounded" style="background:{s.color}"></span>
+                  <span class="inline-block h-4 w-4 shrink-0 rounded" style="background:{s.color}"
+                  ></span>
                   <div class="min-w-0 flex-1">
                     <div class="truncate font-medium">{s.name}</div>
                     <div class="text-s text-baba-text-faint">{kindLabel(s.kind)}</div>
                   </div>
-                  <Button tone="primary" size="small" onclick={() => acceptSuggestion(i)}>{t("zone_ai_accept")}</Button>
-                  <Button size="small" onclick={() => dismissSuggestion(i)} label={t("zone_ai_dismiss")}>✕</Button>
+                  <Button tone="primary" size="small" onclick={() => acceptSuggestion(i)}>
+                    {t("zone_ai_accept")}
+                  </Button>
+                  <Button
+                    size="small"
+                    onclick={() => {
+                      dismissSuggestion(i);
+                    }}
+                    label={t("zone_ai_dismiss")}
+                  >
+                    ✕
+                  </Button>
                 </div>
                 {#if s.rationale}
                   <p class="mt-1.5 text-s text-baba-text-muted">
-                    <span class="text-baba-text-faint">{t("zone_ai_rationale")}:</span> {s.rationale}
+                    <span class="text-baba-text-faint">{t("zone_ai_rationale")}:</span>
+                    {s.rationale}
                   </p>
                 {/if}
               </li>

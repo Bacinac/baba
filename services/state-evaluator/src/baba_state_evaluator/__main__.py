@@ -136,9 +136,7 @@ def _region_rgb_crop(
     h, w = rgb.shape[:2]
     if not polygon_norm or len(polygon_norm) < 3:
         return None
-    pts = np.array(
-        [[round(p[0] * w), round(p[1] * h)] for p in polygon_norm], dtype=np.int32
-    )
+    pts = np.array([[round(p[0] * w), round(p[1] * h)] for p in polygon_norm], dtype=np.int32)
     pts[:, 0] = np.clip(pts[:, 0], 0, w - 1)
     pts[:, 1] = np.clip(pts[:, 1], 0, h - 1)
     x1, y1 = int(pts[:, 0].min()), int(pts[:, 1].min())
@@ -236,7 +234,9 @@ _UNSURE_AFTER_S = 180.0
 
 
 def verdict(
-    best_label: str | None, best_dist: float, per_state: dict[str, float],
+    best_label: str | None,
+    best_dist: float,
+    per_state: dict[str, float],
     unknown_margin: float,
 ) -> str:
     """What the region is allowed to SAY on appearance: its label, or `unknown`."""
@@ -526,7 +526,9 @@ class StateEvaluator:
                     camera_id=r["camera_id"],
                     camera_slug=r["camera_slug"],
                     name=r["name"],
-                    polygon=json.loads(r["polygon"]) if isinstance(r["polygon"], str) else r["polygon"],
+                    polygon=json.loads(r["polygon"])
+                    if isinstance(r["polygon"], str)
+                    else r["polygon"],
                     states=list(r["states"] or []),
                     sample_interval_s=r["sample_interval_s"],
                     hysteresis_n=r["hysteresis_n"],
@@ -534,9 +536,7 @@ class StateEvaluator:
                     enabled=r["enabled"],
                     place=r["place"],
                 )
-                runtime[rid] = RegionRuntime(
-                    current_state=status_map.get(rid), next_eval_at=now
-                )
+                runtime[rid] = RegionRuntime(current_state=status_map.get(rid), next_eval_at=now)
 
             self._regions = regions
             self._protos = protos
@@ -564,8 +564,7 @@ class StateEvaluator:
 
         def _candidates() -> list[Path]:
             return [
-                f for f in self._crops_dir.iterdir()
-                if f.is_file() and f.stat().st_mtime < cutoff
+                f for f in self._crops_dir.iterdir() if f.is_file() and f.stat().st_mtime < cutoff
             ]
 
         try:
@@ -578,8 +577,7 @@ class StateEvaluator:
         rels = [MediaLayout.rel(SCENE_CROPS, f.name) for f in files]
         async with self._pool.acquire() as conn:
             kept = await conn.fetch(
-                "SELECT crop_path FROM scene_region_prototypes"
-                " WHERE crop_path = ANY($1)",
+                "SELECT crop_path FROM scene_region_prototypes WHERE crop_path = ANY($1)",
                 rels,
             )
         keep = {r["crop_path"] for r in kept}
@@ -678,8 +676,12 @@ class StateEvaluator:
             change = unsteadiness(rt.last_thumb if recent else None, thumb)
             rt.last_thumb, rt.last_thumb_at = thumb, now_mono
             raw_label, best_dist, _per_state = read_region(
-                cap.contrast, cap.vector, protos, region.states,
-                region.unknown_margin, change,
+                cap.contrast,
+                cap.vector,
+                protos,
+                region.states,
+                region.unknown_margin,
+                change,
             )
             if change is not None and change >= _UNSTEADY:
                 self._stats.incr("unsteady")
@@ -712,9 +714,7 @@ class StateEvaluator:
                 rt.pending_count = 1
             if rt.pending_count >= region.hysteresis_n and raw_label != rt.current_state:
                 from_state = rt.current_state
-                await self._commit_transition(
-                    region, from_state, raw_label, best_dist
-                )
+                await self._commit_transition(region, from_state, raw_label, best_dist)
                 rt.current_state = raw_label
 
     async def _frame_from_recording(self, region: RegionConfig, at: datetime) -> RingFrame:
@@ -830,9 +830,7 @@ class StateEvaluator:
             height=out_h,
         )
 
-    async def _embed_region(
-        self, frame: RingFrame, polygon: list[list[float]]
-    ) -> _Frame | None:
+    async def _embed_region(self, frame: RingFrame, polygon: list[list[float]]) -> _Frame | None:
         got = _region_rgb_crop(frame, polygon)
         if got is None:
             return None
@@ -845,9 +843,7 @@ class StateEvaluator:
 
     # --- DB writes ----------------------------------------------------------
 
-    async def _status_eval_tick(
-        self, region_id: UUID, raw_label: str, distance: float
-    ) -> None:
+    async def _status_eval_tick(self, region_id: UUID, raw_label: str, distance: float) -> None:
         """Record this read, and whether the held state is still vouched for.
 
         Only the held state read again, or a committed transition, ends an
@@ -985,7 +981,7 @@ class StateEvaluator:
     # --- control: capture + eval (NATS request/reply) -----------------------
 
     async def _on_capture_request(self, msg) -> None:
-        reply = {"error": None, "prototype_id": None, "crop_path": None}
+        reply: dict[str, Any] = {"error": None, "prototype_id": None, "crop_path": None}
         try:
             req = json.loads(msg.data)
             region_id = UUID(req["region_id"])
@@ -1026,7 +1022,9 @@ class StateEvaluator:
                             "refusing to teach %r from a blind crop: contrast "
                             "%.1f is under %.1f — the camera is showing nothing "
                             "there, so this would teach the class to mean that",
-                            state_label, cap.contrast, _BLIND_CONTRAST,
+                            state_label,
+                            cap.contrast,
+                            _BLIND_CONTRAST,
                         )
                         raise CaptureError("blinded")
                     if not keep:
@@ -1037,12 +1035,15 @@ class StateEvaluator:
                         crop_rel = MediaLayout.rel(SCENE_CROPS, f"{proto_id}.jpg")
                         await run_native(self._write_crop, crop_rel, cap.crop)
                         await self._insert_prototype(
-                            proto_id, region_id, state_label, cap.vector,
-                            crop_rel, created_by, at,
+                            proto_id,
+                            region_id,
+                            state_label,
+                            cap.vector,
+                            crop_rel,
+                            created_by,
+                            at,
                         )
-                        self._protos.setdefault(region_id, []).append(
-                            (state_label, cap.vector)
-                        )
+                        self._protos.setdefault(region_id, []).append((state_label, cap.vector))
                         self._stats.incr("captures")
                         reply["prototype_id"] = str(proto_id)
                         reply["crop_path"] = crop_rel
@@ -1055,8 +1056,13 @@ class StateEvaluator:
             await msg.respond(json.dumps(reply).encode())
 
     async def _on_eval_request(self, msg) -> None:
-        reply: dict = {"error": None, "state": None, "raw_label": None,
-                       "distance": None, "per_state": {}}
+        reply: dict = {
+            "error": None,
+            "state": None,
+            "raw_label": None,
+            "distance": None,
+            "per_state": {},
+        }
         try:
             req = json.loads(msg.data)
             region_id = UUID(req["region_id"])
@@ -1078,15 +1084,16 @@ class StateEvaluator:
                             reply["error"] = "bad_region"
                         else:
                             raw, best_dist, per_state = read_region(
-                                cap.contrast, cap.vector, protos,
-                                region.states, region.unknown_margin,
+                                cap.contrast,
+                                cap.vector,
+                                protos,
+                                region.states,
+                                region.unknown_margin,
                             )
                             reply["state"] = rt.current_state
                             reply["raw_label"] = raw
                             reply["distance"] = round(best_dist, 4)
-                            reply["per_state"] = {
-                                k: round(v, 4) for k, v in per_state.items()
-                            }
+                            reply["per_state"] = {k: round(v, 4) for k, v in per_state.items()}
         except Exception as e:
             log.exception("eval request failed")
             reply["error"] = f"internal: {e}"
@@ -1157,9 +1164,7 @@ class StateEvaluator:
 async def _run() -> None:
     dsn = dsn_from_env()
     nats_url = os.environ.get("BABA_NATS_URL", "nats://nats:4222")
-    model_env = os.environ.get(
-        "BABA_STATE_EVALUATOR_MODEL", "/models/dinov2-vits14.onnx"
-    ).strip()
+    model_env = os.environ.get("BABA_STATE_EVALUATOR_MODEL", "/models/dinov2-vits14.onnx").strip()
     model_path = Path(model_env)
     model_key = model_path.stem  # e.g. 'dinov2-vits14' — provenance tag
     os.environ.setdefault("OMP_NUM_THREADS", "4")
@@ -1198,15 +1203,20 @@ async def _run() -> None:
     # pipeline-wide stall does. Exit LOUD then, so we're recreated with a fresh
     # reader (exactly what a manual `compose up state-evaluator` did by hand).
     STALL_LIMIT_S = 120.0
+
     async def _watchdog() -> None:
         while not stop.is_set():
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=10)
             if stop.is_set():
                 break
-            regions, protos = svc._regions, svc._protos  # atomic refs (reconcile replaces whole dict)
+            regions, protos = (
+                svc._regions,
+                svc._protos,
+            )  # atomic refs (reconcile replaces whole dict)
             n_eval = sum(
-                1 for rid, r in regions.items()
+                1
+                for rid, r in regions.items()
                 if r.enabled and len({lbl for lbl, _ in protos.get(rid) or []}) >= 2
             )
             stalled_for = time.monotonic() - svc._last_progress
@@ -1214,7 +1224,8 @@ async def _run() -> None:
                 log.critical(
                     "eval loop stalled: no fresh evaluation for %.0fs while %d region(s) "
                     "evaluable (frame ring wedged?) — exiting for restart",
-                    stalled_for, n_eval,
+                    stalled_for,
+                    n_eval,
                 )
                 os._exit(1)
 
@@ -1224,7 +1235,7 @@ async def _run() -> None:
         # it, and a restart must pick up whatever was left unjoined.
         while not stop.is_set():
             try:
-                async with svc._pool.acquire() as conn:
+                async with svc.pool.acquire() as conn:
                     # Order matters: a place occupied with no episode gets one
                     # first, so the read-join in the same pass can name it.
                     await open_missing_episodes(conn)

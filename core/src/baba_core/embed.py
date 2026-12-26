@@ -93,9 +93,8 @@ def _preprocess_batch(crops: list[np.ndarray]) -> np.ndarray:
     import cv2  # lazy
 
     squares = []
-    for c in crops:
-        if c.dtype != np.uint8:
-            c = c.astype(np.uint8)
+    for crop in crops:
+        c = crop if crop.dtype == np.uint8 else crop.astype(np.uint8)
         h, w = c.shape[:2]
         side = max(h, w)
         top, left = (side - h) // 2, (side - w) // 2
@@ -222,9 +221,8 @@ def _osnet_preprocess(crops: list[np.ndarray]) -> np.ndarray:
     import cv2  # lazy: only services that actually embed need opencv
 
     out = np.empty((len(crops), 3, _OSNET_H, _OSNET_W), dtype=np.float32)
-    for i, c in enumerate(crops):
-        if c.dtype != np.uint8:
-            c = c.astype(np.uint8)
+    for i, crop in enumerate(crops):
+        c = crop if crop.dtype == np.uint8 else crop.astype(np.uint8)
         r = cv2.resize(c, (_OSNET_W, _OSNET_H), interpolation=cv2.INTER_LINEAR)
         x = (r.astype(np.float32) / 255.0 - _OSNET_MEAN) / _OSNET_STD
         out[i] = np.transpose(x, (2, 0, 1))

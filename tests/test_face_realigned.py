@@ -73,7 +73,7 @@ def test_no_fallback_reaches_past_the_check_to_the_whole_track():
     it. Every fallback rung has to carry the check, and the last rung is 0 --
     not NULL, which would also drop the track out of the native re-read.
     """
-    rungs = [m.group(1) for m in re.finditer(r"max\(face_px\)(.*?)\)", CANONICAL, re.S)]
+    rungs = [m.group(1) for m in re.finditer(r"max\(face_px\)(.*?)\)", CANONICAL, re.DOTALL)]
     assert len(rungs) == 2
     for window in rungs:
         assert "face_realigned IS NOT FALSE" in window, window[:120]

@@ -55,7 +55,7 @@ async def run_sweeper(pool: asyncpg.Pool, stop: asyncio.Event) -> None:
             # count cheaply so the log line is informative when there's
             # something to report.
             n = 0
-            if isinstance(result, str) and result.startswith("DELETE "):
+            if result.startswith("DELETE "):
                 try:
                     n = int(result.split(" ", 1)[1])
                 except ValueError:

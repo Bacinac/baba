@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
+  import { dependsOn } from "#lib/depends.js";
   import { formatNumber, plural } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy } from "svelte";
   import { page } from "$app/state";
   import {
     api,
@@ -14,10 +16,11 @@
     type Feed,
   } from "#lib/api/index.js";
   import LiveStream from "#lib/LiveStream.svelte";
+  import type { LiveState } from "#lib/live.js";
   import PtzPanel from "#lib/PtzPanel.svelte";
   import { auth } from "#lib/auth.svelte.js";
 
-  let slug = $derived(page.params.slug as string);
+  let slug = $derived(page.params.slug ?? "");
   let camera = $state<Camera | null>(null);
   // Only for the ignore-zone half of the dead-end test. Without them this
   // page would grey a suppressed phantom but still paint a detection the
@@ -86,8 +89,8 @@
     const fit = Math.min(elemW / natW, elemH / natH);
     const contentW = natW * fit;
     const contentH = natH * fit;
-    const contentX = (imgRect.left - boxRect.left) + (elemW - contentW) / 2;
-    const contentY = (imgRect.top - boxRect.top) + (elemH - contentH) / 2;
+    const contentX = imgRect.left - boxRect.left + (elemW - contentW) / 2;
+    const contentY = imgRect.top - boxRect.top + (elemH - contentH) / 2;
 
     const sx = contentW / lastMessage.frame_width;
     const sy = contentH / lastMessage.frame_height;
@@ -114,7 +117,13 @@
     // match, accept a cross-class one at stricter IoU — the raw class can
     // flip arbitrarily (car→dog) while the track stays put.
     const trackerBoxes = lastTracksMsg?.tracks ?? [];
-    const findTrack = (det: { x1: number; y1: number; x2: number; y2: number; class_id: number }) => {
+    const findTrack = (det: {
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      class_id: number;
+    }) => {
       let bestSame = null as (typeof trackerBoxes)[number] | null;
       let bestSameIou = 0;
       let bestAny = null as (typeof trackerBoxes)[number] | null;
@@ -206,7 +215,7 @@
   }
 
   $effect(() => {
-    void lastTracksMsg;
+    dependsOn(lastTracksMsg);
     if (lastMessage) draw();
   });
 
@@ -214,7 +223,7 @@
   // detections SSE. Navigating /live/cam1 → /live/cam2 keeps neither stale
   // (the old effect run's cleanup closes the previous stream), and an unknown
   // slug surfaces a friendly error instead of throwing on a `!` assertion.
-  liveOverlay.load(); // global boxes toggle; draw() reacts once it resolves
+  void liveOverlay.load(); // global boxes toggle; draw() reacts once it resolves
 
   $effect(() => {
     const s = slug;
@@ -226,41 +235,46 @@
     measuredFps = null;
     fpsArrivals = [];
     let cancelled = false;
+    // Read through a call: the compiler otherwise carries "not cancelled"
+    // across every await, though the teardown below flips it meanwhile.
+    const gone = () => cancelled;
     let localEs: Feed | null = null;
     let localEsTracks: Feed | null = null;
-    (async () => {
+    void (async () => {
       try {
         const match = (await api.listCameras()).find((c) => c.slug === s);
-        if (cancelled) return;
+        if (gone()) return;
         if (!match) {
           loadError = t("camera_not_found");
           return;
         }
         const full = await api.getCamera(match.id);
-        if (cancelled) return;
+        if (gone()) return;
         camera = full;
         try {
           const z = await api.listZones(match.id);
-          if (!cancelled) zones = z;
+          if (!gone()) zones = z;
         } catch {
           // A missing zone list only costs the ignore-zone marking; the
           // phantom one rides on the wire and still works.
         }
       } catch (e) {
-        if (!cancelled) loadError = (e as Error).message;
+        if (!gone()) loadError = (e as Error).message;
         return;
       }
-      if (cancelled) return;
+      if (gone()) return;
       localEs = detectionsFeed(s, {
         message: (m) => {
-          if (cancelled) return;
+          if (gone()) return;
           lastMessage = m;
           noteArrival();
         },
       });
       es = localEs;
       localEsTracks = tracksFeed(s, {
-        message: (m) => { if (!cancelled) lastTracksMsg = m; },
+        message: (m) => {
+          if (!cancelled) lastTracksMsg = m;
+        },
       });
       esTracks = localEsTracks;
     })();
@@ -280,7 +294,9 @@
     if (!videoBox) return;
     const ro = new ResizeObserver(draw);
     ro.observe(videoBox);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+    };
   });
 
   onDestroy(() => {
@@ -291,17 +307,30 @@
 
 <div class="mb-4 flex items-center justify-between">
   <div>
-    <a href="/live" class="text-s text-baba-text-faint hover:text-baba-text-muted">{t("camera_back_to_live")}</a>
+    <a href={resolve("/live")} class="text-s text-baba-text-faint hover:text-baba-text-muted">
+      {t("camera_back_to_live")}
+    </a>
     <h2 class="text-2xl font-semibold">{camera?.name ?? slug}</h2>
     <p class="text-s text-baba-text-faint">
-      {measuredFps !== null ? formatNumber(measuredFps, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : (camera?.target_fps ?? "?")} {t("cameras_fps_suffix")}
+      {measuredFps !== null
+        ? formatNumber(measuredFps, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+        : (camera?.target_fps ?? "?")}
+      {t("cameras_fps_suffix")}
       {#if lastMessage}· {lastMessage.frame_width}×{lastMessage.frame_height}{/if}
     </p>
   </div>
   {#if lastMessage}
     <div class="text-right text-s text-baba-text-muted">
       <div>{t("camera_frame")} #{lastMessage.sequence}</div>
-      <div>{lastMessage.detections.length} {plural(lastMessage.detections.length, "camera_detections_one", "camera_detections_few", "camera_detections_many")}</div>
+      <div>
+        {lastMessage.detections.length}
+        {plural(
+          lastMessage.detections.length,
+          "camera_detections_one",
+          "camera_detections_few",
+          "camera_detections_many",
+        )}
+      </div>
     </div>
   {/if}
 </div>
@@ -316,9 +345,10 @@
   <LiveStream
     {slug}
     class="block h-auto w-full"
-    bindVideo={(el) => (videoEl = el)}
+    bindVideo={(el: HTMLVideoElement) => (videoEl = el)}
     onready={draw}
-    onstate={(s, d) => (streamError = s === "error" ? (d ?? t("live_stream_unavailable")) : null)}
+    onstate={(s: LiveState, d?: string) =>
+      (streamError = s === "error" ? (d ?? t("live_stream_unavailable")) : null)}
   />
   <canvas bind:this={canvas} class="pointer-events-none absolute inset-0"></canvas>
   {#if streamError}

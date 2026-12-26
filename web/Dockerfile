@@ -5,6 +5,16 @@ WORKDIR /app
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
+# The lint tools are a package of their own, off the application's tree.
+# typescript-eslint drives the compiler API of TypeScript 6, which TypeScript 7
+# no longer ships, and eslint-plugin-svelte loads the linted project's own
+# typescript: in this stage, and only here, that is the lint package's.
+FROM deps AS lint
+COPY web/lint/package.json web/lint/package-lock.json ./lint/
+RUN npm ci --no-audit --no-fund --prefix lint \
+    && rm -rf node_modules/typescript \
+    && ln -s ../lint/node_modules/typescript node_modules/typescript
+
 FROM node:26-bookworm-slim AS dev
 ENV NODE_ENV=development
 WORKDIR /app

@@ -3,13 +3,7 @@ name = "baba-ingestor"
 version = "0.1.0"
 description = "RTSP ingestor supervisor — owns one ffmpeg worker per row in cameras table"
 requires-python = ">=3.14"
-dependencies = [
-    "baba-core",
-    "asyncpg>=0.30",
-    "nats-py>=2.9",
-    "msgspec>=0.19",
-    "numpy>=2.2",
-]
+dependencies = ["baba-core", "asyncpg>=0.30", "nats-py>=2.9", "msgspec>=0.19", "numpy>=2.2"]
 # The decoder plugins each image variant ships: only its own. A hardware
 # variant has nothing to fall back to, so a broken decoder stops the ingestor.
 [project.optional-dependencies]

@@ -11,5 +11,6 @@
 
 UPDATE tracks
 SET global_id = id
-WHERE global_id IS NULL
-  AND embedding IS NOT NULL;
+WHERE
+    global_id IS NULL
+    AND embedding IS NOT NULL;

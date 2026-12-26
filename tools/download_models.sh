@@ -8,8 +8,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [ -f .env ]; then
-    # shellcheck disable=SC1091
     set -o allexport
+    # shellcheck source=/dev/null  # the host's own secrets file, never in the repo
     . ./.env
     set +o allexport
 fi

@@ -32,6 +32,7 @@ from typing import Any
 from uuid import UUID
 
 import nats
+import nats.errors
 from baba_core.detection_gate import GateRules, classify, size_pct, small_side_pct
 from baba_core.wire import SUBJECT_DETECTOR_TRACE
 
@@ -106,7 +107,9 @@ async def resolve_rules(
         )
     }
     cam = await pool.fetchrow("SELECT maintain_conf FROM cameras WHERE id = $1", camera_id)
-    maintain_conf = float(cam["maintain_conf"]) if cam and cam["maintain_conf"] is not None else None
+    maintain_conf = (
+        float(cam["maintain_conf"]) if cam and cam["maintain_conf"] is not None else None
+    )
 
     overrides: dict[str, dict[str, float]] = {}
     for ch in changes:
@@ -153,7 +156,7 @@ async def fetch_trace(nc, camera_slug: str, start_ns: int, end_ns: int) -> dict[
         )
     except nats.errors.NoRespondersError:
         raise RuntimeError("detector is not running — no trace to replay") from None
-    except (TimeoutError, nats.errors.TimeoutError):
+    except TimeoutError, nats.errors.TimeoutError:
         raise RuntimeError("detector did not answer the trace request") from None
     reply = json.loads(resp.data)
     if "error" in reply:
@@ -217,7 +220,7 @@ def build_comparison(
                     _bump(class_name, side, "births")
         frames_out.append({"t": int(f["t_ns"]), "cur": cur_boxes, "new": new_boxes})
 
-    summary = [
+    summary: list[dict[str, Any]] = [
         {
             "class_name": class_name,
             "current_published": counts.get("current_published", 0),

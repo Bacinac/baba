@@ -13,28 +13,31 @@
 -- override per row in the camera settings.
 
 ALTER TABLE cameras
-    ADD COLUMN IF NOT EXISTS color text NOT NULL DEFAULT '#f59e0b'
-        CHECK (color ~ '^#[0-9a-fA-F]{6}$');
+ADD COLUMN IF NOT EXISTS color text NOT NULL DEFAULT '#f59e0b'
+CHECK (color ~ '^#[0-9a-fA-F]{6}$');
 
 WITH ranked AS (
-    SELECT id,
-           (ROW_NUMBER() OVER (ORDER BY created_at ASC, id ASC) - 1)::int AS rn
-      FROM cameras
+    SELECT
+        id,
+        (ROW_NUMBER() OVER (ORDER BY created_at ASC, id ASC) - 1)::int AS rn
+    FROM cameras
 )
+
 UPDATE cameras c
-   SET color = (ARRAY[
-       '#f59e0b',  -- amber
-       '#ef4444',  -- red
-       '#ec4899',  -- pink
-       '#a855f7',  -- purple
-       '#6366f1',  -- indigo
-       '#3b82f6',  -- blue
-       '#06b6d4',  -- cyan
-       '#14b8a6',  -- teal
-       '#10b981',  -- emerald
-       '#84cc16',  -- lime
-       '#eab308',  -- yellow
-       '#f97316'   -- orange
-   ])[(r.rn % 12) + 1]
-  FROM ranked r
- WHERE c.id = r.id;
+SET
+    color = (ARRAY[
+        '#f59e0b',  -- amber
+        '#ef4444',  -- red
+        '#ec4899',  -- pink
+        '#a855f7',  -- purple
+        '#6366f1',  -- indigo
+        '#3b82f6',  -- blue
+        '#06b6d4',  -- cyan
+        '#14b8a6',  -- teal
+        '#10b981',  -- emerald
+        '#84cc16',  -- lime
+        '#eab308',  -- yellow
+        '#f97316'   -- orange
+    ])[(r.rn % 12) + 1]
+FROM ranked AS r
+WHERE c.id = r.id;

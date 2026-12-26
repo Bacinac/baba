@@ -11,10 +11,7 @@ requires-python = ">=3.14"
 #   ./backends/onnxruntime[gpu]   → onnxruntime-gpu
 # is_available() / discovery still works either way since they expose the
 # same `onnxruntime` import surface.
-dependencies = [
-    "baba-core",
-    "numpy>=2.2",
-]
+dependencies = ["baba-core", "numpy>=2.2"]
 
 [project.optional-dependencies]
 cpu = ["onnxruntime>=1.20"]

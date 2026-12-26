@@ -39,10 +39,12 @@ class _Go2rtc:
         self.log: list[tuple[str, str]] = []
 
     async def get(self, url, **_):
-        return _Response({
-            name: {"producers": [{"url": "rtsp://***" if self.masked else s} for s in srcs]}
-            for name, srcs in self.streams.items()
-        })
+        return _Response(
+            {
+                name: {"producers": [{"url": "rtsp://***" if self.masked else s} for s in srcs]}
+                for name, srcs in self.streams.items()
+            }
+        )
 
     async def put(self, url, params):
         name = dict(params)["name"]
@@ -116,8 +118,12 @@ def test_a_swapped_source_tells_its_readers_after_the_swap(masked):
 def test_the_substream_is_analysed_only_when_there_is_one():
     with pytest.raises(ValidationError, match="needs a substream_url"):
         CameraIn(slug="west", name="West", stream_url=MAIN, analysis_stream="sub")
-    assert CameraIn(slug="west", name="West", stream_url=MAIN, substream_url=SUB,
-                    analysis_stream="sub").analysis_stream == "sub"
+    assert (
+        CameraIn(
+            slug="west", name="West", stream_url=MAIN, substream_url=SUB, analysis_stream="sub"
+        ).analysis_stream
+        == "sub"
+    )
 
 
 @pytest.mark.parametrize(

@@ -7,32 +7,106 @@ import { ApiError, refusal, send, type Sending } from "#lib/kit/index.js";
 import { liveFeed, type FeedHandlers } from "./live.svelte";
 import type {
   AiSettings,
-  AuditEntry, AuditFacets, AuditFilter, AuditPurgeResult, BabaEvent,
-  BabaUser, Camera, CameraDetectionRule, CameraIn,
-  ClassifyPolygonResult, DeliveriesFilter, DeliveryRow, DetectionClass,
-  DiscoverResult, EffectiveDetectionRule, EventsByCameraOut, EventsByHourOut, EventsByKindOut,
-  FaceDetector, FaceModel, FaceRecognitionSettings,
-  FaceRecognitionSettingsIn, FaceRecomputeStatus, GlobalDetectionRule, HeatmapClassGroup,
-  HeatmapOut, IdentitiesFilter, IdentityAiDescribeResult, IdentityDetail,
-  IdentityLabel, IdentityLabelIn, IdentityReferencePhoto, IdentitySummary,
-  ImmichImportResult, ImmichPeopleResult, ImmichSettingsIn, ImmichStatus,
-  OpusImportResult, OpusNewIdentityResult, OpusPeopleResult, OpusSettingsIn, OpusStatus,
+  AuditEntry,
+  AuditFacets,
+  AuditFilter,
+  AuditPurgeResult,
+  BabaUser,
+  Camera,
+  CameraDetectionRule,
+  CameraIn,
+  ClassifyPolygonResult,
+  DeliveriesFilter,
+  DeliveryRow,
+  DetectionClass,
+  DiscoverResult,
+  EffectiveDetectionRule,
+  EventsByCameraOut,
+  EventsByHourOut,
+  EventsByKindOut,
+  FaceDetector,
+  FaceModel,
+  FaceRecognitionSettings,
+  FaceRecognitionSettingsIn,
+  FaceRecomputeStatus,
+  GlobalDetectionRule,
+  HeatmapClassGroup,
+  HeatmapOut,
+  IdentitiesFilter,
+  IdentityAiDescribeResult,
+  IdentityDetail,
+  IdentityLabel,
+  IdentityLabelIn,
+  IdentityReferencePhoto,
+  IdentitySummary,
+  ImmichImportResult,
+  ImmichPeopleResult,
+  ImmichSettingsIn,
+  ImmichStatus,
+  OpusImportResult,
+  OpusNewIdentityResult,
+  OpusPeopleResult,
+  OpusSettingsIn,
+  OpusStatus,
   ReferenceSources,
-  IncidentAnalyzeResult, IncidentReplay, NotificationChannel, NotificationChannelIn,
-  NotificationRule, NotificationRuleIn, NotificationTestResult, ProbeResult,
-  PtzMove, PtzState,
-  PurgeRecordingsResult, PurgeScope, Recording, RecordingSettings, RecordingSettingsIn,
-  RecordingsFilter, ReferencePhotoUploadResult, SceneCaptureResult, SceneEvalResult,
-  SceneRegion, SceneRegionIn, SceneRegionPatch, SearchResult,
-  SegmentAtPointRequest, SegmentAtPointResult, Sighting, SightingsFilter,
+  IncidentAnalyzeResult,
+  IncidentReplay,
+  NotificationChannel,
+  NotificationChannelIn,
+  NotificationRule,
+  NotificationRuleIn,
+  NotificationTestResult,
+  ProbeResult,
+  PtzMove,
+  PtzState,
+  PurgeRecordingsResult,
+  PurgeScope,
+  Recording,
+  RecordingSettings,
+  RecordingSettingsIn,
+  RecordingsFilter,
+  ReferencePhotoUploadResult,
+  SceneCaptureResult,
+  SceneEvalResult,
+  SceneRegion,
+  SceneRegionIn,
+  SceneRegionPatch,
+  SearchResult,
+  SegmentAtPointRequest,
+  SegmentAtPointResult,
+  Sighting,
+  SightingsFilter,
   SuppressedTrack,
-  Stats, StorageUsage, StreamPreset, Tunable, SuggestZonesResult, SystemInfo,
-  VersionInfo, Site, SystemHealth, SystemMetrics, TelemetryIncident, TelemetrySettings,
-  TelemetryUsage, LiveOverlay, LiveStatus, TestConnectionResult,
-  TrackingDefaults, TuneZoneRulesRequest, TuneZoneRulesResult, UserPreferences,
-  Zone, ZoneIn, ZonePatch,
-  ParkedVehicle, ParkingEpisode, PresenceEpisode,
-  DetectionsMessage, IdentityAuditEvent, LiveEvent, TracksMessage,
+  Stats,
+  StorageUsage,
+  StreamPreset,
+  Tunable,
+  SuggestZonesResult,
+  SystemInfo,
+  VersionInfo,
+  Site,
+  SystemHealth,
+  SystemMetrics,
+  TelemetryIncident,
+  TelemetrySettings,
+  TelemetryUsage,
+  LiveOverlay,
+  LiveStatus,
+  TestConnectionResult,
+  TrackingDefaults,
+  TuneZoneRulesRequest,
+  TuneZoneRulesResult,
+  UserPreferences,
+  Zone,
+  ZoneIn,
+  ZonePatch,
+  ParkedVehicle,
+  ParkingEpisode,
+  PresenceEpisode,
+  DetectionsMessage,
+  IdentityAuditEvent,
+  LiveEvent,
+  TracksMessage,
 } from "./types";
 export * from "./types";
 export { live, type Feed } from "./live.svelte";
@@ -51,8 +125,16 @@ export function thumbnailUrl(rel: string): string {
   return `${API}/${rel}`;
 }
 
-export const IDENTITY_AUTO_MATCH_THRESHOLD = 0.35;
+/** The picture of a sighting or identity: its focused crop, else the wider frame. */
+export function pictureUrl(of: {
+  crop_path: string | null;
+  thumbnail_path: string | null;
+}): string | null {
+  const rel = of.crop_path ?? of.thumbnail_path;
+  return rel ? thumbnailUrl(rel) : null;
+}
 
+export const IDENTITY_AUTO_MATCH_THRESHOLD = 0.35;
 
 const API = "/api";
 
@@ -69,17 +151,15 @@ async function ok(r: Response): Promise<Response> {
   throw await refusal(r);
 }
 
-async function jsonOrThrow(r: Response) {
+async function jsonOrThrow(r: Response): Promise<unknown> {
   await ok(r);
   if (r.status === 204) return null;
   return r.json();
 }
 
 export const api = {
-  listCameras: () =>
-    request(`/cameras`).then(jsonOrThrow) as Promise<Camera[]>,
-  getCamera: (id: string) =>
-    request(`/cameras/${id}`).then(jsonOrThrow) as Promise<Camera>,
+  listCameras: () => request(`/cameras`).then(jsonOrThrow) as Promise<Camera[]>,
+  getCamera: (id: string) => request(`/cameras/${id}`).then(jsonOrThrow) as Promise<Camera>,
   createCamera: (body: CameraIn) =>
     request(`/cameras`, {
       method: "POST",
@@ -92,8 +172,7 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     }).then(jsonOrThrow) as Promise<Camera>,
-  getLiveOverlay: () =>
-    request(`/settings/live-overlay`).then(jsonOrThrow) as Promise<LiveOverlay>,
+  getLiveOverlay: () => request(`/settings/live-overlay`).then(jsonOrThrow) as Promise<LiveOverlay>,
   putLiveOverlay: (body: LiveOverlay) =>
     request(`/settings/live-overlay`, {
       method: "PUT",
@@ -101,11 +180,8 @@ export const api = {
       body: JSON.stringify(body),
     }).then(jsonOrThrow) as Promise<LiveOverlay>,
   getLiveStatus: () =>
-    request(`/live/status`).then(jsonOrThrow) as Promise<
-      Record<string, LiveStatus>
-    >,
-  getParkedVehicles: () =>
-    request(`/live/parked`).then(jsonOrThrow) as Promise<ParkedVehicle[]>,
+    request(`/live/status`).then(jsonOrThrow) as Promise<Partial<Record<string, LiveStatus>>>,
+  getParkedVehicles: () => request(`/live/parked`).then(jsonOrThrow) as Promise<ParkedVehicle[]>,
   getTrackingDefaults: () =>
     request(`/settings/tracking`).then(jsonOrThrow) as Promise<TrackingDefaults>,
   putTrackingDefaults: (body: TrackingDefaults) =>
@@ -120,19 +196,16 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ slug }),
     }).then(jsonOrThrow) as Promise<Camera>,
-  deleteCamera: (id: string) =>
-    request(`/cameras/${id}`, { method: "DELETE" }).then(jsonOrThrow),
+  deleteCamera: (id: string) => request(`/cameras/${id}`, { method: "DELETE" }).then(jsonOrThrow),
 
-  getPtz: (id: string) =>
-    request(`/cameras/${id}/ptz`).then(jsonOrThrow) as Promise<PtzState>,
+  getPtz: (id: string) => request(`/cameras/${id}/ptz`).then(jsonOrThrow) as Promise<PtzState>,
   ptzMove: (id: string, move: PtzMove) =>
     request(`/cameras/${id}/ptz/move`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ move }),
     }).then(jsonOrThrow),
-  ptzStop: (id: string) =>
-    request(`/cameras/${id}/ptz/stop`, { method: "POST" }).then(jsonOrThrow),
+  ptzStop: (id: string) => request(`/cameras/${id}/ptz/stop`, { method: "POST" }).then(jsonOrThrow),
   ptzGoto: (id: string, preset: number) =>
     request(`/cameras/${id}/ptz/goto`, {
       method: "POST",
@@ -183,7 +256,12 @@ export const api = {
       body: JSON.stringify({ ip, username, password }),
     }).then(jsonOrThrow) as Promise<ProbeResult>,
 
-  quickaddCamera: (body: { stream_url: string; substream_url?: string | null; ip?: string; name?: string }): Promise<Camera> =>
+  quickaddCamera: (body: {
+    stream_url: string;
+    substream_url?: string | null;
+    ip?: string;
+    name?: string;
+  }): Promise<Camera> =>
     request(`/cameras/quickadd`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -192,8 +270,7 @@ export const api = {
 
   // --- users (admin-only except self) ---
 
-  listUsers: (): Promise<BabaUser[]> =>
-    request(`/users`).then(jsonOrThrow) as Promise<BabaUser[]>,
+  listUsers: (): Promise<BabaUser[]> => request(`/users`).then(jsonOrThrow) as Promise<BabaUser[]>,
   getUser: (id: string): Promise<BabaUser> =>
     request(`/users/${id}`).then(jsonOrThrow) as Promise<BabaUser>,
 
@@ -211,8 +288,7 @@ export const api = {
       body: JSON.stringify(body),
     }).then(jsonOrThrow) as Promise<BabaUser>,
 
-  deleteUser: (id: string) =>
-    request(`/users/${id}`, { method: "DELETE" }).then(jsonOrThrow),
+  deleteUser: (id: string) => request(`/users/${id}`, { method: "DELETE" }).then(jsonOrThrow),
 
   resetUserPassword: (id: string, password: string) =>
     request(`/users/${id}/password`, {
@@ -224,7 +300,7 @@ export const api = {
   adminDisable2fa: (id: string): Promise<null> =>
     request(`/users/${id}/2fa/disable`, {
       method: "POST",
-    }).then(jsonOrThrow),
+    }).then(jsonOrThrow) as Promise<null>,
 
   getPreferences: (): Promise<UserPreferences> =>
     request(`/auth/preferences`).then(jsonOrThrow) as Promise<UserPreferences>,
@@ -251,9 +327,7 @@ export const api = {
       if (v !== undefined && v !== null && v !== "") qs.append(k, String(v));
     }
     const tail = qs.toString() ? `?${qs}` : "";
-    return request(`/tracks/suppressed${tail}`).then(
-      jsonOrThrow,
-    ) as Promise<SuppressedTrack[]>;
+    return request(`/tracks/suppressed${tail}`).then(jsonOrThrow) as Promise<SuppressedTrack[]>;
   },
 
   /** Merged recording coverage (runs, not 60 s segments) — the timeline's
@@ -279,7 +353,9 @@ export const api = {
   getIdentity: (globalId: string): Promise<IdentityDetail> =>
     request(`/identities/${globalId}`).then(jsonOrThrow) as Promise<IdentityDetail>,
   getIdentityPresence: (globalId: string, days = 7): Promise<PresenceEpisode[]> =>
-    request(`/identities/${globalId}/presence?days=${days}`).then(jsonOrThrow) as Promise<PresenceEpisode[]>,
+    request(`/identities/${globalId}/presence?days=${days}`).then(jsonOrThrow) as Promise<
+      PresenceEpisode[]
+    >,
 
   /** Similarity grouping of unnamed identities — arrays of global_ids the
    *  gallery renders as one stack with one "Ovo je…" action. Only multi-member
@@ -290,7 +366,9 @@ export const api = {
   /** Background purge of EVERY unnamed identity (202 + async — Cloudflare's
    *  ~100 s proxy limit forbids doing it inline). Labeled identities untouched. */
   deleteAllAnon: (): Promise<{ scheduled: number }> =>
-    request(`/identities/anon`, { method: "DELETE" }).then(jsonOrThrow) as Promise<{ scheduled: number }>,
+    request(`/identities/anon`, { method: "DELETE" }).then(jsonOrThrow) as Promise<{
+      scheduled: number;
+    }>,
 
   upsertIdentityLabel: (globalId: string, body: IdentityLabelIn): Promise<IdentityLabel> =>
     request(`/identities/${globalId}/label`, {
@@ -326,7 +404,8 @@ export const api = {
   },
 
   referencePhotosFromTracks: (
-    globalId: string, trackIds: string[],
+    globalId: string,
+    trackIds: string[],
   ): Promise<ReferencePhotoUploadResult> =>
     request(`/identities/${globalId}/reference-photos/from-tracks`, {
       method: "POST",
@@ -354,9 +433,7 @@ export const api = {
       body: JSON.stringify(body),
     }).then(jsonOrThrow) as Promise<ReferencePhotoUploadResult>,
 
-  setIdentityCoverPhoto: (
-    globalId: string, photoPath: string | null,
-  ): Promise<IdentityLabel> =>
+  setIdentityCoverPhoto: (globalId: string, photoPath: string | null): Promise<IdentityLabel> =>
     request(`/identities/${globalId}/cover-photo`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -364,8 +441,9 @@ export const api = {
     }).then(jsonOrThrow) as Promise<IdentityLabel>,
 
   listReferencePhotos: (globalId: string): Promise<IdentityReferencePhoto[]> =>
-    request(`/identities/${globalId}/reference-photos`)
-      .then(jsonOrThrow) as Promise<IdentityReferencePhoto[]>,
+    request(`/identities/${globalId}/reference-photos`).then(jsonOrThrow) as Promise<
+      IdentityReferencePhoto[]
+    >,
 
   /** Drop this identity's reference photos that carry no face — they buy no
    *  recognition (face is the only cross-session signal) but still inflate
@@ -461,7 +539,10 @@ export const api = {
       body: JSON.stringify({ into }),
     }).then(jsonOrThrow) as Promise<{ merged: number; into: string }>,
 
-  splitIdentity: (globalId: string, trackId: string): Promise<{ split_track_id: string; new_global_id: string }> =>
+  splitIdentity: (
+    globalId: string,
+    trackId: string,
+  ): Promise<{ split_track_id: string; new_global_id: string }> =>
     request(`/identities/${globalId}/split`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -524,7 +605,9 @@ export const api = {
   getFaceRecognitionSettings: (): Promise<FaceRecognitionSettings> =>
     request(`/face-recognition/settings`).then(jsonOrThrow) as Promise<FaceRecognitionSettings>,
 
-  saveFaceRecognitionSettings: (body: FaceRecognitionSettingsIn): Promise<FaceRecognitionSettings> =>
+  saveFaceRecognitionSettings: (
+    body: FaceRecognitionSettingsIn,
+  ): Promise<FaceRecognitionSettings> =>
     request(`/face-recognition/settings`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -537,9 +620,15 @@ export const api = {
     }).then(jsonOrThrow) as Promise<{ job_id: string }>,
 
   getFaceRecomputeStatus: (jobId: string): Promise<FaceRecomputeStatus> =>
-    request(`/face-recognition/recompute/${jobId}`).then(jsonOrThrow) as Promise<FaceRecomputeStatus>,
+    request(`/face-recognition/recompute/${jobId}`).then(
+      jsonOrThrow,
+    ) as Promise<FaceRecomputeStatus>,
 
-  suggestZones: (cameraId: string, locale: string, provider?: string): Promise<SuggestZonesResult> => {
+  suggestZones: (
+    cameraId: string,
+    locale: string,
+    provider?: string,
+  ): Promise<SuggestZonesResult> => {
     const qs = new URLSearchParams({ locale });
     if (provider) qs.set("provider", provider);
     return request(`/ai/suggest-zones/${cameraId}?${qs}`, {
@@ -637,18 +726,21 @@ export const api = {
     }).then(jsonOrThrow) as Promise<Tunable[]>,
 
   listCameraDetectionRules: (cameraId: string): Promise<CameraDetectionRule[]> =>
-    request(`/cameras/${cameraId}/detection-rules`)
-      .then(jsonOrThrow) as Promise<CameraDetectionRule[]>,
+    request(`/cameras/${cameraId}/detection-rules`).then(jsonOrThrow) as Promise<
+      CameraDetectionRule[]
+    >,
 
   /** What this camera ACTUALLY applies per class, resolved by the same code
    *  the detector runs. Never derive this client-side — the fallbacks are
    *  where the two answers drift. */
   listCameraDetectionRulesEffective: (cameraId: string): Promise<EffectiveDetectionRule[]> =>
-    request(`/cameras/${cameraId}/detection-rules/effective`)
-      .then(jsonOrThrow) as Promise<EffectiveDetectionRule[]>,
+    request(`/cameras/${cameraId}/detection-rules/effective`).then(jsonOrThrow) as Promise<
+      EffectiveDetectionRule[]
+    >,
 
   putCameraDetectionRule: (
-    cameraId: string, className: string,
+    cameraId: string,
+    className: string,
     body: {
       min_confidence?: number | null;
       enabled?: boolean | null;
@@ -672,11 +764,16 @@ export const api = {
   // --- 2FA TOTP ---
 
   totpStatus: (): Promise<{ enabled: boolean; enrolling: boolean }> =>
-    request(`/auth/2fa/status`).then(jsonOrThrow) as Promise<{ enabled: boolean; enrolling: boolean }>,
+    request(`/auth/2fa/status`).then(jsonOrThrow) as Promise<{
+      enabled: boolean;
+      enrolling: boolean;
+    }>,
 
   totpSetup: (): Promise<{ secret: string; otpauth_uri: string }> =>
-    request(`/auth/2fa/setup`, { method: "POST" })
-      .then(jsonOrThrow) as Promise<{ secret: string; otpauth_uri: string }>,
+    request(`/auth/2fa/setup`, { method: "POST" }).then(jsonOrThrow) as Promise<{
+      secret: string;
+      otpauth_uri: string;
+    }>,
 
   totpEnable: (code: string): Promise<{ codes: string[] }> =>
     request(`/auth/2fa/enable`, {
@@ -697,12 +794,11 @@ export const api = {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ password }),
-    }).then(jsonOrThrow),
+    }).then(jsonOrThrow) as Promise<null>,
 
   totpQrUrl: (): string => `${API}/auth/2fa/qr`,
 
-  getStats: (): Promise<Stats> =>
-    request(`/stats`).then(jsonOrThrow) as Promise<Stats>,
+  getStats: (): Promise<Stats> => request(`/stats`).then(jsonOrThrow) as Promise<Stats>,
 
   getStorageUsage: (): Promise<StorageUsage> =>
     request(`/storage/usage`).then(jsonOrThrow) as Promise<StorageUsage>,
@@ -742,7 +838,8 @@ export const api = {
     }).then(jsonOrThrow) as Promise<NotificationChannel>,
 
   patchNotificationChannel: (
-    id: string, body: Partial<NotificationChannelIn>,
+    id: string,
+    body: Partial<NotificationChannelIn>,
   ): Promise<NotificationChannel> =>
     request(`/notifications/channels/${id}`, {
       method: "PATCH",
@@ -753,7 +850,7 @@ export const api = {
   deleteNotificationChannel: (id: string): Promise<null> =>
     request(`/notifications/channels/${id}`, {
       method: "DELETE",
-    }).then(jsonOrThrow),
+    }).then(jsonOrThrow) as Promise<null>,
 
   testNotificationChannel: (id: string): Promise<NotificationTestResult> =>
     request(`/notifications/channels/${id}/test`, {
@@ -773,7 +870,8 @@ export const api = {
     }).then(jsonOrThrow) as Promise<NotificationRule>,
 
   patchNotificationRule: (
-    id: string, body: Partial<NotificationRuleIn>,
+    id: string,
+    body: Partial<NotificationRuleIn>,
   ): Promise<NotificationRule> =>
     request(`/notifications/rules/${id}`, {
       method: "PATCH",
@@ -784,7 +882,7 @@ export const api = {
   deleteNotificationRule: (id: string): Promise<null> =>
     request(`/notifications/rules/${id}`, {
       method: "DELETE",
-    }).then(jsonOrThrow),
+    }).then(jsonOrThrow) as Promise<null>,
 
   listNotificationDeliveries: (filter: DeliveriesFilter = {}): Promise<DeliveryRow[]> => {
     const qs = new URLSearchParams();
@@ -801,15 +899,19 @@ export const api = {
     opts: { days?: number; kind?: string; camera_id?: string } = {},
   ): Promise<EventsByHourOut> => {
     const qs = new URLSearchParams();
-    for (const [k, v] of Object.entries(opts)) {
-      if (v !== undefined && v !== null && v !== "") qs.append(k, String(v));
+    for (const [k, v] of Object.entries<string | number | undefined>(opts)) {
+      if (v !== undefined && v !== "") qs.append(k, String(v));
     }
     const tail = qs.toString() ? `?${qs}` : "";
-    return request(`/analytics/events_by_hour${tail}`).then(jsonOrThrow) as Promise<EventsByHourOut>;
+    return request(`/analytics/events_by_hour${tail}`).then(
+      jsonOrThrow,
+    ) as Promise<EventsByHourOut>;
   },
 
   getEventsByCamera: (days = 7): Promise<EventsByCameraOut> =>
-    request(`/analytics/events_by_camera?days=${days}`).then(jsonOrThrow) as Promise<EventsByCameraOut>,
+    request(`/analytics/events_by_camera?days=${days}`).then(
+      jsonOrThrow,
+    ) as Promise<EventsByCameraOut>,
 
   getEventsByKind: (days = 7): Promise<EventsByKindOut> =>
     request(`/analytics/events_by_kind?days=${days}`).then(jsonOrThrow) as Promise<EventsByKindOut>,
@@ -817,7 +919,9 @@ export const api = {
     request(`/analytics/parking?days=${days}`).then(jsonOrThrow) as Promise<ParkingEpisode[]>,
 
   getHeatmap: (
-    cameraId: string, days = 7, classGroup: HeatmapClassGroup = "all",
+    cameraId: string,
+    days = 7,
+    classGroup: HeatmapClassGroup = "all",
   ): Promise<HeatmapOut> => {
     const qs = new URLSearchParams({ days: String(days), class_group: classGroup });
     return request(`/analytics/heatmap/${cameraId}?${qs}`).then(jsonOrThrow) as Promise<HeatmapOut>;
@@ -849,8 +953,8 @@ export const api = {
     const fd = new FormData();
     fd.append("file", file);
     const qs = new URLSearchParams();
-    for (const [k, v] of Object.entries(opts)) {
-      if (v !== undefined && v !== null && v !== "") qs.append(k, String(v));
+    for (const [k, v] of Object.entries<string | number | undefined>(opts)) {
+      if (v !== undefined && v !== "") qs.append(k, String(v));
     }
     const tail = qs.toString() ? `?${qs}` : "";
     return request(`/search/visual${tail}`, {
@@ -861,9 +965,7 @@ export const api = {
 
   // --- scene-state regions (gate open/closed, …) ---
   listSceneRegions: (cameraId: string): Promise<SceneRegion[]> =>
-    request(`/cameras/${cameraId}/scene-regions`).then(
-      jsonOrThrow,
-    ) as Promise<SceneRegion[]>,
+    request(`/cameras/${cameraId}/scene-regions`).then(jsonOrThrow) as Promise<SceneRegion[]>,
 
   createSceneRegion: (cameraId: string, body: SceneRegionIn): Promise<SceneRegion> =>
     request(`/cameras/${cameraId}/scene-regions`, {
@@ -880,9 +982,7 @@ export const api = {
     }).then(jsonOrThrow) as Promise<SceneRegion>,
 
   deleteSceneRegion: (regionId: string) =>
-    request(`/scene-regions/${regionId}`, { method: "DELETE" }).then(
-      jsonOrThrow,
-    ),
+    request(`/scene-regions/${regionId}`, { method: "DELETE" }).then(jsonOrThrow),
 
   // `at` (ISO, UTC) takes the reference from the recording covering that
   // moment instead of the live frame; omit it to capture what the camera sees
@@ -899,21 +999,17 @@ export const api = {
     }).then(jsonOrThrow) as Promise<SceneCaptureResult>,
 
   evaluateSceneRegion: (regionId: string): Promise<SceneEvalResult> =>
-    request(`/scene-regions/${regionId}/evaluate`).then(
-      jsonOrThrow,
-    ) as Promise<SceneEvalResult>,
+    request(`/scene-regions/${regionId}/evaluate`).then(jsonOrThrow) as Promise<SceneEvalResult>,
 
   deleteScenePrototype: (prototypeId: string) =>
-    request(`/scene-prototypes/${prototypeId}`, { method: "DELETE" }).then(
-      jsonOrThrow,
-    ),
+    request(`/scene-prototypes/${prototypeId}`, { method: "DELETE" }).then(jsonOrThrow),
 
   // --- telemetry incidents --------------------------------------------------
 
   listIncidents: (includeClosed = true): Promise<TelemetryIncident[]> =>
-    request(`/telemetry/incidents?include_closed=${includeClosed}`).then(
-      jsonOrThrow,
-    ) as Promise<TelemetryIncident[]>,
+    request(`/telemetry/incidents?include_closed=${includeClosed}`).then(jsonOrThrow) as Promise<
+      TelemetryIncident[]
+    >,
 
   analyzeIncident: (id: string): Promise<IncidentAnalyzeResult> =>
     request(`/telemetry/incidents/${id}/analyze`, { method: "POST" }).then(

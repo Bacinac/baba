@@ -37,8 +37,15 @@ def _worker(tmp_path):
 
     worker = CameraRecorder(
         CameraSpec(id="0", slug="fault", stream_url="rtsp://unused"),
-        RecorderConfig(dsn="", media_path=tmp_path, segment_seconds=2, rtsp_timeout_us=1,
-                       poll_seconds=1, retention_check_seconds=1, go2rtc_rtsp_base="rtsp://unused"),
+        RecorderConfig(
+            dsn="",
+            media_path=tmp_path,
+            segment_seconds=2,
+            rtsp_timeout_us=1,
+            poll_seconds=1,
+            retention_check_seconds=1,
+            go2rtc_rtsp_base="rtsp://unused",
+        ),
         SimpleNamespace(execute=execute),
     )
     worker._session_started_at = now
@@ -56,7 +63,13 @@ def test_validation_failure_preserves_potentially_valid_media(tmp_path, monkeypa
         return probe
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
-    error = FileNotFoundError if failure == "missing" else TimeoutError if failure == "timeout" else RuntimeError
+    error = (
+        FileNotFoundError
+        if failure == "missing"
+        else TimeoutError
+        if failure == "timeout"
+        else RuntimeError
+    )
     with pytest.raises(error):
         asyncio.run(worker._discard_failed_tail(tmp_path))
     assert path.read_bytes() == b"possible-valid-data"

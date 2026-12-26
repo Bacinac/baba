@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./lib/kit/tokens.css";
+
 /* Under Tailwind's utilities, so a class on an element still has the last word
    over the kit's document defaults. */
 @import "./lib/kit/base.css" layer(base);
@@ -15,22 +16,24 @@
 :root {
   --fs-xs: 0.75rem;
   --fs-2xs: var(--fs-xs);
-  --bg:        oklch(98%   0.003 250);
-  --surface:   oklch(96%   0.004 250);
-  --surface-2: oklch(93%   0.005 250);
-  --border:    oklch(86%   0.006 250);
-  --text:      oklch(22%   0.01  250);
-  --muted:     oklch(45%   0.01  250);
-  --faint:     oklch(62%   0.008 250);
-  --accent:    #0e7490;
-  --on-accent: #ffffff;
-  --ok:        oklch(59.6% 0.145 163.225);
-  --warn:      oklch(66.6% 0.179 58.318);
-  --danger:    oklch(57.7% 0.245 27.325);
+  --bg: oklch(98% 0.003 250deg);
+  --surface: oklch(96% 0.004 250deg);
+  --surface-2: oklch(93% 0.005 250deg);
+  --border: oklch(86% 0.006 250deg);
+  --text: oklch(22% 0.01 250deg);
+  --muted: oklch(45% 0.01 250deg);
+  --faint: oklch(62% 0.008 250deg);
+  --accent: #0e7490;
+  --on-accent: #fff;
+  --ok: oklch(59.6% 0.145 163.225deg);
+  --warn: oklch(66.6% 0.179 58.318deg);
+  --danger: oklch(57.7% 0.245 27.325deg);
 }
 
-@media (min-width: 768px) and (pointer: fine) {
-  :root { --tap: 2rem; }
+@media (width >= 768px) and (pointer: fine) {
+  :root {
+    --tap: 2rem;
+  }
 }
 
 button {
@@ -39,18 +42,18 @@ button {
 }
 
 .dark {
-  --bg:        oklch(16%   0.012 250);
-  --surface:   oklch(20%   0.012 250);
-  --surface-2: oklch(25%   0.012 250);
-  --border:    oklch(33%   0.012 250);
-  --text:      oklch(96%   0.005 250);
-  --muted:     oklch(72%   0.008 250);
-  --faint:     oklch(58%   0.008 250);
-  --accent:    #02d8fc;
+  --bg: oklch(16% 0.012 250deg);
+  --surface: oklch(20% 0.012 250deg);
+  --surface-2: oklch(25% 0.012 250deg);
+  --border: oklch(33% 0.012 250deg);
+  --text: oklch(96% 0.005 250deg);
+  --muted: oklch(72% 0.008 250deg);
+  --faint: oklch(58% 0.008 250deg);
+  --accent: #02d8fc;
   --on-accent: #06121a;
-  --ok:        oklch(76.5% 0.177 163.223);
-  --warn:      oklch(82.8% 0.189 84.429);
-  --danger:    oklch(70.4% 0.191 22.216);
+  --ok: oklch(76.5% 0.177 163.223deg);
+  --warn: oklch(82.8% 0.189 84.429deg);
+  --danger: oklch(70.4% 0.191 22.216deg);
 }
 
 /* Tailwind's type scale is the kit's seven steps, under the kit's names; its
@@ -76,15 +79,18 @@ button {
 
 /* The same palette as utilities: bg-baba-bg, text-baba-text-muted, … */
 @theme inline {
-  --color-baba-bg:         var(--bg);
-  --color-baba-panel:      var(--surface);
-  --color-baba-panel-2:    var(--surface-2);
-  --color-baba-border:     var(--border);
-  --color-baba-text:       var(--text);
+  --color-baba-bg: var(--bg);
+  --color-baba-panel: var(--surface);
+  --color-baba-panel-2: var(--surface-2);
+  --color-baba-border: var(--border);
+  --color-baba-text: var(--text);
   --color-baba-text-muted: var(--muted);
   --color-baba-text-faint: var(--faint);
-  --color-baba-accent:     var(--accent);
-  --color-baba-on-accent:  var(--on-accent);
+  --color-baba-accent: var(--accent);
+  --color-baba-on-accent: var(--on-accent);
 }
 
-html, body { height: 100%; }
+html,
+body {
+  height: 100%;
+}

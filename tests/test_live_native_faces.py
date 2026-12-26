@@ -46,7 +46,7 @@ def _ring_ref(n: int) -> np.ndarray:
 
 def test_the_frame_the_ring_saw_is_found_where_it_lies(segment):
     start = datetime(2026, 12, 10, 8, 46, tzinfo=UTC)
-    seen = 5 * FPS                       # the frame the ring showed
+    seen = 5 * FPS  # the frame the ring showed
     claimed = start + timedelta(seconds=6.6)  # where its timestamp says it is
     win = nf.read_window(segment, start, claimed, BOX, W, _ring_ref(seen), nf._WINDOW_COLD)
     assert isinstance(win, nf.Window)
@@ -57,8 +57,9 @@ def test_the_frame_the_ring_saw_is_found_where_it_lies(segment):
 def test_a_window_the_open_segment_has_not_reached_says_not_yet(segment):
     start = datetime(2026, 12, 10, 8, 46, tzinfo=UTC)
     claimed = start + timedelta(seconds=8.0)
-    got = nf.read_window(segment, start, claimed, BOX, W, _ring_ref(0), (-0.2, 0.5),
-                         open_segment=True)
+    got = nf.read_window(
+        segment, start, claimed, BOX, W, _ring_ref(0), (-0.2, 0.5), open_segment=True
+    )
     assert got == nf._NOT_YET
 
 
@@ -81,37 +82,55 @@ class FakePool:
 
 
 def _live(stats=None):
-    return nf.LiveNativeFaces(FakePool(), nf.Path("/media"), object(), "topofr",
-                              nf.Path("/nonexistent"), lock=asyncio.Lock(),
-                              lag=nf.RecordingLag(), stats=stats)
+    return nf.LiveNativeFaces(
+        FakePool(),
+        nf.Path("/media"),
+        object(),
+        "topofr",
+        nf.Path("/nonexistent"),
+        lock=asyncio.Lock(),
+        lag=nf.RecordingLag(),
+        stats=stats,
+    )
 
 
 def _sample(tid=7, sid="s1", px=38.0):
-    return nf.LiveSample(slug="patio", camera_id="cam", local_track_id=tid, sample_id=sid,
-                         captured_at=datetime.now(UTC), bbox=BOX, ring_edge=1280,
-                         ref=np.zeros((4, 4), np.float32), ring_px=px)
+    return nf.LiveSample(
+        slug="patio",
+        camera_id="cam",
+        local_track_id=tid,
+        sample_id=sid,
+        captured_at=datetime.now(UTC),
+        bbox=BOX,
+        ring_edge=1280,
+        ref=np.zeros((4, 4), np.float32),
+        ring_px=px,
+    )
 
 
 def test_a_track_waits_for_one_read_at_a_time():
     async def main():
         live = _live()
         assert live.offer(_sample())
-        assert not live.offer(_sample(sid="s2"))     # one already waits
+        assert not live.offer(_sample(sid="s2"))  # one already waits
         live._tracks[("patio", 7)].waiting = False
-        assert not live.offer(_sample(sid="s3"))     # read a moment ago
+        assert not live.offer(_sample(sid="s3"))  # read a moment ago
         live._tracks[("patio", 7)].last_offer -= nf._LIVE_MIN_GAP_S
         assert live.offer(_sample(sid="s4"))
+
     asyncio.run(main())
 
 
 def test_a_full_queue_drops_and_counts_it():
-    stats = SimpleNamespace(seen=[], incr=lambda name: stats.seen.append(name))
+    seen: list[str] = []
+    stats = SimpleNamespace(seen=seen, incr=seen.append)
 
     async def main():
         live = _live(stats)
         for tid in range(nf._LIVE_QUEUE):
             assert live.offer(_sample(tid=tid))
         assert not live.offer(_sample(tid=99))
+
     asyncio.run(main())
     assert stats.seen == ["native_live_dropped"]
 
@@ -119,11 +138,13 @@ def test_a_full_queue_drops_and_counts_it():
 def test_a_track_with_enough_faces_is_not_read_again():
     async def main():
         live = _live()
-        face = nf.NativeFace(np.ones(4, np.float32), np.zeros((112, 112, 3), np.uint8),
-                             96.0, 0.8, 0.1, True)
+        face = nf.NativeFace(
+            np.ones(4, np.float32), np.zeros((112, 112, 3), np.uint8), 96.0, 0.8, 0.1, True
+        )
 
         async def read(_sample):
             return face
+
         live._read = read
         for n in range(nf._LIVE_FACES_PER_TRACK):
             s = _sample(sid=f"s{n}")
@@ -132,20 +153,24 @@ def test_a_track_with_enough_faces_is_not_read_again():
             live._tracks[("patio", 7)].last_offer -= nf._LIVE_MIN_GAP_S
         assert len(live._pool.executed) == nf._LIVE_FACES_PER_TRACK
         assert not live.offer(_sample(sid="late"))
+
     asyncio.run(main())
 
 
 def test_a_face_no_bigger_than_the_ring_is_not_filed():
     async def main():
         live = _live()
-        small = nf.NativeFace(np.ones(4, np.float32), np.zeros((112, 112, 3), np.uint8),
-                              30.0, 0.8, 0.1, True)
+        small = nf.NativeFace(
+            np.ones(4, np.float32), np.zeros((112, 112, 3), np.uint8), 30.0, 0.8, 0.1, True
+        )
 
         async def read(_sample):
             return small
+
         live._read = read
         assert live.offer(_sample(px=38.0))
         await live._handle(await live._queue.get())
         assert live._pool.executed == []
         assert live._tracks[("patio", 7)].waiting is False
+
     asyncio.run(main())

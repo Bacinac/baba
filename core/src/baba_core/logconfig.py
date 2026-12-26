@@ -47,12 +47,12 @@ def _resolve_level(service: str) -> int:
     `BABA_LOG_LEVEL`; both default to INFO."""
     svc_key = "BABA_LOG_LEVEL_" + service.upper().replace("-", "_")
     raw = os.environ.get(svc_key) or os.environ.get("BABA_LOG_LEVEL") or "INFO"
-    level = logging.getLevelName(raw.strip().upper())
-    if not isinstance(level, int):
-        # getLevelName returns a "Level <n>" string for unknown names.
+    level = logging.getLevelNamesMapping().get(raw.strip().upper())
+    if level is None:
         logging.getLogger("baba").warning(
             "Unknown log level %r (BABA_LOG_LEVEL[_%s]) — using INFO",
-            raw, service.upper(),
+            raw,
+            service.upper(),
         )
         return logging.INFO
     return level

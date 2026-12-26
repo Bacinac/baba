@@ -97,9 +97,7 @@ def classify(
     if rules.max_box_pct > 0 and small_side_pct > rules.max_box_pct:
         return "oversize", False
     floor = (
-        rules.min_confidence
-        if maintain_conf is None
-        else min(maintain_conf, rules.min_confidence)
+        rules.min_confidence if maintain_conf is None else min(maintain_conf, rules.min_confidence)
     )
     if confidence < floor:
         return "conf", False

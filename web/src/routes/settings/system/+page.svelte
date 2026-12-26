@@ -90,12 +90,12 @@
   }
 
   onMount(() => {
-    loadInfo();
-    loadMetrics();
-    loadHealth();
-    loadSite();
-    const id = setInterval(loadMetrics, 5000);
-    const hid = setInterval(loadHealth, 30000);
+    void loadInfo();
+    void loadMetrics();
+    void loadHealth();
+    void loadSite();
+    const id = setInterval(() => void loadMetrics(), 5000);
+    const hid = setInterval(() => void loadHealth(), 30000);
     return () => {
       clearInterval(id);
       clearInterval(hid);
@@ -241,7 +241,6 @@
 </script>
 
 <div class="space-y-6">
-
   <!-- Cameras without a picture, the host's watchdog and DR backup (GET
        /system/health). Never green by default: no report reads as "not
        installed" / "no backup yet". -->
@@ -284,10 +283,12 @@
           {:else if wd.state === "off"}
             <span class="text-amber-400">⚠ {t("system_health_watchdog_off")}</span>
           {:else if wd.state === "stale"}
-            <span class="text-red-400">⚠ {t("system_health_watchdog_stale", { at: dt.short(wd.at) })}</span>
+            <span class="text-red-400">
+              ⚠ {t("system_health_watchdog_stale", { at: dt.short(wd.at) })}
+            </span>
           {:else}
             <ul class="space-y-1">
-              {#each wd.containers ?? [] as c (c.name)}
+              {#each wd.containers as c (c.name)}
                 <li class={c.gave_up ? "text-red-400" : "text-amber-400"}>
                   <span class="font-medium">{c.name}</span>
                   · {t("system_health_restarts", {
@@ -302,7 +303,7 @@
           {/if}
         </dd>
 
-        {#if health.lamps && health.lamps.state !== "none"}
+        {#if health.lamps.state !== "none"}
           <dt class="text-baba-text-muted">{t("system_health_lamps")}</dt>
           <dd>
             {#if health.lamps.state === "night"}
@@ -318,8 +319,13 @@
           {#if bk.state === "ok"}
             <div>
               <span class="text-emerald-400">●</span>
-              {t("system_health_backup_ok", { at: dt.short(bk.last_ok_at), size: formatBytes(bk.last_ok_bytes ?? 0) })}
-              {#if bk.next_at}<span class="text-baba-text-faint">· {t("system_health_backup_next", { at: dt.short(bk.next_at) })}</span>{/if}
+              {t("system_health_backup_ok", {
+                at: dt.short(bk.last_ok_at),
+                size: formatBytes(bk.last_ok_bytes ?? 0),
+              })}
+              {#if bk.next_at}<span class="text-baba-text-faint">
+                  · {t("system_health_backup_next", { at: dt.short(bk.next_at) })}
+                </span>{/if}
             </div>
           {:else if bk.state === "none"}
             <div class="text-amber-400">⚠ {t("system_health_backup_none")}</div>
@@ -352,7 +358,11 @@
       <label class="block">
         <span class="block text-s text-baba-text-muted">{t("system_site_lat")}</span>
         <input
-          type="number" min="-90" max="90" step="any" required
+          type="number"
+          min="-90"
+          max="90"
+          step="any"
+          required
           bind:value={site.lat}
           disabled={!isAdmin || siteBusy}
           class="w-40 rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
@@ -361,13 +371,19 @@
       <label class="block">
         <span class="block text-s text-baba-text-muted">{t("system_site_lon")}</span>
         <input
-          type="number" min="-180" max="180" step="any" required
+          type="number"
+          min="-180"
+          max="180"
+          step="any"
+          required
           bind:value={site.lon}
           disabled={!isAdmin || siteBusy}
           class="w-40 rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
         />
       </label>
-      <Button tone="primary" type="submit" disabled={!isAdmin || siteBusy}>{t("system_site_save")}</Button>
+      <Button tone="primary" type="submit" disabled={!isAdmin || siteBusy}>
+        {t("system_site_save")}
+      </Button>
       {#if siteError}<span class="text-s text-red-400">{siteError}</span>{/if}
     </form>
   </section>
@@ -398,25 +414,37 @@
             {#if pk}
               <div class="mt-2 flex items-end justify-between gap-2">
                 <div class="text-2xl font-semibold tabular-nums">
-                  {formatMetric(svc.rates[pk])}<span class="ml-1 text-s font-normal text-baba-text-muted">{pk}/s</span>
+                  {formatMetric(svc.rates[pk])}<span
+                    class="ml-1 text-s font-normal text-baba-text-muted"
+                  >
+                    {pk}/s
+                  </span>
                 </div>
                 <svg viewBox="0 0 100 24" preserveAspectRatio="none" class="h-8 w-24 text-sky-400">
-                  <path d={sparkline(svc, pk)} fill="none" stroke="currentColor" stroke-width="1.5" />
+                  <path
+                    d={sparkline(svc, pk)}
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                  />
                 </svg>
               </div>
             {/if}
 
             <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-s text-baba-text-muted">
-              {#each Object.entries(svc.rates) as [k, v]}
+              {#each Object.entries(svc.rates) as [k, v] (k)}
                 {#if k !== pk}
                   <span><span class="text-baba-text-faint">{k}</span> {formatMetric(v)}/s</span>
                 {/if}
               {/each}
-              {#each Object.entries(svc.gauges) as [k, v]}
+              {#each Object.entries(svc.gauges) as [k, v] (k)}
                 <span><span class="text-baba-text-faint">{k}</span> {formatMetric(v)}</span>
               {/each}
-              {#each Object.entries(svc.timings) as [k, t]}
-                <span><span class="text-baba-text-faint">{k}</span> {formatMetric(t.p50)}/{formatMetric(t.p95)}ms</span>
+              {#each Object.entries(svc.timings) as [k, t] (k)}
+                <span>
+                  <span class="text-baba-text-faint">{k}</span>
+                  {formatMetric(t.p50)}/{formatMetric(t.p95)}ms
+                </span>
               {/each}
             </div>
 
@@ -424,9 +452,11 @@
                  these are the cumulative counts since the service started, which
                  the page previously dropped entirely. -->
             {#if Object.keys(svc.counters).length}
-              <div class="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-baba-text-faint">
+              <div
+                class="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-baba-text-faint"
+              >
                 <span title={t("system_lifetime_totals")}>Σ</span>
-                {#each Object.entries(svc.counters) as [k, v]}
+                {#each Object.entries(svc.counters) as [k, v] (k)}
                   <span>{k} {formatNumber(v, { maximumFractionDigits: 1 })}</span>
                 {/each}
               </div>
@@ -436,10 +466,10 @@
               <div class="mt-2 truncate text-s text-red-400" title={svc.last_error}>
                 ⚠ {svc.last_error}
                 {#if svc.last_error_age_s}
-                  <span class="text-baba-text-faint"
-                    >· {t("system_last_error_ago")}
-                    {formatUptime(svc.last_error_age_s)}</span
-                  >
+                  <span class="text-baba-text-faint">
+                    · {t("system_last_error_ago")}
+                    {formatUptime(svc.last_error_age_s)}
+                  </span>
                 {/if}
               </div>
             {/if}
@@ -470,7 +500,10 @@
               </span>
             </div>
             <div class="h-2 w-full overflow-hidden rounded bg-baba-panel-2">
-              <div class="h-full {pctColor(hw.cpuPct)}" style="width: {Math.min(100, hw.cpuPct ?? 0)}%"></div>
+              <div
+                class="h-full {pctColor(hw.cpuPct)}"
+                style="width: {Math.min(100, hw.cpuPct ?? 0)}%"
+              ></div>
             </div>
             <div class="flex justify-between text-s tabular-nums text-baba-text-muted">
               <span>{hw.cpuPct === null ? "—" : formatMetric(hw.cpuPct) + "%"}</span>
@@ -487,10 +520,15 @@
           <div class="space-y-1.5">
             <div class="flex items-baseline justify-between">
               <span class="text-m font-medium">{t("hw_ram")}</span>
-              <span class="text-s text-baba-text-muted">{gb(hw.ramUsed)} / {gb(hw.ramTotal)} GB</span>
+              <span class="text-s text-baba-text-muted">
+                {gb(hw.ramUsed)} / {gb(hw.ramTotal)} GB
+              </span>
             </div>
             <div class="h-2 w-full overflow-hidden rounded bg-baba-panel-2">
-              <div class="h-full {pctColor(hw.ramPct)}" style="width: {Math.min(100, hw.ramPct ?? 0)}%"></div>
+              <div
+                class="h-full {pctColor(hw.ramPct)}"
+                style="width: {Math.min(100, hw.ramPct ?? 0)}%"
+              ></div>
             </div>
             <div class="text-s tabular-nums text-baba-text-muted">
               {hw.ramPct === null ? "—" : formatMetric(hw.ramPct) + "%"}
@@ -503,20 +541,25 @@
           <div class="space-y-2 rounded-md border border-baba-border bg-baba-panel-2/40 p-3">
             <div class="flex items-baseline justify-between">
               <span class="text-m font-medium">
-                {t("hw_gpu")}{#if info?.gpu_device} · {info.gpu_device}{:else if info?.variant} · {info.variant === "intel"
+                {t("hw_gpu")}{#if info?.gpu_device}
+                  · {info.gpu_device}{:else if info?.variant}
+                  · {info.variant === "intel"
                     ? "Intel"
                     : info.variant === "nvidia"
                       ? "NVIDIA"
                       : info.variant}{/if}
               </span>
               <span class="text-s tabular-nums text-baba-text-muted">
-                {#if hw.gpuFreq !== null}{formatMetric(hw.gpuFreq)}{#if hw.gpuFreqReq !== null}/{formatMetric(
+                {#if hw.gpuFreq !== null}{formatMetric(
+                    hw.gpuFreq,
+                  )}{#if hw.gpuFreqReq !== null}/{formatMetric(
                       hw.gpuFreqReq,
-                    )}{:else if hw.gpuFreqMax !== null}/{formatMetric(
-                      hw.gpuFreqMax,
-                    )}{/if} MHz{/if}{#if hw.gpuTemp !== null} · {formatMetric(hw.gpuTemp)}°C{/if}{#if hw.gpuPower !== null} · {formatMetric(hw.gpuPower)}{#if hw.gpuPowerLimit !== null}/{formatMetric(
+                    )}{:else if hw.gpuFreqMax !== null}/{formatMetric(hw.gpuFreqMax)}{/if} MHz{/if}{#if hw.gpuTemp !== null}
+                  · {formatMetric(hw.gpuTemp)}°C{/if}{#if hw.gpuPower !== null}
+                  · {formatMetric(hw.gpuPower)}{#if hw.gpuPowerLimit !== null}/{formatMetric(
                       hw.gpuPowerLimit,
-                    )}{/if} W{/if}{#if hw.gpuMemPct !== null} · {t("hw_vram")} {gb(hw.gpuMemUsed)} / {gb(hw.gpuMemTotal)} GB{/if}
+                    )}{/if} W{/if}{#if hw.gpuMemPct !== null}
+                  · {t("hw_vram")} {gb(hw.gpuMemUsed)} / {gb(hw.gpuMemTotal)} GB{/if}
               </span>
             </div>
 
@@ -526,7 +569,10 @@
                 <div class="flex items-center gap-2">
                   <span class="w-28 shrink-0 truncate text-s text-baba-text-muted">{e.label}</span>
                   <div class="h-2 flex-1 overflow-hidden rounded bg-baba-panel-2">
-                    <div class="h-full {pctColor(e.pct)}" style="width: {Math.min(100, e.pct)}%"></div>
+                    <div
+                      class="h-full {pctColor(e.pct)}"
+                      style="width: {Math.min(100, e.pct)}%"
+                    ></div>
                   </div>
                   <span class="w-12 shrink-0 text-right text-s tabular-nums text-baba-text-muted">
                     {formatMetric(e.pct)}%
@@ -537,9 +583,14 @@
               <!-- VRAM (when the tool reports it, e.g. nvidia-smi) -->
               {#if hw.gpuMemPct !== null}
                 <div class="flex items-center gap-2">
-                  <span class="w-28 shrink-0 truncate text-s text-baba-text-muted">{t("hw_vram")}</span>
+                  <span class="w-28 shrink-0 truncate text-s text-baba-text-muted">
+                    {t("hw_vram")}
+                  </span>
                   <div class="h-2 flex-1 overflow-hidden rounded bg-baba-panel-2">
-                    <div class="h-full {pctColor(hw.gpuMemPct)}" style="width: {Math.min(100, hw.gpuMemPct)}%"></div>
+                    <div
+                      class="h-full {pctColor(hw.gpuMemPct)}"
+                      style="width: {Math.min(100, hw.gpuMemPct)}%"
+                    ></div>
                   </div>
                   <span class="w-12 shrink-0 text-right text-s tabular-nums text-baba-text-muted">
                     {formatMetric(hw.gpuMemPct)}%
@@ -553,20 +604,31 @@
                  Guarded as a whole so a card that reports none of it doesn't
                  render an empty bordered strip. VRAM GB is on the header line. -->
             {#if hw.gpuRc6 !== null || hw.gpuBwR !== null || hw.gpuBwW !== null || hw.gpuFan !== null || hw.gpuMemIo !== null || hw.gpuClockMem !== null || hw.gpuPcieGen !== null || hw.gpuThrottleThermal || hw.gpuThrottlePower}
-              <div class="flex flex-wrap gap-x-4 gap-y-1 border-t border-baba-border pt-2 text-s tabular-nums text-baba-text-faint">
+              <div
+                class="flex flex-wrap gap-x-4 gap-y-1 border-t border-baba-border pt-2 text-s tabular-nums text-baba-text-faint"
+              >
                 {#if hw.gpuRc6 !== null}<span>{t("hw_idle")} {formatMetric(hw.gpuRc6)}%</span>{/if}
                 {#if hw.gpuBwR !== null || hw.gpuBwW !== null}
                   <span>
                     {t("hw_membw")}
-                    {hw.gpuBwR === null ? "—" : formatMetric(hw.gpuBwR)} / {hw.gpuBwW === null ? "—" : formatMetric(hw.gpuBwW)} MiB/s
+                    {hw.gpuBwR === null ? "—" : formatMetric(hw.gpuBwR)} / {hw.gpuBwW === null
+                      ? "—"
+                      : formatMetric(hw.gpuBwW)} MiB/s
                   </span>
                 {/if}
                 {#if hw.gpuFan !== null}<span>{t("hw_fan")} {formatMetric(hw.gpuFan)}%</span>{/if}
-                {#if hw.gpuMemIo !== null}<span>{t("hw_mem_io")} {formatMetric(hw.gpuMemIo)}%</span>{/if}
-                {#if hw.gpuClockMem !== null}<span>{t("hw_mem_clock")} {formatMetric(hw.gpuClockMem)} MHz</span>{/if}
+                {#if hw.gpuMemIo !== null}<span>
+                    {t("hw_mem_io")}
+                    {formatMetric(hw.gpuMemIo)}%
+                  </span>{/if}
+                {#if hw.gpuClockMem !== null}<span>
+                    {t("hw_mem_clock")}
+                    {formatMetric(hw.gpuClockMem)} MHz
+                  </span>{/if}
                 {#if hw.gpuPcieGen !== null}
                   <span>
-                    PCIe {formatMetric(hw.gpuPcieGen)}.0{#if hw.gpuPcieWidth !== null} ×{formatMetric(hw.gpuPcieWidth)}{/if}
+                    PCIe {formatMetric(hw.gpuPcieGen)}.0{#if hw.gpuPcieWidth !== null}
+                      ×{formatMetric(hw.gpuPcieWidth)}{/if}
                   </span>
                 {/if}
                 <!-- Only when actually throttling: a permanent "not throttling"
@@ -626,9 +688,9 @@
           <dt class="text-baba-text-muted">{t("system_field_detector_latency")}</dt>
           <dd>
             {#if detectorLatency}
-              <span class="font-mono tabular-nums"
-                >{formatMetric(detectorLatency.p50)} / {formatMetric(detectorLatency.p95)} ms</span
-              >
+              <span class="font-mono tabular-nums">
+                {formatMetric(detectorLatency.p50)} / {formatMetric(detectorLatency.p95)} ms
+              </span>
               <span class="ml-1 text-s text-baba-text-faint">p50 / p95</span>
             {:else}
               <span class="text-baba-text-faint">—</span>
@@ -639,9 +701,9 @@
           <dt class="text-baba-text-muted">{t("system_field_embedder_latency")}</dt>
           <dd>
             {#if embedderLatency}
-              <span class="font-mono tabular-nums"
-                >{formatMetric(embedderLatency.p50)} / {formatMetric(embedderLatency.p95)} ms</span
-              >
+              <span class="font-mono tabular-nums">
+                {formatMetric(embedderLatency.p50)} / {formatMetric(embedderLatency.p95)} ms
+              </span>
               <span class="ml-1 text-s text-baba-text-faint">p50 / p95</span>
             {:else}
               <span class="text-baba-text-faint">—</span>
@@ -706,13 +768,19 @@
         </header>
         <dl class="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 px-4 py-3 text-m">
           <dt class="text-baba-text-muted">{t("dashboard_metric_cameras")}</dt>
-          <dd>{stats.cameras_total} ({stats.cameras_enabled} {t("dashboard_metric_cameras_enabled")})</dd>
+          <dd>
+            {stats.cameras_total} ({stats.cameras_enabled}
+            {t("dashboard_metric_cameras_enabled")})
+          </dd>
           <dt class="text-baba-text-muted">{t("dashboard_metric_events_total")}</dt>
           <dd>{formatNumber(stats.events_total, { maximumFractionDigits: 1 })}</dd>
           <dt class="text-baba-text-muted">tracks</dt>
           <dd>{formatNumber(stats.tracks_total, { maximumFractionDigits: 1 })}</dd>
           <dt class="text-baba-text-muted">{t("dashboard_metric_identities")}</dt>
-          <dd>{stats.identities_total} ({stats.identities_labeled} {t("dashboard_metric_identities_labeled")})</dd>
+          <dd>
+            {stats.identities_total} ({stats.identities_labeled}
+            {t("dashboard_metric_identities_labeled")})
+          </dd>
           <dt class="text-baba-text-muted">{t("dashboard_metric_storage_segments")}</dt>
           <dd>{formatNumber(stats.recordings_total, { maximumFractionDigits: 1 })}</dd>
         </dl>

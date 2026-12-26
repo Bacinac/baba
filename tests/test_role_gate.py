@@ -53,9 +53,17 @@ SELF_SERVICE = {
     ("POST", "/auth/2fa/disable"),
 }
 ADMIN_WRITES = (
-    cameras_router, discovery_router, probe_router, detection_rules_router,
-    tunables_router, ai_router, ai_settings_router(settings_of), telemetry_router,
-    notifications_router, rules_router, site_router,
+    cameras_router,
+    discovery_router,
+    probe_router,
+    detection_rules_router,
+    tunables_router,
+    ai_router,
+    ai_settings_router(settings_of),
+    telemetry_router,
+    notifications_router,
+    rules_router,
+    site_router,
 )
 ADMIN_ONLY = (users_router, audit_router, camera_ptz_router)
 # Admin-only one route at a time, inside routers an operator otherwise writes
@@ -69,8 +77,12 @@ READS = {"GET"}
 
 
 def _routes(spec: dict) -> set[tuple[str, str]]:
-    return {(m.upper(), p) for p, ops in spec.items() for m in ops
-            if m in ("get", "post", "put", "patch", "delete")}
+    return {
+        (m.upper(), p)
+        for p, ops in spec.items()
+        for m in ops
+        if m in ("get", "post", "put", "patch", "delete")
+    }
 
 
 def _router_routes(router) -> set[tuple[str, str]]:
@@ -137,7 +149,9 @@ def test_a_viewer_changes_nothing_but_its_own_account(app, client, routes):
 def test_a_viewer_reads_everything_but_users_and_audit(app, client, routes):
     _as(app, "viewer")
     admin_only = set().union(*(_router_routes(r) for r in ADMIN_ONLY))
-    reads = {(m, p) for m, p in routes if m in READS} - PUBLIC - admin_only - _router_routes(sse_router)
+    reads = (
+        {(m, p) for m, p in routes if m in READS} - PUBLIC - admin_only - _router_routes(sse_router)
+    )
     refused = [(m, p) for m, p in sorted(reads) if _status(client, m, p) in (401, 403)]
     assert refused == []
 
@@ -181,14 +195,26 @@ def test_a_peer_key_reads_and_writes_only_the_floodlight(client, routes, monkeyp
 
 
 CAMERA = {
-    "id": UUID(int=1), "slug": "gate", "name": "Kapija",
+    "id": UUID(int=1),
+    "slug": "gate",
+    "name": "Kapija",
     "stream_url": "rtsp://admin:s3cret@192.0.2.12:554/h264Preview_01_main",
     "substream_url": "http://192.0.2.12/flv?port=1935&app=bcs&user=admin&password=s3cret",
-    "analysis_stream": "main", "enabled": True, "target_fps": 4, "idle_fps": None,
-    "stillness_ratio": None, "park_seconds": None, "lost_seconds": None,
-    "reid_lost_seconds": None, "maintain_conf": 0.3, "light_condition": "normal",
-    "downscale_max_edge": 0, "recording_enabled": True, "color": "#f59e0b",
-    "created_at": "2026-09-24T12:00:00Z", "updated_at": "2026-09-24T12:00:00Z",
+    "analysis_stream": "main",
+    "enabled": True,
+    "target_fps": 4,
+    "idle_fps": None,
+    "stillness_ratio": None,
+    "park_seconds": None,
+    "lost_seconds": None,
+    "reid_lost_seconds": None,
+    "maintain_conf": 0.3,
+    "light_condition": "normal",
+    "downscale_max_edge": 0,
+    "recording_enabled": True,
+    "color": "#f59e0b",
+    "created_at": "2026-09-24T12:00:00Z",
+    "updated_at": "2026-09-24T12:00:00Z",
 }
 
 

@@ -45,9 +45,12 @@ def test_a_global_rule_has_no_ceiling_until_one_is_set(pg):
             "INSERT INTO detector_global_rules (class_name, min_confidence, enabled) "
             "VALUES ('person', 0.3, true) ON CONFLICT (class_name) DO NOTHING"
         )
-        assert await conn.fetchval(
-            "SELECT max_box_pct FROM detector_global_rules WHERE class_name = 'person'"
-        ) == 0.0
+        assert (
+            await conn.fetchval(
+                "SELECT max_box_pct FROM detector_global_rules WHERE class_name = 'person'"
+            )
+            == 0.0
+        )
 
     _run(pg, body)
 

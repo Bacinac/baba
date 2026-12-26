@@ -17,7 +17,7 @@
 -- panel.
 
 ALTER TABLE track_embedding_samples
-    ADD COLUMN IF NOT EXISTS crop_path text;
+ADD COLUMN IF NOT EXISTS crop_path text;
 
 ALTER TABLE tracks
-    ADD COLUMN IF NOT EXISTS crop_path text;
+ADD COLUMN IF NOT EXISTS crop_path text;

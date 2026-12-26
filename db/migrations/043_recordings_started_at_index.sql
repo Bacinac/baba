@@ -10,4 +10,4 @@
 -- 8 cams, 7-day retention). A plain (started_at) index makes both index scans.
 
 CREATE INDEX IF NOT EXISTS recordings_started_at_idx
-    ON recordings (started_at);
+ON recordings (started_at);

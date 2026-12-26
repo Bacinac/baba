@@ -13,7 +13,7 @@
 -- can be added to the registry without a migration.
 
 ALTER TABLE face_recognition_settings
-    ADD COLUMN IF NOT EXISTS detector_key text NOT NULL DEFAULT 'yunet';
+ADD COLUMN IF NOT EXISTS detector_key text NOT NULL DEFAULT 'yunet';
 
 -- Reuse the existing face_recognition_changed NOTIFY trigger — the
 -- trigger fires on ANY UPDATE of the singleton, so worker services

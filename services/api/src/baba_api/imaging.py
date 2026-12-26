@@ -32,5 +32,5 @@ def decode_rgb_capped(buf: bytes) -> np.ndarray | None:
         if w * h > MAX_DECODE_PIXELS:
             return None
         return np.array(img.convert("RGB"))  # HWC uint8 RGB
-    except (OSError, ValueError, Image.DecompressionBombError):
+    except OSError, ValueError, Image.DecompressionBombError:
         return None

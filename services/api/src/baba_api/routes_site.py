@@ -32,9 +32,7 @@ async def get_site(request: Request) -> Site | None:
 
 
 @site_router.put("/system/site", response_model=Site)
-async def put_site(
-    payload: Site, request: Request, user: AuthUser = Depends(current_user)
-) -> Site:
+async def put_site(payload: Site, request: Request, user: AuthUser = Depends(current_user)) -> Site:
     pool = request.app.state.pool
     await pool.execute(
         """

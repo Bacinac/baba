@@ -37,7 +37,7 @@ _DEFAULT_INTERVAL_S = 3600  # hourly — deadlines are day-level
 
 
 def _deleted_count(result: str) -> int:
-    if isinstance(result, str) and result.startswith("DELETE "):
+    if result.startswith("DELETE "):
         with contextlib.suppress(ValueError):
             return int(result.split(" ", 1)[1])
     return 0

@@ -180,7 +180,7 @@ class CameraSettings:
             if isinstance(raw, str):
                 raw = json.loads(raw)
             self._globals = dict(raw) if isinstance(raw, dict) else {}
-        except (asyncpg.UndefinedTableError, json.JSONDecodeError):
+        except asyncpg.UndefinedTableError, json.JSONDecodeError:
             self._globals = {}
         if self._tunables is not None:
             self._tunables.apply(self._globals)
@@ -190,9 +190,7 @@ class CameraSettings:
                     float(r["stillness_ratio"]) if r["stillness_ratio"] is not None else None
                 ),
                 park_ms=(int(r["park_seconds"]) * 1000 if r["park_seconds"] is not None else None),
-                lost_seconds=(
-                    float(r["lost_seconds"]) if r["lost_seconds"] is not None else None
-                ),
+                lost_seconds=(float(r["lost_seconds"]) if r["lost_seconds"] is not None else None),
                 reid_lost_seconds=(
                     float(r["reid_lost_seconds"]) if r["reid_lost_seconds"] is not None else None
                 ),

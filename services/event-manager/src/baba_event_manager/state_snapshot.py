@@ -70,6 +70,7 @@ _CLASS_PRIORITY = ("person", "vehicle", "animal", "other")
 OFFLINE_AFTER_S = 300
 _OFFLINE_AFTER_NS = OFFLINE_AFTER_S * 1_000_000_000
 
+
 # What the vision fields read when there is no vision. Zones keep their keys
 # and read false (see update_vision: a vanished key is never cleared).
 def _empty_vision() -> dict:
@@ -223,8 +224,13 @@ class StateSnapshotPublisher:
         return back
 
     def seed(
-        self, camera_id: str, camera_name: str, *, offline_since: datetime | None,
-        last_frame: datetime | None, moved_since: datetime | None = None,
+        self,
+        camera_id: str,
+        camera_name: str,
+        *,
+        offline_since: datetime | None,
+        last_frame: datetime | None,
+        moved_since: datetime | None = None,
     ) -> None:
         """What a restart cannot see for itself. `offline_since` is the last
         `camera_offline` still standing in Activity — the camera stays offline
@@ -266,7 +272,7 @@ class StateSnapshotPublisher:
             if name:
                 body["camera_name"] = name
             body.update(_empty_vision())
-            body["zones"] = {z: False for z in body.get("zones", {})}
+            body["zones"] = dict.fromkeys(body.get("zones", {}), False)
             await self._flush(camera_id)
             gone.append(Liveness(camera_id, False, last))
         return gone
@@ -315,9 +321,7 @@ class StateSnapshotPublisher:
             scenes[region_id] = state
         await self._flush(camera_id)
 
-    async def update_light(
-        self, camera_id: str, camera_name: str, band: str | None
-    ) -> None:
+    async def update_light(self, camera_id: str, camera_name: str, band: str | None) -> None:
         """This camera's illumination band — the verdict, not the measurement.
 
         `dark` / `ir` / `dim` / `normal` / `bright`, straight off
@@ -346,8 +350,14 @@ class StateSnapshotPublisher:
         """Camera removed/disabled — drop its state so a later re-add starts
         clean instead of diffing against a stale body."""
         for state in (
-            self._cur, self._last, self._motion_until, self._seen_ns,
-            self._online, self._since_ns, self._light, self._moved,
+            self._cur,
+            self._last,
+            self._motion_until,
+            self._seen_ns,
+            self._online,
+            self._since_ns,
+            self._light,
+            self._moved,
         ):
             state.pop(camera_id, None)
 

@@ -100,7 +100,6 @@ x-baba-healthcheck: &baba-healthcheck
   retries: 3
 
 services:
-
   # ---------------------------------------------------------------------
   # Shared base images. These services exist only to build the base
   # images that the real services FROM. They never start (the `bases`
@@ -281,7 +280,11 @@ services:
     # the probe hits the host's localhost — same place api/ingestor reach
     # it from. start_period covers go2rtc's discovery + WebRTC setup.
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://${BABA_GO2RTC_API_USER:-baba}:$BABA_GO2RTC_API_PASSWORD@127.0.0.1:${BABA_GO2RTC_API_PORT:-1984}/api/streams || exit 1"]
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q --spider http://${BABA_GO2RTC_API_USER:-baba}:$BABA_GO2RTC_API_PASSWORD@127.0.0.1:${BABA_GO2RTC_API_PORT:-1984}/api/streams || exit 1",
+        ]
       interval: 15s
       timeout: 5s
       retries: 4
@@ -360,7 +363,11 @@ services:
     # window is cheap insurance. start_period only applies at startup, so
     # steady-state hang detection (60s) is unaffected.
     healthcheck:
-      test: ["CMD-SHELL", "test -f /tmp/baba_healthy_detector && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_detector) )) -lt 60"]
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/baba_healthy_detector && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_detector) )) -lt 60",
+        ]
       interval: 20s
       timeout: 5s
       retries: 3
@@ -446,7 +453,11 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "test -f /tmp/baba_healthy_tracker && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_tracker) )) -lt 30"]
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/baba_healthy_tracker && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_tracker) )) -lt 30",
+        ]
       <<: *baba-healthcheck
       start_period: 15s
 
@@ -582,7 +593,11 @@ services:
     # has to run migrations + bootstrap admin + load embedder; 45s
     # covers a cold start on slower hosts with TRT engine compile.
     healthcheck:
-      test: ["CMD-SHELL", "python -c 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(f\"http://127.0.0.1:${BABA_API_PORT:-8080}/healthz\", timeout=3).read() else 1)' || exit 1"]
+      test:
+        [
+          "CMD-SHELL",
+          'python -c ''import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(f"http://127.0.0.1:${BABA_API_PORT:-8080}/healthz", timeout=3).read() else 1)'' || exit 1',
+        ]
       interval: 15s
       timeout: 5s
       retries: 4
@@ -687,7 +702,11 @@ services:
     # fleet that can take 10-20s before the supervisor's event loop is
     # quiet enough to touch the marker. 45s start_period is generous.
     healthcheck:
-      test: ["CMD-SHELL", "test -f /tmp/baba_healthy_recorder && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_recorder) )) -lt 30"]
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/baba_healthy_recorder && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_recorder) )) -lt 30",
+        ]
       <<: *baba-healthcheck
       start_period: 45s
 
@@ -750,7 +769,11 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "test -f /tmp/baba_healthy_event-manager && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_event-manager) )) -lt 30"]
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/baba_healthy_event-manager && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_event-manager) )) -lt 30",
+        ]
       <<: *baba-healthcheck
       start_period: 20s
 
@@ -841,7 +864,11 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "test -f /tmp/baba_healthy_ingestor && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_ingestor) )) -lt 30"]
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/baba_healthy_ingestor && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_ingestor) )) -lt 30",
+        ]
       <<: *baba-healthcheck
       start_period: 20s
 
@@ -879,7 +906,11 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "test -f /tmp/baba_healthy_doorbell && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_doorbell) )) -lt 30"]
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/baba_healthy_doorbell && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_doorbell) )) -lt 30",
+        ]
       <<: *baba-healthcheck
       start_period: 20s
 
@@ -950,7 +981,11 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "test -f /tmp/baba_healthy_embedder && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_embedder) )) -lt 30"]
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/baba_healthy_embedder && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_embedder) )) -lt 30",
+        ]
       <<: *baba-healthcheck
       start_period: 30s
 
@@ -1010,7 +1045,11 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "test -f /tmp/baba_healthy_state-evaluator && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_state-evaluator) )) -lt 30"]
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/baba_healthy_state-evaluator && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_state-evaluator) )) -lt 30",
+        ]
       <<: *baba-healthcheck
       start_period: 30s
 
@@ -1048,7 +1087,11 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "test -f /tmp/baba_healthy_plate-reader && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_plate-reader) )) -lt 30"]
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/baba_healthy_plate-reader && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_plate-reader) )) -lt 30",
+        ]
       <<: *baba-healthcheck
       start_period: 30s
 
@@ -1086,7 +1129,11 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "test -f /tmp/baba_healthy_hwstats && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_hwstats) )) -lt 30"]
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/baba_healthy_hwstats && test $(( $(date +%s) - $(stat -c %Y /tmp/baba_healthy_hwstats) )) -lt 30",
+        ]
       <<: *baba-healthcheck
       start_period: 15s
 

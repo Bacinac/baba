@@ -32,7 +32,7 @@ def revision() -> dict:
     try:
         with open(_REVISION_FILE, encoding="utf-8") as fh:
             return {"product": "baba", **json.load(fh)}
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {"product": "baba", **_DEV_REVISION}
 
 

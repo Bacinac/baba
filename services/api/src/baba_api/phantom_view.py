@@ -111,7 +111,7 @@ class PhantomView:
             spots.append(
                 SuppressedSpot(
                     class_name=r["class_name"],
-                    bbox=bbox,  # type: ignore[arg-type]
+                    bbox=bbox,
                     births=int(r["births"]),
                     movers=int(r["movers"]),
                     span_h=span_s / 3600.0,

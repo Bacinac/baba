@@ -61,9 +61,9 @@ async def _tcp_open(ip: str, port: int, sem: asyncio.Semaphore) -> bool:
     async with sem:
         loop = asyncio.get_running_loop()
         try:
-            conn = loop.create_connection(lambda: asyncio.Protocol(), ip, port)
+            conn = loop.create_connection(asyncio.Protocol, ip, port)
             transport, _ = await asyncio.wait_for(conn, timeout=_CONNECT_TIMEOUT)
-        except (TimeoutError, OSError):
+        except TimeoutError, OSError:
             return False
         transport.close()
         return True
@@ -77,13 +77,13 @@ async def _exchange(ip: str, port: int, request: bytes, read_bytes: int) -> byte
             asyncio.open_connection(ip, port),
             timeout=_PROBE_TIMEOUT,
         )
-    except (TimeoutError, OSError):
+    except TimeoutError, OSError:
         return None
     try:
         writer.write(request)
         await writer.drain()
         return await asyncio.wait_for(reader.read(read_bytes), timeout=_PROBE_TIMEOUT)
-    except (TimeoutError, OSError):
+    except TimeoutError, OSError:
         return None
     finally:
         with contextlib.suppress(OSError):
@@ -101,7 +101,7 @@ async def _rtsp_probe(ip: str, port: int) -> bool:
     if data is None:
         return False
     head = data[:20].decode(errors="replace").upper()
-    return head.startswith("RTSP/1.0 200") or head.startswith("RTSP/1.0 401")
+    return head.startswith(("RTSP/1.0 200", "RTSP/1.0 401"))
 
 
 _ONVIF_SOAP = (

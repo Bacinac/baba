@@ -36,12 +36,20 @@ async def _gate_held_open(pool):
     rid = await pool.fetchval(
         "INSERT INTO scene_regions (camera_id, name, polygon, states)"
         " VALUES ($1, 'Gate', $2::jsonb, '{open,closed}') RETURNING id",
-        cam, json.dumps(_POLYGON),
+        cam,
+        json.dumps(_POLYGON),
     )
     region = RegionConfig(
-        id=rid, camera_id=cam, camera_slug="gate", name="Gate", polygon=_POLYGON,
-        states=["open", "closed"], sample_interval_s=2, hysteresis_n=2,
-        unknown_margin=0.4, enabled=True,
+        id=rid,
+        camera_id=cam,
+        camera_slug="gate",
+        name="Gate",
+        polygon=_POLYGON,
+        states=["open", "closed"],
+        sample_interval_s=2,
+        hysteresis_n=2,
+        unknown_margin=0.4,
+        enabled=True,
     )
     ev = StateEvaluator.__new__(StateEvaluator)
     ev._pool = pool
@@ -53,13 +61,17 @@ async def _gate_held_open(pool):
 async def _status(pool, rid):
     return await pool.fetchrow(
         "SELECT current_state, published_state, unsure, unsure_since"
-        " FROM scene_region_status WHERE region_id = $1", rid)
+        " FROM scene_region_status WHERE region_id = $1",
+        rid,
+    )
 
 
 async def _minutes_pass(pool, rid):
     await pool.execute(
         "UPDATE scene_region_status SET unsure_since = now() - interval '4 minutes'"
-        " WHERE region_id = $1", rid)
+        " WHERE region_id = $1",
+        rid,
+    )
 
 
 class _Dida:

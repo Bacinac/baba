@@ -10,21 +10,25 @@
 -- episodes, the strongest evidence keeps the name (ties: the older episode);
 -- the rest stay occupied but unidentified, which is what they truthfully are.
 WITH ranked AS (
-    SELECT id,
-           ROW_NUMBER() OVER (
-               PARTITION BY global_id
-               ORDER BY CASE evidence WHEN 'plate' THEN 2 WHEN 'body' THEN 1
-                        ELSE 0 END DESC,
-                        occupied_since ASC
-           ) AS rn
+    SELECT
+        id,
+        ROW_NUMBER() OVER (
+            PARTITION BY global_id
+            ORDER BY CASE evidence
+                WHEN 'plate' THEN 2 WHEN 'body' THEN 1
+                ELSE 0
+            END DESC,
+            occupied_since ASC
+        ) AS rn
     FROM place_occupancy
     WHERE released_at IS NULL AND global_id IS NOT NULL
 )
+
 UPDATE place_occupancy o
 SET global_id = NULL, evidence = 'unknown'
-FROM ranked r
+FROM ranked AS r
 WHERE o.id = r.id AND r.rn > 1;
 
 CREATE UNIQUE INDEX IF NOT EXISTS place_occupancy_open_vehicle_idx
-    ON place_occupancy (global_id)
-    WHERE released_at IS NULL AND global_id IS NOT NULL;
+ON place_occupancy (global_id)
+WHERE released_at IS NULL AND global_id IS NOT NULL;

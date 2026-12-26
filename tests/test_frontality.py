@@ -28,9 +28,10 @@ def test_the_template_itself_is_the_zero():
     assert frontality_residual(_ARCFACE_TEMPLATE.copy()) == pytest.approx(0.0, abs=1e-4)
 
 
-@pytest.mark.parametrize("scale,deg,shift", [(1.0, 0, 0.0), (4.0, 0, 0.0),
-                                             (0.3, 0, 0.0), (1.0, 25, 0.0),
-                                             (2.5, -40, 300.0)])
+@pytest.mark.parametrize(
+    "scale,deg,shift",
+    [(1.0, 0, 0.0), (4.0, 0, 0.0), (0.3, 0, 0.0), (1.0, 25, 0.0), (2.5, -40, 300.0)],
+)
 def test_a_face_stays_a_face_under_scale_rotation_and_shift(scale, deg, shift):
     """The transform the fit is allowed to make must cost nothing — otherwise
     a small face, or a tilted head, would read as a non-face."""
@@ -49,8 +50,9 @@ def test_squashing_is_what_the_measure_cannot_absorb():
 def test_incoherent_points_are_far_past_the_line():
     """The back of a head still yields five points; they just do not describe
     a face. Eyes below the mouth, nose off to one side."""
-    garbage = np.array([[70.0, 95.0], [40.0, 92.0], [95.0, 60.0],
-                        [45.0, 50.0], [72.0, 48.0]], np.float32)
+    garbage = np.array(
+        [[70.0, 95.0], [40.0, 92.0], [95.0, 60.0], [45.0, 50.0], [72.0, 48.0]], np.float32
+    )
     assert frontality_residual(garbage) > FRONTALITY_MAX
 
 

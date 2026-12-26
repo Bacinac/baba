@@ -13,8 +13,17 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-DRAWN = {1: "red", 3: "cyan", 8: "cyan", 2: "yellow", 4: "yellow", 6: "yellow",
-         16: "yellow", 17: "yellow", 18: "yellow"}
+DRAWN = {
+    1: "red",
+    3: "cyan",
+    8: "cyan",
+    2: "yellow",
+    4: "yellow",
+    6: "yellow",
+    16: "yellow",
+    17: "yellow",
+    18: "yellow",
+}
 TILE_W, TILE_H = 400, 240
 
 

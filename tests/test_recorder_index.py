@@ -58,8 +58,15 @@ def _worker(tmp_path, pool):
     out.mkdir(parents=True)
     worker = CameraRecorder(
         CameraSpec(id="0", slug="yard", stream_url="rtsp://unused"),
-        RecorderConfig(dsn="", media_path=tmp_path, segment_seconds=300, rtsp_timeout_us=1,
-                       poll_seconds=5, retention_check_seconds=300, go2rtc_rtsp_base="rtsp://unused"),
+        RecorderConfig(
+            dsn="",
+            media_path=tmp_path,
+            segment_seconds=300,
+            rtsp_timeout_us=1,
+            poll_seconds=5,
+            retention_check_seconds=300,
+            go2rtc_rtsp_base="rtsp://unused",
+        ),
         pool,
     )
     return worker, out
@@ -94,8 +101,9 @@ def test_the_last_pass_of_a_session_reads_only_the_tail(tmp_path):
     assert all(ended is not None for ended in pool.writes[-1].values()), "both closed"
 
     _pass(worker, out)
-    assert pool.fetches == 1 and list(pool.writes[-1]) == names, \
+    assert pool.fetches == 1 and list(pool.writes[-1]) == names, (
         "the cold-start reconciliation still runs, while ffmpeg records"
+    )
 
 
 def test_a_steady_pass_reads_the_trailing_two_and_what_is_new(tmp_path):
@@ -148,6 +156,7 @@ def test_the_listing_is_segment_names_in_time_order(tmp_path):
 # frame arrived up to a second later (A1.21). ffmpeg reports that time, and the
 # index holds it.
 
+
 def _session(tmp_path, pool, count):
     worker, out = _worker(tmp_path, pool)
     worker._session_started_at = BASE
@@ -155,7 +164,9 @@ def _session(tmp_path, pool, count):
 
 
 def _first_frame(name: str) -> datetime:
-    return datetime.strptime(name, "%Y-%m-%d_%H-%M-%S.mp4").replace(tzinfo=UTC) + timedelta(seconds=0.7)
+    return datetime.strptime(name, "%Y-%m-%d_%H-%M-%S.mp4").replace(tzinfo=UTC) + timedelta(
+        seconds=0.7
+    )
 
 
 def test_a_segment_is_indexed_from_its_first_frame_not_its_name(tmp_path):
@@ -174,7 +185,9 @@ def test_the_open_segment_waits_for_its_first_frame(tmp_path):
     worker._first_frame_at = {n: _first_frame(n) for n in names[:2]}
 
     _pass(worker, out)
-    assert list(pool.writes[-1]) == names[:2], "a start written from the name would never be corrected"
+    assert list(pool.writes[-1]) == names[:2], (
+        "a start written from the name would never be corrected"
+    )
 
     worker._first_frame_at[names[2]] = _first_frame(names[2])
     _pass(worker, out)

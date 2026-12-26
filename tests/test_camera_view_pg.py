@@ -43,7 +43,8 @@ def test_a_restart_finds_what_the_camera_learned(pg):
 
             back = await store.load("south")
             assert [(r.learned_ns, r.matched_ns) for r in back] == [
-                (T0, T0 + 5 * MINUTE), (T0 + MINUTE, T0 + MINUTE),
+                (T0, T0 + 5 * MINUTE),
+                (T0 + MINUTE, T0 + MINUTE),
             ]
             assert np.array_equal(back[0].cells, first.added.cells)
 

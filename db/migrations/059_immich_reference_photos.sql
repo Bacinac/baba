@@ -25,12 +25,12 @@
 -- and 'immich'.
 
 ALTER TABLE identity_reference_photos
-    ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'upload';
+ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'upload';
 
 -- Immich's asset uuid. NULL for every non-Immich row, which is why the
 -- uniqueness guard below is partial.
 ALTER TABLE identity_reference_photos
-    ADD COLUMN IF NOT EXISTS immich_asset_id text;
+ADD COLUMN IF NOT EXISTS immich_asset_id text;
 
 -- One row per (identity, Immich asset). Scoped to global_id rather than
 -- global — the same family photo legitimately enrolls two different people
@@ -38,14 +38,14 @@ ALTER TABLE identity_reference_photos
 -- reject the second one. Partial so the many NULLs from upload/from-tracks
 -- rows don't collide with each other.
 CREATE UNIQUE INDEX IF NOT EXISTS identity_reference_photos_immich_asset_idx
-    ON identity_reference_photos (global_id, immich_asset_id)
-    WHERE immich_asset_id IS NOT NULL;
+ON identity_reference_photos (global_id, immich_asset_id)
+WHERE immich_asset_id IS NOT NULL;
 
 -- Backfill: everything that exists today predates external import and is
 -- operator-originated. The DEFAULT already stamped 'upload' on existing
 -- rows; this is the explicit statement of that intent for the reader.
 -- (No-op in practice — kept so the migration reads as a complete story.)
 COMMENT ON COLUMN identity_reference_photos.source IS
-    'Enrollment origin: upload | from-tracks | auto-select | immich';
+'Enrollment origin: upload | from-tracks | auto-select | immich';
 COMMENT ON COLUMN identity_reference_photos.immich_asset_id IS
-    'Immich asset uuid this photo was imported from; NULL for local origins';
+'Immich asset uuid this photo was imported from; NULL for local origins';

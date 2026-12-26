@@ -30,18 +30,35 @@ export function connectMSE(
 ): MSEHandle {
   // iOS 17+ dropped MediaSource for ManagedMediaSource; prefer the standard.
   const MS: typeof MediaSource | undefined =
-    (window as unknown as { MediaSource?: typeof MediaSource }).MediaSource ||
+    (window as unknown as { MediaSource?: typeof MediaSource }).MediaSource ??
     (window as unknown as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource;
 
   let closed = false;
+  // Read through a call: the compiler carries "not closed" from one check
+  // across every await that follows it, and close() runs during those.
+  const isClosed = () => closed;
   let abort: AbortController | null = null;
   let objectUrl: string | null = null;
   let backoffMs = 1000;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   function teardown() {
-    if (abort) { try { abort.abort(); } catch { /* ignore */ } abort = null; }
-    if (objectUrl) { try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ } objectUrl = null; }
+    if (abort) {
+      try {
+        abort.abort();
+      } catch {
+        /* ignore */
+      }
+      abort = null;
+    }
+    if (objectUrl) {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {
+        /* ignore */
+      }
+      objectUrl = null;
+    }
   }
 
   // Terminal failure: a non-retryable error (unsupported codec, HTTP 4xx —
@@ -51,7 +68,10 @@ export function connectMSE(
   function fail(reason: string) {
     if (closed) return;
     closed = true;
-    if (reconnectTimer !== null) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     teardown();
     console.error(`mse ${slug}: ${reason} — not retrying`);
     onError?.(reason);
@@ -66,13 +86,16 @@ export function connectMSE(
     console.warn(`mse ${slug}: ${reason}, reconnecting in ${wait}ms`);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
-      if (!closed) start();
+      if (!closed) void start();
     }, wait);
   }
 
   async function start() {
-    if (closed) return;
-    if (!MS) { console.error(`mse ${slug}: MediaSource unsupported in this browser`); return; }
+    if (isClosed()) return;
+    if (!MS) {
+      console.error(`mse ${slug}: MediaSource unsupported in this browser`);
+      return;
+    }
 
     const ms = new MS();
     let sb: SourceBuffer | null = null;
@@ -88,7 +111,7 @@ export function connectMSE(
         sb.appendBuffer(chunk as BufferSource);
         queue.shift();
       } catch (e) {
-        if ((e as DOMException)?.name === "QuotaExceededError") {
+        if (e instanceof DOMException && e.name === "QuotaExceededError") {
           trim(); // updateend → flush retries this chunk
         } else {
           scheduleReconnect("appendBuffer failed");
@@ -103,7 +126,11 @@ export function connectMSE(
       const start0 = sb.buffered.start(0);
       const end = sb.buffered.end(sb.buffered.length - 1);
       if (end - start0 > 10) {
-        try { sb.remove(start0, end - 5); } catch { /* ignore */ }
+        try {
+          sb.remove(start0, end - 5);
+        } catch {
+          /* ignore */
+        }
       }
     }
 
@@ -152,7 +179,9 @@ export function connectMSE(
         sb.addEventListener("updateend", flush);
         flush();
         // Autoplay can need a nudge after swapping video.src to the MediaSource.
-        video.play().catch(() => { /* muted autoplay; ignore rejection */ });
+        video.play().catch(() => {
+          /* muted autoplay; ignore rejection */
+        });
       } catch {
         scheduleReconnect("addSourceBuffer failed");
       }
@@ -160,7 +189,8 @@ export function connectMSE(
 
     const isManaged =
       "ManagedMediaSource" in window &&
-      ms instanceof (window as unknown as { ManagedMediaSource: typeof MediaSource }).ManagedMediaSource;
+      ms instanceof
+        (window as unknown as { ManagedMediaSource: typeof MediaSource }).ManagedMediaSource;
     if (isManaged) {
       (video as unknown as { disableRemotePlayback: boolean }).disableRemotePlayback = true;
       (video as unknown as { srcObject: unknown }).srcObject = ms;
@@ -202,25 +232,32 @@ export function connectMSE(
       trySetup();
 
       const reader = resp.body.getReader();
-      while (!closed) {
+      while (!isClosed()) {
         const { done, value } = await reader.read();
-        if (done) { scheduleReconnect("stream ended"); return; }
-        if (!value || value.length === 0) continue;
+        if (done) {
+          scheduleReconnect("stream ended");
+          return;
+        }
+        if (value.length === 0) continue;
         queue.push(value);
         flush();
       }
     } catch (e) {
-      if (closed || (e as Error)?.name === "AbortError") return;
-      scheduleReconnect((e as Error)?.message || "fetch error");
+      const err = e instanceof Error ? e : null;
+      if (isClosed() || err?.name === "AbortError") return;
+      scheduleReconnect(err?.message || "fetch error");
     }
   }
 
-  start();
+  void start();
 
   return {
     close() {
       closed = true;
-      if (reconnectTimer !== null) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       teardown();
     },
   };

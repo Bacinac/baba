@@ -23,25 +23,37 @@ def _iso(dt: datetime) -> str:
 
 
 def _watchdog(tmp_path, at: datetime, *containers: dict) -> None:
-    (tmp_path / "healwatch.json").write_text(json.dumps(
-        {"at": _iso(at), "window_s": 1800, "max_restarts": 3, "containers": list(containers)}
-    ))
+    (tmp_path / "healwatch.json").write_text(
+        json.dumps(
+            {"at": _iso(at), "window_s": 1800, "max_restarts": 3, "containers": list(containers)}
+        )
+    )
 
 
 def _container(name: str, restarts: int, gave_up: bool) -> dict:
-    return {"name": name, "restarts": restarts, "first_restart": _iso(NOW - timedelta(minutes=20)),
-            "last_restart": _iso(NOW - timedelta(minutes=5)), "gave_up": gave_up}
+    return {
+        "name": name,
+        "restarts": restarts,
+        "first_restart": _iso(NOW - timedelta(minutes=20)),
+        "last_restart": _iso(NOW - timedelta(minutes=5)),
+        "gave_up": gave_up,
+    }
 
 
 def _backup(tmp_path, *, ok: bool, next_at: datetime | None, last_ok: bool = True) -> None:
-    (tmp_path / "backup.json").write_text(json.dumps({
-        "at": _iso(NOW - timedelta(hours=2)), "ok": ok,
-        "error": None if ok else "container baba-postgres not running",
-        "last_ok_at": _iso(NOW - timedelta(days=1)) if last_ok else None,
-        "last_ok_archive": "baba-backup-20261122T000000Z.tar.gz" if last_ok else None,
-        "last_ok_bytes": 70_000_000 if last_ok else None,
-        "next_at": _iso(next_at) if next_at else None,
-    }))
+    (tmp_path / "backup.json").write_text(
+        json.dumps(
+            {
+                "at": _iso(NOW - timedelta(hours=2)),
+                "ok": ok,
+                "error": None if ok else "container baba-postgres not running",
+                "last_ok_at": _iso(NOW - timedelta(days=1)) if last_ok else None,
+                "last_ok_archive": "baba-backup-20261122T000000Z.tar.gz" if last_ok else None,
+                "last_ok_bytes": 70_000_000 if last_ok else None,
+                "next_at": _iso(next_at) if next_at else None,
+            }
+        )
+    )
 
 
 def test_a_host_with_no_reports_is_not_fine(tmp_path):
@@ -123,7 +135,9 @@ def test_a_camera_that_looks_elsewhere_is_not_fine(tmp_path):
     since = NOW - timedelta(days=6)
     south = CameraHealth(id=UUID(int=3), name="South", online=True, moved=True, moved_since=since)
     assert not system_health(tmp_path, [south], NOW).ok
-    assert system_health(tmp_path, [CameraHealth(id=UUID(int=3), name="South", online=True)], NOW).ok
+    assert system_health(
+        tmp_path, [CameraHealth(id=UUID(int=3), name="South", online=True)], NOW
+    ).ok
 
 
 def test_a_floodlight_without_a_site_is_not_fine(tmp_path):
@@ -193,10 +207,22 @@ class _Pool:
     async def fetch(self, sql, *args):
         assert "WHERE c.enabled" in sql
         return [
-            {"id": UUID(int=1), "name": "Gate", "kind": None, "at": None,
-             "view": "camera_returned", "view_at": datetime(2026, 12, 8, tzinfo=UTC)},
-            {"id": UUID(int=2), "name": "West", "kind": "camera_offline",
-             "at": datetime(2026, 12, 9, 6, 33, 51, tzinfo=UTC), "view": None, "view_at": None},
+            {
+                "id": UUID(int=1),
+                "name": "Gate",
+                "kind": None,
+                "at": None,
+                "view": "camera_returned",
+                "view_at": datetime(2026, 12, 8, tzinfo=UTC),
+            },
+            {
+                "id": UUID(int=2),
+                "name": "West",
+                "kind": "camera_offline",
+                "at": datetime(2026, 12, 9, 6, 33, 51, tzinfo=UTC),
+                "view": None,
+                "view_at": None,
+            },
         ]
 
     async def fetchval(self, sql, *_args):

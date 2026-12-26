@@ -13,8 +13,16 @@ from baba_core.observed_record import OBSERVED_MEDIA_DIRS
 from baba_core.paths import MediaLayout, StoragePaths
 
 LAYOUT = MediaLayout(Path("/media"))
-KINDS = ("segments", "clips", "crops", "face_crops", "thumbnails",
-         "plate_crops", "scene_crops", "reference_photos")
+KINDS = (
+    "segments",
+    "clips",
+    "crops",
+    "face_crops",
+    "thumbnails",
+    "plate_crops",
+    "scene_crops",
+    "reference_photos",
+)
 
 
 def test_every_kind_resolves_under_the_media_root():
@@ -28,8 +36,10 @@ def test_the_stored_form_and_the_written_form_agree():
     for kind in KINDS:
         rel = MediaLayout.rel(kind, "x.jpg")
         assert Path("/media") / rel == getattr(LAYOUT, kind) / "x.jpg"
-    assert (Path("/media") / MediaLayout.rel_camera_segments("west") / "a.mp4"
-            == LAYOUT.camera_segments("west") / "a.mp4")
+    assert (
+        Path("/media") / MediaLayout.rel_camera_segments("west") / "a.mp4"
+        == LAYOUT.camera_segments("west") / "a.mp4"
+    )
 
 
 def test_a_camera_prefix_ends_in_a_separator():

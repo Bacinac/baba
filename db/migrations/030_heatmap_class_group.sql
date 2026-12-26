@@ -18,15 +18,15 @@
 -- rows get backfilled into 'all' so the migration doesn't lose data.
 
 ALTER TABLE heatmap_daily
-    ADD COLUMN IF NOT EXISTS class_group text NOT NULL DEFAULT 'all'
-        CHECK (class_group IN ('all', 'person', 'vehicle', 'animal', 'other'));
+ADD COLUMN IF NOT EXISTS class_group text NOT NULL DEFAULT 'all'
+CHECK (class_group IN ('all', 'person', 'vehicle', 'animal', 'other'));
 
 -- Replace the PK with the wider tuple. Drop + add via the constraint
 -- name Postgres assigned (`heatmap_daily_pkey`); IF EXISTS makes the
 -- script re-runnable on a partially-applied install.
 ALTER TABLE heatmap_daily DROP CONSTRAINT IF EXISTS heatmap_daily_pkey;
 ALTER TABLE heatmap_daily
-    ADD CONSTRAINT heatmap_daily_pkey PRIMARY KEY (camera_id, day, class_group);
+ADD CONSTRAINT heatmap_daily_pkey PRIMARY KEY (camera_id, day, class_group);
 
 -- Old (camera, day) index covered the dashboard query. The new
 -- prefix (camera, day) is the first two columns of the new PK so

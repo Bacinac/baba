@@ -70,7 +70,7 @@ async def _run_capture(cmd: list[str], deadline_s: float) -> tuple[int, bytes] |
             proc.kill()
         await proc.wait()
         return None
-    return proc.returncode, stdout
+    return await proc.wait(), stdout
 
 
 async def _ffprobe(url: str, timeout_s: float = 8.0) -> dict | None:
@@ -112,7 +112,7 @@ def _fps_from(s: dict) -> float | None:
             n, d = r.split("/")
             n = float(n)
             d = float(d)
-        except (ValueError, AttributeError):
+        except ValueError, AttributeError:
             return None
         return n / d if d else None
 
@@ -157,8 +157,8 @@ async def _snapshot_b64(url: str, max_width: int = 480, timeout_s: float = 8.0) 
 
 class ProbeIn(BaseModel):
     ip: str = Field(..., min_length=7, max_length=64)
-    username: str = Field("", max_length=64)
-    password: str = Field("", max_length=256)
+    username: str = Field(default="", max_length=64)
+    password: str = Field(default="", max_length=256)
 
 
 class StreamCandidate(BaseModel):
@@ -276,7 +276,7 @@ async def probe(payload: ProbeIn) -> ProbeOut:
 
 class QuickaddIn(BaseModel):
     stream_url: str = Field(..., min_length=1)
-    substream_url: str | None = Field(None, min_length=1)
+    substream_url: str | None = Field(default=None, min_length=1)
     ip: str | None = None
     name: str | None = None
 

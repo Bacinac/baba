@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dependsOn } from "#lib/depends.js";
   import { byLabel } from "#lib/order.js";
   import { api, type AuditEntry, type AuditFacets } from "#lib/api/index.js";
   import { plural, Tag, type TagTone, Button, Dialog, Card } from "#lib/kit/index.js";
@@ -24,8 +25,8 @@
   const PAGE_SIZE = 200;
 
   const PURGE_WINDOWS: { days: number; key: MessageKey }[] = [
-    { days: 30,  key: "audit_purge_30d" },
-    { days: 90,  key: "audit_purge_90d" },
+    { days: 30, key: "audit_purge_30d" },
+    { days: 90, key: "audit_purge_90d" },
     { days: 180, key: "audit_purge_180d" },
     { days: 365, key: "audit_purge_365d" },
   ];
@@ -105,9 +106,9 @@
   // Initial load is owned by the $effect below (runs once on mount); a separate
   // onMount(refresh) double-fetched on first paint.
   $effect(() => {
-    typeFilter; opFilter;     // dependencies
+    dependsOn(typeFilter, opFilter);
     hasMore = true;
-    refresh();
+    void refresh();
   });
 
   // The `payload` shape varies per (resource_type, op). For updates
@@ -120,8 +121,10 @@
     after: Record<string, unknown>;
   } {
     return (
-      typeof p.before === "object" && p.before !== null &&
-      typeof p.after === "object" && p.after !== null
+      typeof p.before === "object" &&
+      p.before !== null &&
+      typeof p.after === "object" &&
+      p.after !== null
     );
   }
 
@@ -132,14 +135,14 @@
     if (typeof v === "number") return String(v);
     // Pretty-print nested structures (zone rules, polygon-vertex
     // summary). The cell uses whitespace-pre-wrap so multi-line is fine.
-    try {
-      return JSON.stringify(v, null, 2);
-    } catch {
-      return String(v);
-    }
+    return JSON.stringify(v, null, 2);
   }
 
-  type DiffRow = { key: string; before: unknown; after: unknown };
+  interface DiffRow {
+    key: string;
+    before: unknown;
+    after: unknown;
+  }
   function diffRows(e: AuditEntry): DiffRow[] {
     if (!hasBeforeAfter(e.payload)) return [];
     const b = e.payload.before;
@@ -149,29 +152,29 @@
   }
 
   function payloadSummary(e: AuditEntry): string {
-    const p = e.payload as Record<string, unknown>;
+    const p = e.payload;
     // Zone rows carry camera + zone identity in the payload so we can
     // render "Zone X on Camera Y" instead of just the resource type.
     if (e.resource_type === "zone") {
       const zone =
         (typeof p.zone_name === "string" && p.zone_name) ||
-        (typeof p.name === "string" && p.name) || "";
+        (typeof p.name === "string" && p.name) ||
+        "";
       const camera =
         (typeof p.camera_name === "string" && p.camera_name) ||
-        (typeof p.camera_slug === "string" && p.camera_slug) || "";
+        (typeof p.camera_slug === "string" && p.camera_slug) ||
+        "";
       if (zone && camera) {
-        return t("audit_what_zone_on_camera")
-          .replace("{zone}", zone)
-          .replace("{camera}", camera);
+        return t("audit_what_zone_on_camera").replace("{zone}", zone).replace("{camera}", camera);
       }
       if (zone) {
         return t("audit_what_zone_no_camera").replace("{zone}", zone);
       }
     }
     if (e.op === "create" || e.op === "delete") {
-      if (typeof p.name === "string") return String(p.name);
-      if (typeof p.username === "string") return String(p.username);
-      if (typeof p.slug === "string") return String(p.slug);
+      if (typeof p.name === "string") return p.name;
+      if (typeof p.username === "string") return p.username;
+      if (typeof p.slug === "string") return p.slug;
     }
     if (e.op === "purge" && typeof p.deleted === "number") {
       return String(p.deleted);
@@ -224,7 +227,6 @@
 </script>
 
 <div class="space-y-6">
-
   <!-- Filters row -->
   <Card>
     <div class="flex flex-wrap items-end gap-3">
@@ -256,42 +258,64 @@
 
       {#if auth.user?.role === "admin"}
         <div class="ml-auto">
-          <Button onclick={() => { purgeOpen = true; purgeResult = null; }}>{t("audit_purge_button")}</Button>
+          <Button
+            onclick={() => {
+              purgeOpen = true;
+              purgeResult = null;
+            }}
+          >
+            {t("audit_purge_button")}
+          </Button>
         </div>
       {/if}
     </div>
   </Card>
 
   {#if purgeOpen}
-    <Dialog title={t("audit_purge_title")} size="narrow" onclose={() => { if (!purgeRunning) purgeOpen = false; }}>
-        <p class="text-s text-baba-text-muted">{t("audit_purge_desc")}</p>
+    <Dialog
+      title={t("audit_purge_title")}
+      size="narrow"
+      onclose={() => {
+        if (!purgeRunning) purgeOpen = false;
+      }}
+    >
+      <p class="text-s text-baba-text-muted">{t("audit_purge_desc")}</p>
 
-        <fieldset class="mt-3">
-          <legend class="text-s text-baba-text-faint">{t("audit_purge_choose")}</legend>
-          <div class="mt-1 flex flex-col gap-1">
-            {#each PURGE_WINDOWS as w}
-              <label class="flex items-center gap-2 text-m">
-                <input
-                  type="radio"
-                  name="purge-window"
-                  value={w.days}
-                  bind:group={purgeDays}
-                  disabled={purgeRunning}
-                />
-                {t(w.key)}
-              </label>
-            {/each}
-          </div>
-        </fieldset>
-
-        {#if purgeResult}
-          <p class="mt-3 text-m text-baba-text-muted">{purgeResult}</p>
-        {/if}
-
-        <div class="mt-4 flex justify-end gap-2">
-          <Button onclick={() => { purgeOpen = false; }} disabled={purgeRunning}>{t("audit_purge_cancel")}</Button>
-          <Button tone="danger" onclick={runPurge} disabled={purgeRunning}>{purgeRunning ? t("audit_purge_running") : t("audit_purge_confirm")}</Button>
+      <fieldset class="mt-3">
+        <legend class="text-s text-baba-text-faint">{t("audit_purge_choose")}</legend>
+        <div class="mt-1 flex flex-col gap-1">
+          {#each PURGE_WINDOWS as w (w.days)}
+            <label class="flex items-center gap-2 text-m">
+              <input
+                type="radio"
+                name="purge-window"
+                value={w.days}
+                bind:group={purgeDays}
+                disabled={purgeRunning}
+              />
+              {t(w.key)}
+            </label>
+          {/each}
         </div>
+      </fieldset>
+
+      {#if purgeResult}
+        <p class="mt-3 text-m text-baba-text-muted">{purgeResult}</p>
+      {/if}
+
+      <div class="mt-4 flex justify-end gap-2">
+        <Button
+          onclick={() => {
+            purgeOpen = false;
+          }}
+          disabled={purgeRunning}
+        >
+          {t("audit_purge_cancel")}
+        </Button>
+        <Button tone="danger" onclick={runPurge} disabled={purgeRunning}>
+          {purgeRunning ? t("audit_purge_running") : t("audit_purge_confirm")}
+        </Button>
+      </div>
     </Dialog>
   {/if}
 
@@ -321,7 +345,10 @@
               class="cursor-pointer hover:bg-baba-panel-2"
               onclick={() => (expanded = { ...expanded, [e.id]: !isOpen })}
             >
-              <td class="whitespace-nowrap px-3 py-2 text-s text-baba-text-muted" title={dt.full(e.at)}>
+              <td
+                class="whitespace-nowrap px-3 py-2 text-s text-baba-text-muted"
+                title={dt.full(e.at)}
+              >
                 {dt.short(e.at)}
               </td>
               <td class="px-3 py-2">
@@ -363,17 +390,31 @@
                       <table class="w-full text-s">
                         <thead class="text-baba-text-faint">
                           <tr>
-                            <th class="px-2 py-1 text-left font-medium">{t("audit_changes_field")}</th>
-                            <th class="px-2 py-1 text-left font-medium">{t("audit_changes_before")}</th>
-                            <th class="px-2 py-1 text-left font-medium">{t("audit_changes_after")}</th>
+                            <th class="px-2 py-1 text-left font-medium">
+                              {t("audit_changes_field")}
+                            </th>
+                            <th class="px-2 py-1 text-left font-medium">
+                              {t("audit_changes_before")}
+                            </th>
+                            <th class="px-2 py-1 text-left font-medium">
+                              {t("audit_changes_after")}
+                            </th>
                           </tr>
                         </thead>
                         <tbody class="divide-y divide-baba-border align-top">
                           {#each rows as r (r.key)}
                             <tr>
                               <td class="whitespace-nowrap px-2 py-1 font-mono">{r.key}</td>
-                              <td class="px-2 py-1 font-mono text-red-300/90 whitespace-pre-wrap break-all">{formatScalar(r.before)}</td>
-                              <td class="px-2 py-1 font-mono text-emerald-300/90 whitespace-pre-wrap break-all">{formatScalar(r.after)}</td>
+                              <td
+                                class="px-2 py-1 font-mono text-red-300/90 whitespace-pre-wrap break-all"
+                              >
+                                {formatScalar(r.before)}
+                              </td>
+                              <td
+                                class="px-2 py-1 font-mono text-emerald-300/90 whitespace-pre-wrap break-all"
+                              >
+                                {formatScalar(r.after)}
+                              </td>
                             </tr>
                           {/each}
                         </tbody>
@@ -382,7 +423,12 @@
                   {:else if Object.keys(e.payload).length === 0}
                     <p class="text-s text-baba-text-faint italic">{t("audit_changes_no_diff")}</p>
                   {:else}
-                    <pre class="overflow-x-auto whitespace-pre-wrap rounded border border-baba-border bg-baba-panel-2 p-2 font-mono text-s">{JSON.stringify(e.payload, null, 2)}</pre>
+                    <pre
+                      class="overflow-x-auto whitespace-pre-wrap rounded border border-baba-border bg-baba-panel-2 p-2 font-mono text-s">{JSON.stringify(
+                        e.payload,
+                        null,
+                        2,
+                      )}</pre>
                   {/if}
                   {#if e.resource_id}
                     <div class="mt-1 text-s text-baba-text-faint">

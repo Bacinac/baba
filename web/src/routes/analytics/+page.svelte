@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
+  import { dependsOn } from "#lib/depends.js";
   import { byLabel } from "#lib/order.js";
   import { onMount, untrack } from "svelte";
   import {
@@ -6,7 +8,8 @@
     type Camera,
     type EventsByCameraOut,
     type EventsByHourOut,
-    type EventsByKindOut, type ParkingEpisode,
+    type EventsByKindOut,
+    type ParkingEpisode,
     type HeatmapClassGroup,
     type HeatmapOut,
   } from "#lib/api/index.js";
@@ -105,7 +108,7 @@
     // load() and loadHeatmap() are owned by the two $effects below (both run
     // once on mount). onMount only fetches the camera list, which also picks
     // the default heatmap camera and thereby triggers the heatmap effect.
-    loadCameras();
+    void loadCameras();
   });
 
   // Re-fetch when window changes. The loaders touch other $state (loadSeq,
@@ -114,42 +117,46 @@
   // (snapshotBust++ inside loadHeatmap is a read+write of the same state — that
   // would otherwise loop into effect_update_depth_exceeded).
   $effect(() => {
-    days;
-    untrack(() => load());
+    dependsOn(days);
+    void untrack(() => load());
   });
 
   $effect(() => {
-    heatmapCameraId; days; heatmapClassGroup;
-    untrack(() => loadHeatmap());
+    dependsOn(heatmapCameraId, days, heatmapClassGroup);
+    void untrack(() => loadHeatmap());
   });
 
   // Class toggle options for the heatmap. Order matches the i18n
   // labels; 'all' is first as the natural default.
   const HEATMAP_CLASS_OPTIONS: { v: HeatmapClassGroup; k: MessageKey }[] = [
-    { v: "all",     k: "analytics_heatmap_class_all" },
-    { v: "person",  k: "analytics_heatmap_class_person" },
+    { v: "all", k: "analytics_heatmap_class_all" },
+    { v: "person", k: "analytics_heatmap_class_person" },
     { v: "vehicle", k: "analytics_heatmap_class_vehicle" },
-    { v: "animal",  k: "analytics_heatmap_class_animal" },
-    { v: "other",   k: "analytics_heatmap_class_other" },
+    { v: "animal", k: "analytics_heatmap_class_animal" },
+    { v: "other", k: "analytics_heatmap_class_other" },
   ];
 
   // --- derived: dense hour series filled with zeros for missing hours ---
 
-  type DenseHour = { iso: string; date: Date; count: number };
+  interface DenseHour {
+    iso: string;
+    date: Date;
+    count: number;
+  }
 
   const denseHours = $derived.by((): DenseHour[] => {
     if (!byHour) return [];
     const since = new Date(byHour.since).getTime();
     const until = new Date(byHour.until).getTime();
-    const map = new Map<string, number>();
-    for (const b of byHour.buckets) {
-      // Postgres date_trunc returns the bucket start in the timestamp's
-      // tz; since the column is timestamptz it normalises to UTC. We
-      // truncate to the hour boundary so map keys collide.
-      const d = new Date(b.bucket);
-      d.setMinutes(0, 0, 0);
-      map.set(d.toISOString(), b.count);
-    }
+    // Postgres date_trunc returns the bucket start in the timestamp's
+    // tz; since the column is timestamptz it normalises to UTC. We
+    // truncate to the hour boundary so map keys collide.
+    const map = new Map(
+      byHour.buckets.map((b) => [
+        new Date(Math.floor(Date.parse(b.bucket) / 3_600_000) * 3_600_000).toISOString(),
+        b.count,
+      ]),
+    );
     const out: DenseHour[] = [];
     for (let t = since; t < until; t += 3_600_000) {
       const d = new Date(t);
@@ -160,12 +167,8 @@
   });
 
   const total = $derived(denseHours.reduce((s, h) => s + h.count, 0));
-  const avgPerHour = $derived(
-    denseHours.length > 0 ? total / denseHours.length : 0,
-  );
-  const peakHourCount = $derived(
-    denseHours.reduce((m, h) => (h.count > m ? h.count : m), 0),
-  );
+  const avgPerHour = $derived(denseHours.length > 0 ? total / denseHours.length : 0);
+  const peakHourCount = $derived(denseHours.reduce((m, h) => (h.count > m ? h.count : m), 0));
 
   // --- SVG chart sizing. Hand-rolled to avoid pulling in a chart lib;
   // matches Timeline.svelte's approach of using a viewBox so the SVG
@@ -254,7 +257,13 @@
   <PageHead sticky={false}>
     {#snippet ways()}
       <Picks
-        picks={([[1, "analytics_window_24h"], [7, "analytics_window_7d"], [30, "analytics_window_30d"]] as const).map(([v, k]) => ({ key: String(v), label: t(k) }))}
+        picks={(
+          [
+            [1, "analytics_window_24h"],
+            [7, "analytics_window_7d"],
+            [30, "analytics_window_30d"],
+          ] as const
+        ).map(([v, k]) => ({ key: String(v), label: t(k) }))}
         chosen={[String(days)]}
         onpick={(k) => (days = Number(k))}
       />
@@ -266,11 +275,16 @@
   {:else if error}
     <p class="text-m text-red-400">{t("cameras_error_prefix")}: {error}</p>
   {:else}
-    <Stats stats={[
-      { label: t("analytics_total_events"), value: total },
-      { label: t("analytics_avg_per_hour"), value: formatNumber(avgPerHour, { maximumFractionDigits: avgPerHour < 10 ? 1 : 0 }) },
-      { label: t("analytics_active_cameras"), value: byCamera?.rows.length ?? 0 },
-    ]} />
+    <Stats
+      stats={[
+        { label: t("analytics_total_events"), value: total },
+        {
+          label: t("analytics_avg_per_hour"),
+          value: formatNumber(avgPerHour, { maximumFractionDigits: avgPerHour < 10 ? 1 : 0 }),
+        },
+        { label: t("analytics_active_cameras"), value: byCamera?.rows.length ?? 0 },
+      ]}
+    />
 
     <!-- Hourly histogram (SVG) -->
     <section class="rounded-lg border border-baba-border bg-baba-panel">
@@ -301,9 +315,12 @@
               </rect>
             {/each}
             <line
-              x1={HOUR_PAD_X} y1={HOUR_PAD_TOP + HOUR_PLOT_H}
-              x2={HOUR_VB_W - HOUR_PAD_X} y2={HOUR_PAD_TOP + HOUR_PLOT_H}
-              stroke="rgba(255,255,255,0.15)" stroke-width="0.5"
+              x1={HOUR_PAD_X}
+              y1={HOUR_PAD_TOP + HOUR_PLOT_H}
+              x2={HOUR_VB_W - HOUR_PAD_X}
+              y2={HOUR_PAD_TOP + HOUR_PLOT_H}
+              stroke="rgba(255,255,255,0.15)"
+              stroke-width="0.5"
             />
           </svg>
           <div class="mt-1 flex justify-between text-2xs text-baba-text-faint">
@@ -327,14 +344,18 @@
             {#each byCamera.rows as r (r.camera_id)}
               <li class="px-4 py-2">
                 <div class="flex items-baseline justify-between text-m">
-                  <a href={`/live/${r.slug}`} class="tap truncate hover:underline">{r.name}</a>
-                  <span class="tabular-nums text-baba-text-muted">{formatNumber(r.count, { maximumFractionDigits: 1 })}</span>
+                  <a
+                    href={resolve("/live/[slug]", { slug: r.slug })}
+                    class="tap truncate hover:underline"
+                  >
+                    {r.name}
+                  </a>
+                  <span class="tabular-nums text-baba-text-muted">
+                    {formatNumber(r.count, { maximumFractionDigits: 1 })}
+                  </span>
                 </div>
                 <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-baba-panel-2">
-                  <div
-                    class="h-full bg-baba-accent"
-                    style="width: {cameraBarPct(r.count)}%"
-                  ></div>
+                  <div class="h-full bg-baba-accent" style="width: {cameraBarPct(r.count)}%"></div>
                 </div>
               </li>
             {/each}
@@ -354,7 +375,9 @@
             {#each byKind.rows as r (r.kind)}
               <li class="flex items-baseline justify-between px-4 py-2 text-m">
                 <span class="truncate text-s">{kindLabel(r.kind)}</span>
-                <span class="tabular-nums text-baba-text-muted">{formatNumber(r.count, { maximumFractionDigits: 1 })}</span>
+                <span class="tabular-nums text-baba-text-muted">
+                  {formatNumber(r.count, { maximumFractionDigits: 1 })}
+                </span>
               </li>
             {/each}
           {/if}
@@ -364,7 +387,9 @@
 
     <!-- Movement heatmap -->
     <section class="rounded-lg border border-baba-border bg-baba-panel">
-      <header class="flex flex-wrap items-center justify-between gap-3 border-b border-baba-border px-4 py-2">
+      <header
+        class="flex flex-wrap items-center justify-between gap-3 border-b border-baba-border px-4 py-2"
+      >
         <h3 class="text-m font-medium">{t("analytics_section_heatmap")}</h3>
         <div class="flex flex-wrap items-center gap-3">
           <!-- Class group toggle. 'All' sums across groups server-side;
@@ -396,7 +421,10 @@
         {:else if !heatmap || heatmap.max_count === 0}
           <p class="text-m text-baba-text-faint">{t("analytics_heatmap_empty")}</p>
         {:else}
-          <div class="relative w-full overflow-hidden rounded bg-black" style="aspect-ratio: 16 / 9;">
+          <div
+            class="relative w-full overflow-hidden rounded bg-black"
+            style="aspect-ratio: 16 / 9;"
+          >
             <!-- svelte-ignore a11y_missing_attribute -->
             <img
               src={api.snapshotUrl(heatmap.camera_id, snapshotBust)}
@@ -412,7 +440,10 @@
               {#each heatmap.cells as count, i (i)}
                 {@const r = cellRect(i, heatmap.grid_w, heatmap.grid_h)}
                 <rect
-                  x={r.x} y={r.y} width={r.w} height={r.h}
+                  x={r.x}
+                  y={r.y}
+                  width={r.w}
+                  height={r.h}
                   fill={heatColor(count, heatmap.max_count)}
                 />
               {/each}
@@ -428,7 +459,9 @@
               <span>{t("analytics_heatmap_legend_high")}</span>
             </div>
             <span class="tabular-nums">
-              {t("analytics_heatmap_peak")}: {formatNumber(heatmap.max_count, { maximumFractionDigits: 1 })}
+              {t("analytics_heatmap_peak")}: {formatNumber(heatmap.max_count, {
+                maximumFractionDigits: 1,
+              })}
             </span>
           </div>
         {/if}
@@ -459,13 +492,21 @@
                   {t("identities_presence_now")}
                 </Tag>
               {/if}
-              <span class="ml-auto"><Tag tone={ep.evidence === "plate" ? "busy" : ep.evidence === "unknown" ? "quiet" : "fact"}>
-                {ep.evidence === 'plate'
-                   ? t("analytics_evidence_plate")
-                   : ep.evidence === 'unknown'
-                     ? t("analytics_evidence_none")
-                     : t("identities_evidence_body")}
-              </Tag></span>
+              <span class="ml-auto">
+                <Tag
+                  tone={ep.evidence === "plate"
+                    ? "busy"
+                    : ep.evidence === "unknown"
+                      ? "quiet"
+                      : "fact"}
+                >
+                  {ep.evidence === "plate"
+                    ? t("analytics_evidence_plate")
+                    : ep.evidence === "unknown"
+                      ? t("analytics_evidence_none")
+                      : t("identities_evidence_body")}
+                </Tag>
+              </span>
             </li>
           {/each}
         </ul>

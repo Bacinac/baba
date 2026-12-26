@@ -50,58 +50,19 @@ import logging
 import os
 import struct
 from dataclasses import dataclass
-from multiprocessing import resource_tracker, shared_memory
+from multiprocessing import shared_memory
 
 import numpy as np
 
 log = logging.getLogger(__name__)
 
 
-def _disable_resource_tracker_for_shared_memory() -> None:
-    """Stop multiprocessing's resource_tracker from claiming/unlinking
-    SharedMemory segments we only *attach* to.
-
-    Background: `multiprocessing.shared_memory.SharedMemory(create=False)`
-    registers the segment with this process's resource_tracker. When the
-    process exits, the tracker unlinks any segment it knows about — even
-    ones it didn't create. That's CPython bug python/cpython#82300 (open
-    since 2019) and means a transient reader (or even a one-off
-    `docker exec python -c ...` probe) can wipe out an unrelated writer's
-    ring. The workaround everyone uses is to no-op the tracker
-    registration for the 'shared_memory' resource type.
-
-    Call this once on the reader side before the first SharedMemory()
-    attach. The writer side keeps default behaviour so its own segments
-    are properly unlinked at shutdown.
-    """
-    rt = resource_tracker
-    if getattr(rt, "_baba_patched", False):
-        return
-    orig_register = rt.register
-    orig_unregister = rt.unregister
-    orig_maybe = rt.maybe_unlink if hasattr(rt, "maybe_unlink") else None
-
-    def _filtered_register(name, rtype):
-        if rtype == "shared_memory":
-            return
-        return orig_register(name, rtype)
-
-    def _filtered_unregister(name, rtype):
-        if rtype == "shared_memory":
-            return
-        return orig_unregister(name, rtype)
-
-    rt.register = _filtered_register
-    rt.unregister = _filtered_unregister
-    if orig_maybe is not None:
-
-        def _filtered_maybe(name, rtype):
-            if rtype == "shared_memory":
-                return
-            return orig_maybe(name, rtype)
-
-        rt.maybe_unlink = _filtered_maybe
-    rt._baba_patched = True
+def _buf(shm: shared_memory.SharedMemory) -> memoryview:
+    """The segment's mapping, which only `close()` takes away."""
+    buf = shm.buf
+    if buf is None:
+        raise ValueError(f"shared memory segment {shm.name} is closed")
+    return buf
 
 
 _MAGIC = b"BABARING"
@@ -321,7 +282,7 @@ class FrameRingWriter:
         )
         self._write_index = 0
         # Write the header. From here on, readers can attach.
-        self._shm.buf[:_HEADER_SIZE] = _pack_header(self._header, self._write_index)
+        _buf(self._shm)[:_HEADER_SIZE] = _pack_header(self._header, self._write_index)
         # Zero slot meta so readers don't see stale sequences.
         for i in range(n_frames):
             self._set_slot_meta(i, sequence=-1, pts_ns=0, bytes_used=0)
@@ -352,7 +313,7 @@ class FrameRingWriter:
         off = self._header.slot_meta_offset + slot * _SLOT_META_PADDED
         struct.pack_into(
             _SLOT_META_FMT,
-            self._shm.buf,
+            _buf(self._shm),
             off,
             sequence,
             pts_ns,
@@ -414,7 +375,7 @@ class FrameRingWriter:
         # Invalidate slot first (sequence = -1) so a concurrent reader that
         # was about to consume this slot rejects the torn read.
         self._set_slot_meta(slot, sequence=-1, pts_ns=0, bytes_used=0)
-        self._shm.buf[pixel_off : pixel_off + nbytes] = (
+        _buf(self._shm)[pixel_off : pixel_off + nbytes] = (
             frame.tobytes() if not frame.flags["C_CONTIGUOUS"] else memoryview(frame).cast("B")
         )
         # Publish metadata only after pixels are stable.
@@ -427,7 +388,7 @@ class FrameRingWriter:
         # frame_bytes with the sequence counter, leaving readers to multiply
         # slots by a bogus stride and producing the classic purple/green
         # chroma corruption in NV12 crops.
-        struct.pack_into("<Q", self._shm.buf, _WRITE_INDEX_OFFSET, self._write_index)
+        struct.pack_into("<Q", _buf(self._shm), _WRITE_INDEX_OFFSET, self._write_index)
 
     def close(self) -> None:
         with contextlib.suppress(Exception):
@@ -457,8 +418,6 @@ class FrameRingReader:
     """
 
     def __init__(self, camera_slug: str) -> None:
-        # Must happen *before* any SharedMemory() attach, on any thread.
-        _disable_resource_tracker_for_shared_memory()
         self._slug = camera_slug
         self._name = _shm_name(camera_slug)
         self._shm: shared_memory.SharedMemory | None = None
@@ -469,11 +428,13 @@ class FrameRingReader:
         if self._shm is not None:
             return True
         try:
-            self._shm = shared_memory.SharedMemory(name=self._name)
+            # Untracked: a tracked attach has this process's resource tracker
+            # unlink the writer's segment when the reader exits.
+            self._shm = shared_memory.SharedMemory(name=self._name, track=False)
         except FileNotFoundError:
             return False
         try:
-            self._header, _ = _unpack_header(memoryview(self._shm.buf))
+            self._header, _ = _unpack_header(_buf(self._shm))
         except Exception:
             log.exception("ring %s: header parse failed; detaching", self._name)
             self._shm.close()
@@ -481,13 +442,13 @@ class FrameRingReader:
             return False
         # From the descriptor, not the name: the name may already point at a
         # newer segment than the one just mapped.
-        self._attached_ino = os.fstat(self._shm._fd).st_ino
+        self._attached_ino = os.fstat(self._shm._fd).st_ino  # pyright: ignore[reportAttributeAccessIssue] — SharedMemory offers no public handle on the mapped segment
         return True
 
     def _current(self) -> bool:
         """Attached to the segment that bears this camera's name right now."""
         try:
-            ino = os.stat(f"/dev/shm/{self._name}").st_ino
+            ino = os.stat(f"/dev/shm/{self._name}").st_ino  # noqa: S108 — the ring is a shared-memory segment
         except FileNotFoundError:
             if self._shm is not None:
                 log.info("ring %s: segment gone, detaching", self._name)
@@ -526,7 +487,7 @@ class FrameRingReader:
                 off = h.slot_meta_offset + slot * _SLOT_META_PADDED
                 seq, pts_ns, nbytes, _ = struct.unpack(
                     _SLOT_META_FMT,
-                    bytes(self._shm.buf[off : off + _SLOT_META_SIZE]),
+                    bytes(_buf(self._shm)[off : off + _SLOT_META_SIZE]),
                 )
                 if seq != sequence:
                     break  # try next slot
@@ -534,7 +495,7 @@ class FrameRingReader:
                     return None
                 pixel_off = h.pixels_offset + slot * h.frame_bytes
                 raw = np.frombuffer(
-                    self._shm.buf,
+                    _buf(self._shm),
                     dtype=np.uint8,
                     count=nbytes,
                     offset=pixel_off,
@@ -549,7 +510,7 @@ class FrameRingReader:
                 # Re-verify the slot wasn't reused mid-copy.
                 seq2, pts2, _, _ = struct.unpack(
                     _SLOT_META_FMT,
-                    bytes(self._shm.buf[off : off + _SLOT_META_SIZE]),
+                    bytes(_buf(self._shm)[off : off + _SLOT_META_SIZE]),
                 )
                 if seq2 == sequence and pts2 == pts_ns:
                     return RingFrame(
@@ -579,7 +540,7 @@ class FrameRingReader:
         if not self._current() or self._shm is None or self._header is None:
             return None
         h = self._header
-        buf = self._shm.buf
+        buf = _buf(self._shm)
         (live_write_index,) = struct.unpack_from("<Q", buf, _WRITE_INDEX_OFFSET)
         if live_write_index <= 0:
             return None
@@ -613,4 +574,3 @@ class FrameRingReader:
                 )
             # Torn read — the writer rolled this slot mid-copy; retry once.
         return None
-

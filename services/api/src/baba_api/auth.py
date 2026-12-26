@@ -157,9 +157,7 @@ def require_role_for_writes(minimum: str):
     time so a `viewer` can browse but never mutate, and config/secret routers
     additionally require `admin` to write."""
 
-    async def _dep(
-        request: Request, user: AuthUser = Depends(current_user)
-    ) -> AuthUser:
+    async def _dep(request: Request, user: AuthUser = Depends(current_user)) -> AuthUser:
         if request.method in _READ_METHODS:
             return user
         if not role_at_least(user.role, minimum):
@@ -184,9 +182,7 @@ def peer_or_operator_writes():
     make the reasoning for it as explicit as this one.
     """
 
-    async def _dep(
-        request: Request, user: AuthUser = Depends(current_user)
-    ) -> AuthUser:
+    async def _dep(request: Request, user: AuthUser = Depends(current_user)) -> AuthUser:
         if request.method in _READ_METHODS:
             return user
         if user.is_peer or role_at_least(user.role, "operator"):

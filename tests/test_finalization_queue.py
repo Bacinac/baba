@@ -8,7 +8,7 @@ from baba_event_manager.finalization import FinalizationQueue
 
 
 def record():
-    rec = TrackState(1, 10, 10, 2, "car", .9, 5, (0, 0, 50, 100), 0, 50, 0, 100)
+    rec = TrackState(1, 10, 10, 2, "car", 0.9, 5, (0, 0, 50, 100), 0, 50, 0, 100)
     rec.class_counts = {2: 5}
     rec.inside_zones = {uuid4(): 1}
     rec.enter_emitted = set(rec.inside_zones)
@@ -29,8 +29,16 @@ def test_retry_keeps_the_original_uuid_and_observation_snapshot():
         attempts = []
 
         async def finalize(camera, local_id, rec):
-            attempts.append((camera, local_id, rec.db_track_id, rec.last_seen_ns,
-                             dict(rec.class_counts), dict(rec.inside_zones)))
+            attempts.append(
+                (
+                    camera,
+                    local_id,
+                    rec.db_track_id,
+                    rec.last_seen_ns,
+                    dict(rec.class_counts),
+                    dict(rec.inside_zones),
+                )
+            )
             if len(attempts) == 1:
                 raise RuntimeError("database unavailable")
 
@@ -174,7 +182,7 @@ def test_shutdown_deadline_reports_and_retains_uncommitted_visits(blocked):
             raise RuntimeError("database unavailable")
 
         with pytest.raises(RuntimeError, match="shutdown has 1 uncommitted tracks"):
-            await queue.finish(finalize, timeout_s=.02, retry_s=.01)
+            await queue.finish(finalize, timeout_s=0.02, retry_s=0.01)
         assert len(queue) == 1 and not source.parked_finalized
 
         async def commit(camera, local_id, rec):

@@ -62,12 +62,18 @@
     bindVideo?.(el);
     live = connectLive(el, name, onstate);
     return () => {
-      if (live) { live.close(); live = null; }
+      if (live) {
+        live.close();
+        live = null;
+      }
     };
   });
 
   onDestroy(() => {
-    if (live) { live.close(); live = null; }
+    if (live) {
+      live.close();
+      live = null;
+    }
   });
 </script>
 

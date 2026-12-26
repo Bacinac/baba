@@ -82,8 +82,10 @@ class ApiFaceActivation:
                 if getattr(state, "face_loaded_pair", None) != pair:
                     stack, detector, model = await run_native(
                         make_face_stack_for_model,
-                        yunet_path=Path(path), models_dir=Path("/models"),
-                        model_key=selection.model_key, detector_key=selection.detector_key,
+                        yunet_path=Path(path),
+                        models_dir=Path("/models"),
+                        model_key=selection.model_key,
+                        detector_key=selection.detector_key,
                     )
                     if stack is None or (detector, model) != pair:
                         raise RuntimeError("selected face models could not be loaded")

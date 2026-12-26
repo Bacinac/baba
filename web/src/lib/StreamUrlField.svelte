@@ -13,14 +13,14 @@
     type StreamPreset,
   } from "#lib/streamPresets.js";
 
-  type Props = {
+  interface Props {
     streamUrl: string;
     substreamUrl: string | null;
     analysisStream: AnalysisStream;
     onChange: (v: CameraStreams) => void;
     /** Disable inputs + test while busy (e.g. saving). */
     disabled?: boolean;
-  };
+  }
   let { streamUrl, substreamUrl, analysisStream, onChange, disabled = false }: Props = $props();
 
   const NOTES: Partial<Record<string, MessageKey>> = {
@@ -55,7 +55,8 @@
   // after our own edit — and not clobber the fields on the round trip.
   let last: CameraStreams | null = null;
 
-  const preset = $derived(presets?.find(p => p.id === presetId) ?? null);
+  const preset = $derived(presets?.find((p) => p.id === presetId) ?? null);
+  const note = $derived(preset ? NOTES[preset.id] : undefined);
   const hasSub = $derived(!!preset?.sub);
   const needsPath = $derived(!!preset?.main.includes("{path}"));
   const parts = $derived({ ip, user, pass, path: mainPath });
@@ -71,7 +72,13 @@
 
   const shown = $derived.by(() => {
     if (raw || !preset) return null;
-    return streamsFor(preset, { ...parts, pass: showPass ? pass : "***" }, subPath, hasSub ? choice : "main", analysis);
+    return streamsFor(
+      preset,
+      { ...parts, pass: showPass ? pass : "***" },
+      subPath,
+      hasSub ? choice : "main",
+      analysis,
+    );
   });
 
   const recognisedRaw = $derived(
@@ -110,10 +117,9 @@
   $effect(() => {
     if (!presets && !presetsError) return;
     if (
-      !last
-      || streamUrl !== last.stream_url
-      || substreamUrl !== last.substream_url
-      || analysisStream !== last.analysis_stream
+      streamUrl !== last?.stream_url ||
+      substreamUrl !== last.substream_url ||
+      analysisStream !== last.analysis_stream
     ) {
       hydrate(presets ?? []);
     }
@@ -127,7 +133,7 @@
 
   function pickPreset(id: string) {
     presetId = id;
-    if (!presets?.find(p => p.id === id)?.sub) choice = "main";
+    if (!presets?.find((p) => p.id === id)?.sub) choice = "main";
     emit();
   }
 
@@ -155,9 +161,13 @@
   async function runTest() {
     if (!current.stream_url || testing || disabled) return;
     const targets: { label: MessageKey; url: string }[] = [
-      { label: !raw && choice === "sub" ? "camera_streams_sub" : "camera_streams_main", url: current.stream_url },
+      {
+        label: !raw && choice === "sub" ? "camera_streams_sub" : "camera_streams_main",
+        url: current.stream_url,
+      },
     ];
-    if (current.substream_url) targets.push({ label: "camera_streams_sub", url: current.substream_url });
+    if (current.substream_url)
+      targets.push({ label: "camera_streams_sub", url: current.substream_url });
     testing = true;
     tests = [];
     try {
@@ -168,7 +178,10 @@
         } catch (e) {
           result = {
             ok: false,
-            codec: null, width: null, height: null, fps: null,
+            codec: null,
+            width: null,
+            height: null,
+            fps: null,
             duration_ms: 0,
             error: (e as Error).message,
           };
@@ -198,7 +211,10 @@
         id="stream-url-raw"
         type="text"
         value={rawMain}
-        oninput={(e) => { rawMain = (e.currentTarget as HTMLInputElement).value; emit(); }}
+        oninput={(e) => {
+          rawMain = e.currentTarget.value;
+          emit();
+        }}
         {disabled}
         required
         spellcheck="false"
@@ -215,7 +231,10 @@
         id="substream-url-raw"
         type="text"
         value={rawSub}
-        oninput={(e) => { rawSub = (e.currentTarget as HTMLInputElement).value; emit(); }}
+        oninput={(e) => {
+          rawSub = e.currentTarget.value;
+          emit();
+        }}
         {disabled}
         spellcheck="false"
         autocomplete="off"
@@ -232,7 +251,10 @@
         <select
           id="analysis-stream-raw"
           value={analysis}
-          onchange={(e) => { analysis = (e.currentTarget as HTMLSelectElement).value as AnalysisStream; emit(); }}
+          onchange={(e) => {
+            analysis = e.currentTarget.value as AnalysisStream;
+            emit();
+          }}
           {disabled}
           class={fieldCls}
         >
@@ -252,7 +274,10 @@
           id="cam-ip"
           type="text"
           value={ip}
-          oninput={(e) => { ip = (e.currentTarget as HTMLInputElement).value; emit(); }}
+          oninput={(e) => {
+            ip = e.currentTarget.value;
+            emit();
+          }}
           {disabled}
           spellcheck="false"
           autocomplete="off"
@@ -268,7 +293,10 @@
           id="cam-user"
           type="text"
           value={user}
-          oninput={(e) => { user = (e.currentTarget as HTMLInputElement).value; emit(); }}
+          oninput={(e) => {
+            user = e.currentTarget.value;
+            emit();
+          }}
           {disabled}
           spellcheck="false"
           autocomplete="off"
@@ -285,7 +313,10 @@
             id="cam-pass"
             type={showPass ? "text" : "password"}
             value={pass}
-            oninput={(e) => { pass = (e.currentTarget as HTMLInputElement).value; emit(); }}
+            oninput={(e) => {
+              pass = e.currentTarget.value;
+              emit();
+            }}
             {disabled}
             spellcheck="false"
             autocomplete="off"
@@ -296,7 +327,9 @@
             onclick={() => (showPass = !showPass)}
             tabindex="-1"
             class="absolute inset-y-0 right-1 my-1 rounded px-1.5 text-xs text-baba-text-muted hover:text-baba-text"
-          >{showPass ? t("camera_password_hide") : t("camera_password_show")}</button>
+          >
+            {showPass ? t("camera_password_hide") : t("camera_password_show")}
+          </button>
         </div>
       </div>
     </div>
@@ -309,7 +342,9 @@
         <select
           id="preset"
           value={presetId}
-          onchange={(e) => pickPreset((e.currentTarget as HTMLSelectElement).value)}
+          onchange={(e) => {
+            pickPreset(e.currentTarget.value);
+          }}
           {disabled}
           class={fieldCls}
         >
@@ -327,7 +362,10 @@
         <select
           id="stream-choice"
           value={hasSub ? choice : "main"}
-          onchange={(e) => { choice = (e.currentTarget as HTMLSelectElement).value as StreamChoice; emit(); }}
+          onchange={(e) => {
+            choice = e.currentTarget.value as StreamChoice;
+            emit();
+          }}
           disabled={disabled || !hasSub}
           title={preset && !hasSub ? t("camera_streams_no_sub") : undefined}
           class={fieldCls}
@@ -346,7 +384,10 @@
           <select
             id="analysis-stream"
             value={analysis}
-            onchange={(e) => { analysis = (e.currentTarget as HTMLSelectElement).value as AnalysisStream; emit(); }}
+            onchange={(e) => {
+              analysis = e.currentTarget.value as AnalysisStream;
+              emit();
+            }}
             {disabled}
             class={fieldCls}
           >
@@ -368,7 +409,10 @@
               id="main-path"
               type="text"
               value={mainPath}
-              oninput={(e) => { mainPath = (e.currentTarget as HTMLInputElement).value; emit(); }}
+              oninput={(e) => {
+                mainPath = e.currentTarget.value;
+                emit();
+              }}
               {disabled}
               spellcheck="false"
               autocomplete="off"
@@ -386,7 +430,10 @@
               id="sub-path"
               type="text"
               value={subPath}
-              oninput={(e) => { subPath = (e.currentTarget as HTMLInputElement).value; emit(); }}
+              oninput={(e) => {
+                subPath = e.currentTarget.value;
+                emit();
+              }}
               {disabled}
               spellcheck="false"
               autocomplete="off"
@@ -402,8 +449,8 @@
       <p class="text-xs text-baba-text-faint">{t("camera_analysis_stream_hint")}</p>
     {/if}
 
-    {#if preset && NOTES[preset.id]}
-      <p class="text-s text-baba-text-faint">{t(NOTES[preset.id] as MessageKey)}</p>
+    {#if note}
+      <p class="text-s text-baba-text-faint">{t(note)}</p>
     {/if}
 
     {#if shown}
@@ -415,8 +462,19 @@
   {/if}
 
   <div class="flex flex-wrap items-center gap-3">
-    <Button onclick={runTest} disabled={!current.stream_url || testing || disabled}>{testing ? t("camera_test_testing") : t("camera_test_connection")}</Button>
-    <Button size="small" onclick={toggleRaw} disabled={disabled || (raw && !!rawMain.trim() && !recognisedRaw)} title={raw && !!rawMain.trim() && !recognisedRaw ? t("add_camera_builder_unmatched") : undefined}>{raw ? t("add_camera_use_builder") : t("add_camera_raw_toggle")}</Button>
+    <Button onclick={runTest} disabled={!current.stream_url || testing || disabled}>
+      {testing ? t("camera_test_testing") : t("camera_test_connection")}
+    </Button>
+    <Button
+      size="small"
+      onclick={toggleRaw}
+      disabled={disabled || (raw && !!rawMain.trim() && !recognisedRaw)}
+      title={raw && !!rawMain.trim() && !recognisedRaw
+        ? t("add_camera_builder_unmatched")
+        : undefined}
+    >
+      {raw ? t("add_camera_use_builder") : t("add_camera_raw_toggle")}
+    </Button>
   </div>
 
   {#each tests as test (test.label)}
@@ -426,14 +484,17 @@
         <span class="ml-2 text-baba-text-muted">
           {t("stream_codec")}={test.result.codec ?? "?"}
           · {test.result.width ?? "?"}×{test.result.height ?? "?"}
-          {#if test.result.fps}· {formatNumber(test.result.fps, { maximumFractionDigits: 1 })} {t("stream_fps")}{/if}
+          {#if test.result.fps}· {formatNumber(test.result.fps, { maximumFractionDigits: 1 })}
+            {t("stream_fps")}{/if}
           · {formatNumber(test.result.duration_ms, { maximumFractionDigits: 0 })} ms
         </span>
       </div>
     {:else}
       <div class="rounded border border-red-500/30 bg-red-500/5 px-3 py-2 text-s">
         <span class="font-medium text-red-400">✗ {t(test.label)} · {t("camera_test_failed")}</span>
-        <span class="ml-2 text-baba-text-muted">{test.result.error ?? t("camera_test_unknown_error")}</span>
+        <span class="ml-2 text-baba-text-muted">
+          {test.result.error ?? t("camera_test_unknown_error")}
+        </span>
       </div>
     {/if}
   {/each}

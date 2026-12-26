@@ -35,9 +35,12 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from fast_plate_ocr.inference.hub import OcrModel
 
 log = logging.getLogger(__name__)
 
@@ -62,7 +65,7 @@ _DETECTOR_HUB = {
     "yolov9_s_608": "yolo-v9-s-608-license-plate-end2end",
     "yolov9_t_384": "yolo-v9-t-384-license-plate-end2end",
 }
-_OCR_HUB = {
+_OCR_HUB: dict[str, OcrModel] = {
     "cct_s_v1_global": "cct-s-v1-global-model",
     "european_vit_v2": "european-plates-mobile-vit-v2-model",
 }
@@ -136,7 +139,7 @@ def _unpack_ocr(result: Any) -> tuple[str, float]:
     reading scored 0.00 and the score column carried nothing at all. A missing
     attribute is a wrong assumption about the library and should say so.
     """
-    first = result[0] if isinstance(result, (list, tuple)) and result else result
+    first: Any = result[0] if isinstance(result, (list, tuple)) and result else result
     text_raw = getattr(first, "plate", None)
     if text_raw is not None:
         probs = first.char_probs
@@ -191,7 +194,9 @@ def make_plate_stack(
     try:
         import onnxruntime as ort
         from fast_plate_ocr import LicensePlateRecognizer
-        from open_image_models import create_detector
+        from open_image_models import (
+            create_detector,  # pyright: ignore[reportPrivateImportUsage] — the package sets `__all__` inside a try/else, which a static reader does not follow
+        )
     except ImportError:
         log.info("plate reading disabled — fast-alpr is not installed in this image")
         return None

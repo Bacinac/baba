@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Record BABA's /api GET responses by driving the real UI (Playwright).
 
 Logs in, walks every route (extracting dynamic ids from the list pages first),
@@ -8,14 +7,15 @@ production; the capture is anonymised in a later pass before it ever ships.
     BABA_URL=http://192.0.2.11:5173 BABA_USER=admin BABA_PASS=... \
       python record_baba.py /out/api-fixtures.json
 """
+
 import json
 import os
 import re
 import sys
 import time
 
-from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError  # pyright: ignore[reportMissingImports] — installed only in the Playwright image that records the demo
+from playwright.sync_api import sync_playwright  # pyright: ignore[reportMissingImports] — installed only in the Playwright image that records the demo
 
 BASE = os.environ["BABA_URL"].rstrip("/")
 USER = os.environ.get("BABA_USER", "admin")
@@ -23,10 +23,25 @@ PASS = os.environ["BABA_PASS"]
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/out/api-fixtures.json"
 
 STATIC_ROUTES = [
-    "/", "/live", "/activity", "/identities", "/analytics", "/search",
-    "/settings", "/settings/cameras", "/settings/detection", "/settings/face-recognition",
-    "/settings/notifications", "/settings/storage", "/settings/system", "/settings/users",
-    "/settings/ai", "/settings/audit", "/settings/preferences", "/account", "/about",
+    "/",
+    "/live",
+    "/activity",
+    "/identities",
+    "/analytics",
+    "/search",
+    "/settings",
+    "/settings/cameras",
+    "/settings/detection",
+    "/settings/face-recognition",
+    "/settings/notifications",
+    "/settings/storage",
+    "/settings/system",
+    "/settings/users",
+    "/settings/ai",
+    "/settings/audit",
+    "/settings/preferences",
+    "/account",
+    "/about",
 ]
 
 fixtures = {}
@@ -84,12 +99,16 @@ def main():
 
         # 2) dynamic detail pages — pull ids from what we captured
         idents = fixtures.get("/identities") or fixtures.get("/identities/") or []
-        gids = [i.get("gid") or i.get("id") for i in (idents if isinstance(idents, list) else [])][:4]
+        gids = [i.get("gid") or i.get("id") for i in (idents if isinstance(idents, list) else [])][
+            :4
+        ]
         cams = fixtures.get("/cameras") or []
         cids = [c.get("id") or c.get("slug") for c in (cams if isinstance(cams, list) else [])][:2]
         for gid in filter(None, gids):
             visit(page, f"/identities/{gid}", 0.5)
-        for slug in filter(None, [c.get("slug") for c in (cams if isinstance(cams, list) else [])][:2]):
+        for slug in filter(
+            None, [c.get("slug") for c in (cams if isinstance(cams, list) else [])][:2]
+        ):
             visit(page, f"/live/{slug}", 0.5)
         for cid in filter(None, cids):
             visit(page, f"/settings/cameras/{cid}", 0.5)

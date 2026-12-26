@@ -22,6 +22,7 @@ the accumulator only writes the four real groups.
 from __future__ import annotations
 
 import logging
+from uuid import UUID
 
 import asyncpg
 from baba_core import local_today
@@ -112,7 +113,7 @@ class HeatmapAccumulator:
 async def flush_to_db(
     pool: asyncpg.Pool,
     buckets: dict[tuple[str, str], list[int]],
-    slug_to_uuid: dict[str, object],  # uuid.UUID
+    slug_to_uuid: dict[str, UUID],
 ) -> None:
     """Upsert each (camera, class_group) bucket into today's row.
     Sums into the existing array via application-layer addition because

@@ -183,7 +183,9 @@ _HEATMAP_GROUPS = {"all", "person", "vehicle", "animal", "other"}
 
 
 @analytics_router.get("/analytics/parking")
-async def parking_history(request: Request, days: int = Query(default=7, ge=1, le=90)) -> list[dict[str, Any]]:
+async def parking_history(
+    request: Request, days: int = Query(default=7, ge=1, le=90)
+) -> list[dict[str, Any]]:
     """Parking episodes from the occupancy registry, newest first — who stood
     where, since when, for how long, on what evidence. Open episodes ride
     along with released_at null."""

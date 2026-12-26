@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { without } from "#lib/records.js";
   import { dialog, formatNumber, Button, Card, Tag } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   // Scene-state regions editor: draw a fixed polygon over the live frame,
@@ -79,10 +80,10 @@
   }
 
   onMount(() => {
-    load();
+    void load();
     // Refresh status badges as the evaluator commits transitions — status only,
     // so it never clobbers in-progress edits to the region settings.
-    pollTimer = setInterval(() => load(true), 10000);
+    pollTimer = setInterval(() => void load(true), 10000);
   });
   onDestroy(() => {
     if (pollTimer) clearInterval(pollTimer);
@@ -155,8 +156,7 @@
 
   function setBusy(id: string, label: string | null) {
     if (label === null) {
-      const { [id]: _drop, ...rest } = busy;
-      busy = rest;
+      busy = without(busy, id);
     } else {
       busy = { ...busy, [id]: label };
     }
@@ -188,9 +188,9 @@
   // Latest selectable moment, in the format datetime-local wants. Recomputed
   // per render so the max never lags behind the clock.
   function nowLocalValue(): string {
-    const d = new Date();
-    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-    return d.toISOString().slice(0, 16);
+    return new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
+      .toISOString()
+      .slice(0, 16);
   }
 
   async function capture(r: SceneRegion, label: string) {
@@ -260,7 +260,10 @@
 
   async function renameRegion(r: SceneRegion) {
     const name = r.name.trim();
-    if (!name) { await load(); return; } // reject empty — reload the stored name
+    if (!name) {
+      await load();
+      return;
+    } // reject empty — reload the stored name
     setBusy(r.id, "save");
     try {
       await api.patchSceneRegion(r.id, { name });
@@ -333,7 +336,9 @@
       <p class="mt-1 text-m text-baba-text-faint">{t("scene_states_desc")}</p>
     </div>
     {#if !drawing && !formOpen}
-      <div class="shrink-0"><Button tone="accent" onclick={startDraw}>+ {t("scene_new_region")}</Button></div>
+      <div class="shrink-0">
+        <Button tone="accent" onclick={startDraw}>+ {t("scene_new_region")}</Button>
+      </div>
     {/if}
   </header>
 
@@ -344,7 +349,9 @@
       class="sticky top-2 z-20 flex flex-wrap items-center gap-3 rounded border border-baba-accent/40 bg-baba-panel/95 px-3 py-2 text-m shadow-lg backdrop-blur"
     >
       <span class="text-baba-text-faint">{t("scene_draw_hint")}</span>
-      <Button tone="primary" size="small" onclick={finishDraw} disabled={drawPts.length < 3}>OK ({drawPts.length})</Button>
+      <Button tone="primary" size="small" onclick={finishDraw} disabled={drawPts.length < 3}>
+        OK ({drawPts.length})
+      </Button>
       <Button size="small" onclick={cancelDraw}>{t("scene_cancel")}</Button>
     </div>
   {/if}
@@ -354,59 +361,67 @@
        tracks the video exactly (no letterbox skew) AND the create form + region
        cards below stay on-screen for tall square/fisheye cameras. -->
   <div class="flex justify-center">
-  <div class="relative inline-block overflow-hidden rounded border border-baba-border">
-    <LiveStream slug={cameraSlug} {hasSubstream} class="block h-auto max-h-[60vh] w-auto max-w-full" />
-    <svg
-      bind:this={svgEl}
-      onclick={onSvgClick}
-      ondblclick={onDblClick}
-      role="presentation"
-      viewBox="0 0 100 100"
-      preserveAspectRatio="none"
-      class="absolute inset-0 h-full w-full {drawing ? 'cursor-crosshair' : 'pointer-events-none'}"
-    >
-      {#each regions as r (r.id)}
-        <polygon
-          points={ptsAttr(r.polygon)}
-          fill={r.color}
-          fill-opacity={r.enabled ? 0.18 : 0.06}
-          stroke={r.color}
-          stroke-width="0.4"
-        />
-      {/each}
-      {#if drawing && drawPts.length}
-        <!-- Closed + filled once there are >= 3 points so the enclosed area is
-             obvious; a dashed open polyline while still placing the first few. -->
-        {#if drawPts.length >= 3}
+    <div class="relative inline-block overflow-hidden rounded border border-baba-border">
+      <LiveStream
+        slug={cameraSlug}
+        {hasSubstream}
+        class="block h-auto max-h-[60vh] w-auto max-w-full"
+      />
+      <svg
+        bind:this={svgEl}
+        onclick={onSvgClick}
+        ondblclick={onDblClick}
+        role="presentation"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        class="absolute inset-0 h-full w-full {drawing
+          ? 'cursor-crosshair'
+          : 'pointer-events-none'}"
+      >
+        {#each regions as r (r.id)}
           <polygon
-            points={ptsAttr(drawPts)}
-            fill="#22d3ee"
-            fill-opacity="0.2"
-            stroke="#22d3ee"
+            points={ptsAttr(r.polygon)}
+            fill={r.color}
+            fill-opacity={r.enabled ? 0.18 : 0.06}
+            stroke={r.color}
             stroke-width="0.4"
-            stroke-dasharray="1 1"
           />
-        {:else}
-          <polyline
-            points={ptsAttr(drawPts)}
-            fill="none"
-            stroke="#22d3ee"
-            stroke-width="0.4"
-            stroke-dasharray="1 1"
-          />
-        {/if}
-        {#each drawPts as p}
-          <circle cx={p[0] * 100} cy={p[1] * 100} r="0.8" fill="#22d3ee" />
         {/each}
-      {/if}
-    </svg>
-  </div>
+        {#if drawing && drawPts.length}
+          <!-- Closed + filled once there are >= 3 points so the enclosed area is
+             obvious; a dashed open polyline while still placing the first few. -->
+          {#if drawPts.length >= 3}
+            <polygon
+              points={ptsAttr(drawPts)}
+              fill="#22d3ee"
+              fill-opacity="0.2"
+              stroke="#22d3ee"
+              stroke-width="0.4"
+              stroke-dasharray="1 1"
+            />
+          {:else}
+            <polyline
+              points={ptsAttr(drawPts)}
+              fill="none"
+              stroke="#22d3ee"
+              stroke-width="0.4"
+              stroke-dasharray="1 1"
+            />
+          {/if}
+          {#each drawPts as p, i (i)}
+            <circle cx={p[0] * 100} cy={p[1] * 100} r="0.8" fill="#22d3ee" />
+          {/each}
+        {/if}
+      </svg>
+    </div>
   </div>
 
   {#if formOpen}
     <Card>
       <div>
-        <label class="block text-s text-baba-text-faint" for="scene-name">{t("scene_region_name")}</label>
+        <label class="block text-s text-baba-text-faint" for="scene-name">
+          {t("scene_region_name")}
+        </label>
         <input
           id="scene-name"
           bind:value={formName}
@@ -418,7 +433,9 @@
         <!-- The physical thing this region watches. Two cameras that can see one
              parking space give it the same place, and everything downstream can
              then treat them as one spot instead of guessing from time overlap. -->
-        <label class="block text-s text-baba-text-faint" for="scene-place">{t("scene_region_place")}</label>
+        <label class="block text-s text-baba-text-faint" for="scene-place">
+          {t("scene_region_place")}
+        </label>
         <input
           id="scene-place"
           bind:value={formPlace}
@@ -426,7 +443,9 @@
         />
       </div>
       <div>
-        <label class="block text-s text-baba-text-faint" for="scene-states">{t("scene_states_labels")}</label>
+        <label class="block text-s text-baba-text-faint" for="scene-states">
+          {t("scene_states_labels")}
+        </label>
         <input
           id="scene-states"
           bind:value={formStates}
@@ -436,7 +455,9 @@
       </div>
       {#if createError}<p class="text-m text-red-400">{createError}</p>{/if}
       <div class="flex gap-2">
-        <Button tone="primary" onclick={createRegion} disabled={creating}>{t("scene_create")}</Button>
+        <Button tone="primary" onclick={createRegion} disabled={creating}>
+          {t("scene_create")}
+        </Button>
         <Button onclick={cancelDraw}>{t("scene_cancel")}</Button>
       </div>
     </Card>
@@ -463,7 +484,9 @@
                 type="text"
                 bind:value={r.name}
                 onblur={() => renameRegion(r)}
-                onkeydown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                onkeydown={(e) => {
+                  if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                }}
                 aria-label={t("scene_region_name")}
                 class="min-w-0 rounded border border-transparent bg-transparent px-1 py-0.5 font-medium hover:border-baba-border focus:border-baba-accent focus:outline-none"
               />
@@ -474,7 +497,9 @@
                 type="text"
                 value={r.place ?? ""}
                 onblur={(e) => setPlace(r, (e.target as HTMLInputElement).value)}
-                onkeydown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                onkeydown={(e) => {
+                  if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                }}
                 aria-label={t("scene_region_place")}
                 class="min-w-0 rounded border border-transparent bg-transparent px-1 py-0.5 font-mono
                        hover:border-baba-border focus:border-baba-accent focus:outline-none"
@@ -485,13 +510,16 @@
               {#if r.status?.unsure}
                 <Tag tone="warn" title={t("scene_unsure_hint")}>{t("scene_unsure")}</Tag>
                 <span class="text-s text-baba-text-faint">
-                  {#if r.status.unsure_since}{dt.hms(r.status.unsure_since)} · {/if}{t("scene_unsure_held")}
+                  {#if r.status.unsure_since}{dt.hms(r.status.unsure_since)} ·
+                  {/if}{t("scene_unsure_held")}
                   <span class="font-mono">{r.status.current_state ?? "—"}</span>
                 </span>
               {:else}
                 <span class="font-mono"><Tag>{r.status?.current_state ?? "—"}</Tag></span>
                 {#if r.status?.current_state_since}
-                  <span class="text-s text-baba-text-faint">{dt.hms(r.status.current_state_since)}</span>
+                  <span class="text-s text-baba-text-faint">
+                    {dt.hms(r.status.current_state_since)}
+                  </span>
                 {/if}
               {/if}
             </div>
@@ -502,7 +530,7 @@
             {#if r.states.length < 2}
               <p class="text-s text-amber-400">{t("scene_need_two_states")}</p>
             {/if}
-            {#each r.states as label}
+            {#each r.states as label (label)}
               {@const protos = protosFor(r, label)}
               {@const measured = label === "blinded"}
               <div class="grid grid-cols-[5.5rem_1fr_auto] items-center gap-3">
@@ -511,28 +539,38 @@
                   <span class="text-s text-baba-text-faint">{t("scene_measured_state")}</span>
                   <span></span>
                 {:else}
-                <div class="flex flex-wrap gap-1">
-                  {#each protos as p (p.id)}
-                    <div class="group relative">
-                      {#if p.crop_path}
-                        <img
-                          src={thumbnailUrl(p.crop_path)}
-                          alt={label}
-                          class="h-16 w-auto rounded object-contain"
-                        />
-                      {/if}
-                      <button
-                        onclick={() => removePrototype(p)}
-                        class="absolute -right-1 -top-1 hidden h-4 w-4 items-center justify-center rounded-full bg-red-600 text-2xs text-white group-hover:flex"
-                        aria-label={t("dialog_delete")}
-                      >×</button>
-                    </div>
-                  {/each}
-                  {#if protos.length === 0}
-                    <span class="text-s text-baba-text-faint">{t("scene_no_prototypes")}</span>
-                  {/if}
-                </div>
-                <div class="shrink-0"><Button size="small" onclick={() => capture(r, label)} disabled={busy[r.id] === `cap:${label}`}>{busy[r.id] === `cap:${label}` ? t("scene_capturing") : t("scene_capture")}</Button></div>
+                  <div class="flex flex-wrap gap-1">
+                    {#each protos as p (p.id)}
+                      <div class="group relative">
+                        {#if p.crop_path}
+                          <img
+                            src={thumbnailUrl(p.crop_path)}
+                            alt={label}
+                            class="h-16 w-auto rounded object-contain"
+                          />
+                        {/if}
+                        <button
+                          onclick={() => removePrototype(p)}
+                          class="absolute -right-1 -top-1 hidden h-4 w-4 items-center justify-center rounded-full bg-red-600 text-2xs text-white group-hover:flex"
+                          aria-label={t("dialog_delete")}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    {/each}
+                    {#if protos.length === 0}
+                      <span class="text-s text-baba-text-faint">{t("scene_no_prototypes")}</span>
+                    {/if}
+                  </div>
+                  <div class="shrink-0">
+                    <Button
+                      size="small"
+                      onclick={() => capture(r, label)}
+                      disabled={busy[r.id] === `cap:${label}`}
+                    >
+                      {busy[r.id] === `cap:${label}` ? t("scene_capturing") : t("scene_capture")}
+                    </Button>
+                  </div>
                 {/if}
               </div>
             {/each}
@@ -545,13 +583,14 @@
                 type="datetime-local"
                 max={nowLocalValue()}
                 bind:value={
-                  () => captureAt[r.id] ?? "",
-                  (v) => (captureAt = { ...captureAt, [r.id]: v })
+                  () => captureAt[r.id] ?? "", (v) => (captureAt = { ...captureAt, [r.id]: v })
                 }
                 class="rounded border border-baba-border bg-baba-bg px-2 py-1 text-s text-baba-text"
               />
               {#if captureAt[r.id]}
-                <Button size="small" onclick={() => (captureAt = { ...captureAt, [r.id]: "" })}>{t("scene_capture_at_clear")}</Button>
+                <Button size="small" onclick={() => (captureAt = { ...captureAt, [r.id]: "" })}>
+                  {t("scene_capture_at_clear")}
+                </Button>
               {/if}
             </div>
             <p class="text-s text-baba-text-faint">{t("scene_capture_at_hint")}</p>
@@ -560,7 +599,9 @@
 
           <!-- Test + diagnostics -->
           <div class="mt-3 flex flex-wrap items-center gap-3">
-            <Button size="small" onclick={() => test(r)} disabled={busy[r.id] === "test"}>{busy[r.id] === "test" ? t("scene_testing") : t("scene_test")}</Button>
+            <Button size="small" onclick={() => test(r)} disabled={busy[r.id] === "test"}>
+              {busy[r.id] === "test" ? t("scene_testing") : t("scene_test")}
+            </Button>
             {#if tr}
               {#if tr.error}
                 <span class="text-m text-red-400">{tr.error}</span>
@@ -569,13 +610,22 @@
                   {t("scene_raw_label")}:
                   <span class="font-mono">{tr.raw_label ?? t("scene_unknown")}</span>
                   {#if tr.distance !== null}
-                    · {t("scene_distance")} {formatNumber(tr.distance, { minimumFractionDigits: 3, maximumFractionDigits: 3 })}
+                    · {t("scene_distance")}
+                    {formatNumber(tr.distance, {
+                      minimumFractionDigits: 3,
+                      maximumFractionDigits: 3,
+                    })}
                   {/if}
                 </span>
                 {#if Object.keys(tr.per_state).length}
                   <span class="flex flex-wrap items-center gap-1.5 text-s text-baba-text-faint">
-                    {#each Object.entries(tr.per_state) as [k, v]}
-                      <span class="font-mono"><Tag tone="quiet">{k} {formatNumber(v, { minimumFractionDigits: 3, maximumFractionDigits: 3 })}</Tag></span>
+                    {#each Object.entries(tr.per_state) as [k, v] (k)}
+                      <span class="font-mono">
+                        <Tag tone="quiet">
+                          {k}
+                          {formatNumber(v, { minimumFractionDigits: 3, maximumFractionDigits: 3 })}
+                        </Tag>
+                      </span>
                     {/each}
                   </span>
                 {/if}
@@ -622,12 +672,17 @@
             </label>
           </div>
           <p class="mt-2 text-s text-baba-text-faint">
-            {t("scene_reaction_hint")} ≈ <span class="font-mono text-baba-text">{r.sample_interval_s * r.hysteresis_n}s</span>
+            {t("scene_reaction_hint")} ≈
+            <span class="font-mono text-baba-text">{r.sample_interval_s * r.hysteresis_n}s</span>
           </p>
 
           <div class="mt-3 flex items-center justify-between">
-            <Button tone="accent" onclick={() => saveSettings(r)} disabled={busy[r.id] === "save"}>{busy[r.id] === "save" ? "…" : t("scene_save")}</Button>
-            <Button tone="danger" onclick={() => removeRegion(r)}>{t("scene_delete_region")}</Button>
+            <Button tone="accent" onclick={() => saveSettings(r)} disabled={busy[r.id] === "save"}>
+              {busy[r.id] === "save" ? "…" : t("scene_save")}
+            </Button>
+            <Button tone="danger" onclick={() => removeRegion(r)}>
+              {t("scene_delete_region")}
+            </Button>
           </div>
         </Card>
       {/each}

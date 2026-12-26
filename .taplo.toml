@@ -1,0 +1,15 @@
+exclude = [
+    # Installed or scratch, never written by hand.
+    ".git/**",
+    ".venv/**",
+    "**/node_modules/**",
+    # Each submodule is its own repository with its own gate.
+    "core/src/home_core/**",
+    "web/src/lib/kit/**",
+]
+
+[formatting]
+# The width ruff and Prettier hold the code to.
+column_width = 100
+# The indent uv writes when it edits a pyproject.toml.
+indent_string = "    "

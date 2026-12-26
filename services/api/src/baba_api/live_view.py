@@ -367,18 +367,16 @@ async def live_parked(
     """Which named vehicle stands in which place, one row per camera viewing
     it. The join itself lives in baba_core.parked, shared with the DIDA state
     snapshot so the Live badge and the mirror never disagree."""
-    out = []
-    for pv in await parked_assignments(request.app.state.pool):
-        for cam_id in pv.camera_ids:
-            out.append(
-                {
-                    "camera_id": cam_id,
-                    "place": pv.place,
-                    "name": pv.name,
-                    "since": pv.since.isoformat(),
-                }
-            )
-    return out
+    return [
+        {
+            "camera_id": cam_id,
+            "place": pv.place,
+            "name": pv.name,
+            "since": pv.since.isoformat(),
+        }
+        for pv in await parked_assignments(request.app.state.pool)
+        for cam_id in pv.camera_ids
+    ]
 
 
 @live_router.get("/live/status")

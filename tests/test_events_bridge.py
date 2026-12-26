@@ -82,10 +82,18 @@ def test_an_arrival_rides_its_own_subject():
     stream to find them: 29510 `object_parked` rows a week for two useful ones,
     over a link that is 0.79 Mbit/s at one of the sites. Same reasoning that
     already gives a doorbell press its own subject."""
-    published = _run(_row("vehicle_arrived", {
-        "place": "P4", "name": "Goran", "stood_s": None,
-        "started_at": "2026-08-27T15:54:53+00:00",
-        "ended_at": "2026-08-27T15:55:53+00:00"}))
+    published = _run(
+        _row(
+            "vehicle_arrived",
+            {
+                "place": "P4",
+                "name": "Goran",
+                "stood_s": None,
+                "started_at": "2026-08-27T15:54:53+00:00",
+                "ended_at": "2026-08-27T15:55:53+00:00",
+            },
+        )
+    )
     place = [m for s, m in published if s == f"baba.place.{CAM}"]
     assert len(place) == 1, "one publish on the place subject"
     assert place[0]["kind"] == "vehicle_arrived" and place[0]["place"] == "P4"

@@ -15,18 +15,20 @@
 -- the oldest segments (any camera) down to `disk_low_water_pct`.
 
 CREATE TABLE IF NOT EXISTS recording_settings (
-    id                      smallint    PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-    mode                    text        NOT NULL DEFAULT 'continuous'
-                                        CHECK (mode IN ('continuous', 'activity')),
+    id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    mode text NOT NULL DEFAULT 'continuous'
+    CHECK (mode IN ('continuous', 'activity')),
     -- Hard age cap (days) for ALL cameras. Supersedes cameras.retention_days.
-    retention_days          int         NOT NULL DEFAULT 7   CHECK (retention_days BETWEEN 1 AND 365),
+    retention_days int NOT NULL DEFAULT 7 CHECK (retention_days BETWEEN 1 AND 365),
     -- Disk safety net (% of the media volume).
-    disk_high_water_pct     int         NOT NULL DEFAULT 85  CHECK (disk_high_water_pct BETWEEN 50 AND 99),
-    disk_low_water_pct      int         NOT NULL DEFAULT 75  CHECK (disk_low_water_pct BETWEEN 40 AND 98),
+    disk_high_water_pct int NOT NULL DEFAULT 85 CHECK (disk_high_water_pct BETWEEN 50 AND 99),
+    disk_low_water_pct int NOT NULL DEFAULT 75 CHECK (disk_low_water_pct BETWEEN 40 AND 98),
     -- Activity mode: minutes of always-kept continuous buffer before the
     -- "keep only segments with activity" rule kicks in.
-    activity_buffer_minutes int         NOT NULL DEFAULT 60  CHECK (activity_buffer_minutes BETWEEN 5 AND 1440),
-    updated_at              timestamptz NOT NULL DEFAULT now(),
+    activity_buffer_minutes int NOT NULL DEFAULT 60 CHECK (
+        activity_buffer_minutes BETWEEN 5 AND 1440
+    ),
+    updated_at timestamptz NOT NULL DEFAULT now(),
     CHECK (disk_low_water_pct < disk_high_water_pct)
 );
 

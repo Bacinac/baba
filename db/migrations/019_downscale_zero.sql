@@ -6,5 +6,5 @@
 
 ALTER TABLE cameras DROP CONSTRAINT IF EXISTS cameras_downscale_max_edge_check;
 ALTER TABLE cameras
-    ADD CONSTRAINT cameras_downscale_max_edge_check
-    CHECK (downscale_max_edge = 0 OR downscale_max_edge >= 320);
+ADD CONSTRAINT cameras_downscale_max_edge_check
+CHECK (downscale_max_edge = 0 OR downscale_max_edge >= 320);

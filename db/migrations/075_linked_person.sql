@@ -8,17 +8,17 @@
 --     and "probably its owner" is the same class of weak evidence that keeps
 --     body appearance from ever naming a face identity.
 ALTER TABLE identity_labels
-    ADD COLUMN IF NOT EXISTS linked_person uuid;
+ADD COLUMN IF NOT EXISTS linked_person uuid;
 
 COMMENT ON COLUMN identity_labels.linked_person IS
-    'For vehicle identities: the person identity (global_id) this vehicle '
-    'belongs to. Lets a departure close the person''s presence episodes; '
-    'never used to name anyone.';
+'For vehicle identities: the person identity (global_id) this vehicle '
+'belongs to. Lets a departure close the person''s presence episodes; '
+'never used to name anyone.';
 
 -- The new close reason. The CHECK carries an auto-generated name, so it is
 -- dropped by that name and re-created with the extended list.
 ALTER TABLE presence_episodes
-    DROP CONSTRAINT IF EXISTS presence_episodes_closed_by_check;
+DROP CONSTRAINT IF EXISTS presence_episodes_closed_by_check;
 ALTER TABLE presence_episodes
-    ADD CONSTRAINT presence_episodes_closed_by_check
-    CHECK (closed_by IN ('elsewhere', 'absence', 'stale', 'vehicle'));
+ADD CONSTRAINT presence_episodes_closed_by_check
+CHECK (closed_by IN ('elsewhere', 'absence', 'stale', 'vehicle'));

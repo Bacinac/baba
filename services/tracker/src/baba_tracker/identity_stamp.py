@@ -158,7 +158,8 @@ class IdentityStamp:
         if cur != prev:
             log.info(
                 "identity references loaded: %d identit(ies), %d photo embedding(s)",
-                len(self._refs), cur,
+                len(self._refs),
+                cur,
             )
 
     def _match(self, kind: str, emb: np.ndarray) -> tuple[str, str] | None:
@@ -214,14 +215,13 @@ class IdentityStamp:
                         st.gid, st.name = m
                         log.info(
                             "identity stamped cam=%s track=%s -> %r (%s)",
-                            cam, w.track_id, st.name, kind,
+                            cam,
+                            w.track_id,
+                            st.name,
+                            kind,
                         )
             if st.gid:
-                out.append(
-                    msgspec.structs.replace(
-                        w, identity_gid=st.gid, identity_name=st.name
-                    )
-                )
+                out.append(msgspec.structs.replace(w, identity_gid=st.gid, identity_name=st.name))
             else:
                 out.append(w)
         self._gc(ts_ns)

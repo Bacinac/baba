@@ -21,19 +21,23 @@
 ALTER TABLE tracks ADD COLUMN IF NOT EXISTS face_px real;
 
 COMMENT ON COLUMN tracks.face_px IS
-    'Smaller side, in pixels, of the face box behind this track''s '
-    'face_embedding. A face under the identification floor may support a '
-    'within-visit body anchor but never names anybody.';
+'Smaller side, in pixels, of the face box behind this track''s '
+'face_embedding. A face under the identification floor may support a '
+'within-visit body anchor but never names anybody.';
 
 -- Backfill from the samples, so the floor applies to the history that is
 -- already the candidate pool rather than only to what arrives next.
 UPDATE tracks t
-   SET face_px = s.px
-  FROM (SELECT track_id, max(face_px) AS px
-          FROM track_embedding_samples
-         WHERE face_embedding IS NOT NULL AND face_px IS NOT NULL
-         GROUP BY track_id) s
- WHERE s.track_id = t.id AND t.face_px IS NULL;
+SET face_px = s.px
+FROM (
+    SELECT
+        track_id,
+        max(face_px) AS px
+    FROM track_embedding_samples
+    WHERE face_embedding IS NOT NULL AND face_px IS NOT NULL
+    GROUP BY track_id
+) AS s
+WHERE s.track_id = t.id AND t.face_px IS NULL;
 
 CREATE INDEX IF NOT EXISTS tracks_face_px_idx ON tracks (face_px)
-    WHERE face_embedding IS NOT NULL;
+WHERE face_embedding IS NOT NULL;

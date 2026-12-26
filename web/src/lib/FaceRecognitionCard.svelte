@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { formatNumber, Button, Card, Notice, Tag, type TagTone, SaveButton } from "#lib/kit/index.js";
+  import {
+    formatNumber,
+    Button,
+    Card,
+    Notice,
+    Tag,
+    type TagTone,
+    SaveButton,
+  } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { onDestroy, onMount } from "svelte";
   import {
@@ -32,12 +40,20 @@
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let activationTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
+  // Read through a call: the compiler carries "not disposed" from one check
+  // across every await that follows it, and the component can go during those.
+  function gone(): boolean {
+    return disposed;
+  }
   let settingsSeq = 0;
 
   function activationReady(): boolean {
-    return !!settings && settings.activation_status === "active" &&
+    return (
+      !!settings &&
+      settings.activation_status === "active" &&
       settings.active_model_key === settings.model_key &&
-      settings.active_detector_key === settings.detector_key;
+      settings.active_detector_key === settings.detector_key
+    );
   }
 
   function recomputeBusy(): boolean {
@@ -47,13 +63,16 @@
   function scheduleActivation() {
     if (activationTimer !== null) clearTimeout(activationTimer);
     activationTimer = null;
-    if (!disposed && (settings?.activation_status === "pending" || recomputeBusy() || activationPollError !== null)) {
-      activationTimer = setTimeout(pollActivation, 1500);
+    if (
+      !gone() &&
+      (settings?.activation_status === "pending" || recomputeBusy() || activationPollError !== null)
+    ) {
+      activationTimer = setTimeout(() => void pollActivation(), 1500);
     }
   }
 
   async function attachRecompute(jobId: string | null, restart = false) {
-    if (disposed || (attachedJobId === jobId && (!restart || jobId === null))) return;
+    if (gone() || (attachedJobId === jobId && (!restart || jobId === null))) return;
     attachedJobId = jobId;
     jobSeq++;
     if (pollTimer !== null) clearTimeout(pollTimer);
@@ -75,14 +94,15 @@
     const pollSeq = ++activationPollSeq;
     try {
       const current = await api.getFaceRecognitionSettings();
-      if (disposed || seq !== settingsSeq || pollSeq !== activationPollSeq) return;
+      if (gone() || seq !== settingsSeq || pollSeq !== activationPollSeq) return;
       activationPollError = null;
       settings = current;
       await attachRecompute(current.recompute_job_id);
     } catch (e) {
-      if (!disposed && seq === settingsSeq && pollSeq === activationPollSeq) activationPollError = (e as Error).message;
+      if (!gone() && seq === settingsSeq && pollSeq === activationPollSeq)
+        activationPollError = (e as Error).message;
     } finally {
-      if (!disposed && seq === settingsSeq && pollSeq === activationPollSeq) scheduleActivation();
+      if (!gone() && seq === settingsSeq && pollSeq === activationPollSeq) scheduleActivation();
     }
   }
 
@@ -96,7 +116,7 @@
         api.listFaceDetectors(),
         api.getFaceRecognitionSettings(),
       ]);
-      if (disposed || seq !== settingsSeq) return;
+      if (gone() || seq !== settingsSeq) return;
       models = modelsList;
       detectors = detectorsList;
       settings = current;
@@ -106,9 +126,9 @@
       await attachRecompute(current.recompute_job_id);
       scheduleActivation();
     } catch (e) {
-      if (!disposed && seq === settingsSeq) error = (e as Error).message;
+      if (!gone() && seq === settingsSeq) error = (e as Error).message;
     } finally {
-      if (!disposed && seq === settingsSeq) loading = false;
+      if (!gone() && seq === settingsSeq) loading = false;
     }
   }
 
@@ -120,13 +140,8 @@
     if (activationTimer !== null) clearTimeout(activationTimer);
   });
 
-  function selectedModel(): FaceModel | null {
-    return models.find((m) => m.key === modelKey) ?? null;
-  }
-
-  function selectedDetector(): FaceDetector | null {
-    return detectors.find((d) => d.key === detectorKey) ?? null;
-  }
+  let selectedModel = $derived(models.find((m) => m.key === modelKey) ?? null);
+  let selectedDetector = $derived(detectors.find((d) => d.key === detectorKey) ?? null);
 
   function hasUnsavedChanges(): boolean {
     if (!settings) return false;
@@ -151,15 +166,15 @@
   }
 
   async function save() {
-    if (disposed || saving) return;
-    const m = selectedModel();
+    if (gone() || saving) return;
+    const m = selectedModel;
     if (m && !m.bundled_with_baba && !m.file_present) {
       error =
         `${m.name} ${t("fr_weights_missing_prefix")} /models/${m.model_filename}. ` +
         t("fr_weights_missing_suffix");
       return;
     }
-    const d = selectedDetector();
+    const d = selectedDetector;
     if (d && !d.bundled_with_baba && !d.file_present) {
       error =
         `${d.name} ${t("fr_weights_missing_prefix")} /models/${d.model_filename}. ` +
@@ -175,16 +190,16 @@
     error = null;
     try {
       const current = await api.saveFaceRecognitionSettings(body);
-      if (disposed || seq !== settingsSeq) return;
+      if (gone() || seq !== settingsSeq) return;
       settings = current;
       modelKey = settings.model_key;
       detectorKey = settings.detector_key;
       threshold = settings.match_threshold;
       await attachRecompute(current.recompute_job_id, true);
     } catch (e) {
-      if (!disposed && seq === settingsSeq) error = (e as Error).message;
+      if (!gone() && seq === settingsSeq) error = (e as Error).message;
     } finally {
-      if (!disposed && seq === settingsSeq) {
+      if (!gone() && seq === settingsSeq) {
         saving = false;
         scheduleActivation();
       }
@@ -192,29 +207,29 @@
   }
 
   async function pollRecompute(jobId: string, seq = jobSeq) {
-    if (disposed || seq !== jobSeq || jobId !== attachedJobId) return;
+    if (gone() || seq !== jobSeq || jobId !== attachedJobId) return;
     pollTimer = null;
     try {
       const current = await api.getFaceRecomputeStatus(jobId);
-      if (disposed || seq !== jobSeq || jobId !== attachedJobId) return;
+      if (gone() || seq !== jobSeq || jobId !== attachedJobId) return;
       recomputePollError = null;
       activeJob = current;
       startingRecompute = false;
       if (current.status === "pending" || current.status === "running") {
-        pollTimer = setTimeout(() => pollRecompute(jobId, seq), 1500);
+        pollTimer = setTimeout(() => void pollRecompute(jobId, seq), 1500);
       } else {
         await pollActivation();
       }
     } catch (e) {
-      if (!disposed && seq === jobSeq && jobId === attachedJobId) {
+      if (!gone() && seq === jobSeq && jobId === attachedJobId) {
         recomputePollError = (e as Error).message;
-        pollTimer = setTimeout(() => pollRecompute(jobId, seq), 1500);
+        pollTimer = setTimeout(() => void pollRecompute(jobId, seq), 1500);
       }
     }
   }
 
   async function startRecompute() {
-    if (disposed || saving || !activationReady() || recomputeBusy()) return;
+    if (gone() || saving || !activationReady() || recomputeBusy()) return;
     const seq = ++settingsSeq;
     if (activationTimer !== null) clearTimeout(activationTimer);
     activationTimer = null;
@@ -222,23 +237,23 @@
     error = null;
     try {
       const { job_id } = await api.startFaceRecompute();
-      if (disposed || seq !== settingsSeq) return;
+      if (gone() || seq !== settingsSeq) return;
       await attachRecompute(job_id);
     } catch (e) {
-      if (!disposed && seq === settingsSeq) {
+      if (!gone() && seq === settingsSeq) {
         startingRecompute = false;
         error = (e as Error).message;
       }
     } finally {
-      if (!disposed && seq === settingsSeq) scheduleActivation();
+      if (!gone() && seq === settingsSeq) scheduleActivation();
     }
   }
 
   function thresholdLabel(v: number): string {
-    if (v < 0.30) return t("fr_threshold_very_strict");
+    if (v < 0.3) return t("fr_threshold_very_strict");
     if (v < 0.45) return t("fr_threshold_strict");
-    if (v < 0.60) return t("fr_threshold_balanced");
-    if (v < 0.80) return t("fr_threshold_loose");
+    if (v < 0.6) return t("fr_threshold_balanced");
+    if (v < 0.8) return t("fr_threshold_loose");
     return t("fr_threshold_very_loose");
   }
 
@@ -286,8 +301,8 @@
               </option>
             {/each}
           </select>
-          {#if selectedDetector()}
-            {@const det = selectedDetector()!}
+          {#if selectedDetector}
+            {@const det = selectedDetector}
             {@const tb = tierBadge(det.tier)}
             <div class="flex flex-wrap items-center gap-2 text-s">
               <Tag tone={tb.tone}>{tb.label}</Tag>
@@ -317,8 +332,8 @@
               </option>
             {/each}
           </select>
-          {#if selectedModel()}
-            {@const m = selectedModel()!}
+          {#if selectedModel}
+            {@const m = selectedModel}
             {@const tb = tierBadge(m.tier)}
             <div class="flex flex-wrap items-center gap-2 text-s">
               <Tag tone={tb.tone}>{tb.label}</Tag>
@@ -338,7 +353,10 @@
     <!-- Section 2: Threshold -->
     <Card title={t("fr_match_threshold")}>
       {#snippet actions()}
-        <span class="font-mono text-m">{formatNumber(threshold, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span class="text-baba-text-faint">· {thresholdLabel(threshold)}</span></span>
+        <span class="font-mono text-m">
+          {formatNumber(threshold, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          <span class="text-baba-text-faint">· {thresholdLabel(threshold)}</span>
+        </span>
       {/snippet}
       <input
         type="range"
@@ -357,7 +375,10 @@
     <!-- Section 3: Status -->
     <Card title={t("fr_status")}>
       {#snippet actions()}
-        {#if settings}<span class="text-s text-baba-text-faint">{t("fr_updated")} {dt.full(settings.updated_at)}</span>{/if}
+        {#if settings}<span class="text-s text-baba-text-faint">
+            {t("fr_updated")}
+            {dt.full(settings.updated_at)}
+          </span>{/if}
       {/snippet}
       {#if settings.activation_status === "pending"}
         <Notice>{t("fr_activation_pending")}</Notice>
@@ -403,7 +424,9 @@
       </dl>
 
       {#if needsRecompute() || modelChangeRequiresRecompute()}
-        <div class="mt-3 rounded border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-s text-amber-300">
+        <div
+          class="mt-3 rounded border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-s text-amber-300"
+        >
           {#if modelChangeRequiresRecompute()}
             {t("fr_recompute_on_save")}
           {:else}
@@ -422,10 +445,21 @@
           {t("fr_byom_note")} <code class="rounded bg-baba-bg px-1">/models/</code>.
         </p>
         <div class="flex flex-wrap gap-2">
-          <Button onclick={startRecompute} disabled={!activationReady() || saving || recomputeBusy()} title={t("fr_action_force_recompute_title")}>
+          <Button
+            onclick={startRecompute}
+            disabled={!activationReady() || saving || recomputeBusy()}
+            title={t("fr_action_force_recompute_title")}
+          >
             {t("fr_action_force_recompute")}
           </Button>
-          <SaveButton dirty={hasUnsavedChanges() || settings.activation_status === "error"} {saving} label={settings.activation_status === "error" && !hasUnsavedChanges() ? t("fr_retry_activation") : undefined} onclick={save} />
+          <SaveButton
+            dirty={hasUnsavedChanges() || settings.activation_status === "error"}
+            {saving}
+            label={settings.activation_status === "error" && !hasUnsavedChanges()
+              ? t("fr_retry_activation")
+              : undefined}
+            onclick={save}
+          />
         </div>
       </div>
 
@@ -433,7 +467,9 @@
         <div class="mt-4 rounded border border-baba-border bg-baba-bg/50 px-3 py-3 text-s">
           <div class="flex items-center justify-between gap-3">
             <span class="text-baba-text-muted">
-              <span class="font-mono">{activeJob.model_key}</span> · {jobStatusLabel(activeJob.status)}
+              <span class="font-mono">{activeJob.model_key}</span> · {jobStatusLabel(
+                activeJob.status,
+              )}
             </span>
             <span class="font-mono">
               {activeJob.processed} / {activeJob.total} ({jobProgressPct(activeJob)}%)
@@ -447,8 +483,11 @@
           </div>
           {#if activeJob.status === "done"}
             <p class="mt-2 text-emerald-400">
-              ✓ {activeJob.succeeded} {t("fr_job_embedded")} · {activeJob.no_face} {t("fr_job_no_face")} ·
-              {activeJob.missing_file} {t("fr_job_missing")}
+              ✓ {activeJob.succeeded}
+              {t("fr_job_embedded")} · {activeJob.no_face}
+              {t("fr_job_no_face")} ·
+              {activeJob.missing_file}
+              {t("fr_job_missing")}
             </p>
           {:else if activeJob.status === "failed"}
             <p class="mt-2 text-red-400">

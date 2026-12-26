@@ -1,12 +1,20 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { formatNumber, Button, Card, Tag } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
-  import { api, type Camera, type DiscoveredCamera, type DiscoverResult, type ProbeResult, type StreamCandidate } from "#lib/api/index.js";
+  import {
+    api,
+    type Camera,
+    type DiscoveredCamera,
+    type DiscoverResult,
+    type ProbeResult,
+    type StreamCandidate,
+  } from "#lib/api/index.js";
 
-  type Props = {
+  interface Props {
     onCameraAdded: () => void;
     existingByHost?: Map<string, Camera>;
-  };
+  }
   let { onCameraAdded, existingByHost }: Props = $props();
 
   let subnet = $state("192.168.1.0/24");
@@ -84,12 +92,12 @@
   }
   let mainCandidate = $derived.by(() => {
     if (!probeResult || probeResult.candidates.length === 0) return null;
-    return probeResult.candidates.reduce((a, b) => pixelArea(b) > pixelArea(a) ? b : a);
+    return probeResult.candidates.reduce((a, b) => (pixelArea(b) > pixelArea(a) ? b : a));
   });
   let subCandidate = $derived.by(() => {
     if (!probeResult || !mainCandidate || probeResult.candidates.length < 2) return null;
-    const others = probeResult.candidates.filter(c => c !== mainCandidate);
-    const smallest = others.reduce((a, b) => pixelArea(b) < pixelArea(a) ? b : a);
+    const others = probeResult.candidates.filter((c) => c !== mainCandidate);
+    const smallest = others.reduce((a, b) => (pixelArea(b) < pixelArea(a) ? b : a));
     return pixelArea(smallest) < pixelArea(mainCandidate) ? smallest : null;
   });
 
@@ -99,7 +107,7 @@
     // If user clicked the main candidate and a sub exists, pair them. If they
     // clicked the sub (or an "other" mid-tier candidate), respect that as a
     // single-stream choice — they're opting out of dual-stream deliberately.
-    const sub = (cand === mainCandidate && subCandidate) ? subCandidate.stream_url : null;
+    const sub = cand === mainCandidate && subCandidate ? subCandidate.stream_url : null;
     try {
       await api.quickaddCamera({
         stream_url: cand.stream_url,
@@ -119,7 +127,6 @@
 </script>
 
 <Card title={t("discover_title")}>
-
   <form class="mt-3 flex items-end gap-3" onsubmit={scan}>
     <div class="flex-1 min-w-[14rem]">
       <label class="block text-s text-baba-text-muted" for="subnet">
@@ -136,21 +143,28 @@
         placeholder={t("discover_subnet_placeholder")}
       />
     </div>
-    <Button tone="primary" type="submit" disabled={scanning}>{scanning ? t("discover_scanning") : t("discover_scan")}</Button>
+    <Button tone="primary" type="submit" disabled={scanning}>
+      {scanning ? t("discover_scanning") : t("discover_scan")}
+    </Button>
   </form>
 
   {#if scanError}<p class="mt-3 text-m text-red-400">{scanError}</p>{/if}
 
   {#if result}
     <p class="mt-3 text-s text-baba-text-faint">
-      {t("discover_found")} {formatNumber(result.found.length, { maximumFractionDigits: 1 })} ·
-      {formatNumber(result.scanned, { maximumFractionDigits: 1 })} {t("discover_scanned")} {formatNumber(result.duration_ms / 1000, { maximumFractionDigits: 1 })} s
+      {t("discover_found")}
+      {formatNumber(result.found.length, { maximumFractionDigits: 1 })} ·
+      {formatNumber(result.scanned, { maximumFractionDigits: 1 })}
+      {t("discover_scanned")}
+      {formatNumber(result.duration_ms / 1000, { maximumFractionDigits: 1 })} s
     </p>
 
     {#if result.found.length === 0}
       <p class="mt-2 text-m text-baba-text-faint">{t("discover_no_results")}</p>
     {:else}
-      <ul class="mt-3 divide-y divide-baba-border overflow-hidden rounded border border-baba-border">
+      <ul
+        class="mt-3 divide-y divide-baba-border overflow-hidden rounded border border-baba-border"
+      >
         {#each result.found as cam (cam.ip)}
           {@const existing = existingByHost?.get(cam.ip)}
           <li class="bg-baba-panel-2" class:opacity-60={existing}>
@@ -160,9 +174,11 @@
                 <div class="flex items-center gap-2">
                   <span class="font-mono">{cam.ip}</span>
                   {#each cam.signals as sig (sig)}
-                    <span class="font-mono"><Tag tone="ok">
-                      {sig}
-                    </Tag></span>
+                    <span class="font-mono">
+                      <Tag tone="ok">
+                        {sig}
+                      </Tag>
+                    </span>
                   {/each}
                   {#if existing}
                     <Tag tone="warn">
@@ -176,11 +192,23 @@
               </div>
               {#if existing}
                 <a
-                  href={`/settings/cameras/${existing.id}`}
+                  href={resolve("/settings/cameras/[id]", { id: existing.id })}
                   class="shrink-0 rounded border border-baba-border bg-baba-panel px-2 py-1 text-s text-baba-text-muted hover:bg-baba-bg"
-                >{t("discover_open_settings")}</a>
+                >
+                  {t("discover_open_settings")}
+                </a>
               {:else}
-                <div class="shrink-0"><Button size="small" selected={expandedIp === cam.ip} onclick={() => expand(cam)}>{expandedIp === cam.ip ? t("discover_cancel") : t("discover_connect")}</Button></div>
+                <div class="shrink-0">
+                  <Button
+                    size="small"
+                    selected={expandedIp === cam.ip}
+                    onclick={() => {
+                      expand(cam);
+                    }}
+                  >
+                    {expandedIp === cam.ip ? t("discover_cancel") : t("discover_connect")}
+                  </Button>
+                </div>
               {/if}
             </div>
 
@@ -190,16 +218,21 @@
                 <!-- creds form -->
                 <div class="flex flex-wrap items-end gap-3">
                   <label class="block w-40">
-                    <span class="block text-s text-baba-text-muted mb-1">{t("probe_username")}</span>
+                    <span class="block text-s text-baba-text-muted mb-1">
+                      {t("probe_username")}
+                    </span>
                     <input
                       type="text"
                       bind:value={username}
-                      autocomplete="off" spellcheck="false"
+                      autocomplete="off"
+                      spellcheck="false"
                       class="w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m font-mono focus:border-baba-accent focus:outline-none"
                     />
                   </label>
                   <label class="block w-48">
-                    <span class="block text-s text-baba-text-muted mb-1">{t("probe_password")}</span>
+                    <span class="block text-s text-baba-text-muted mb-1">
+                      {t("probe_password")}
+                    </span>
                     <input
                       type="password"
                       bind:value={password}
@@ -207,7 +240,9 @@
                       class="w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m font-mono focus:border-baba-accent focus:outline-none"
                     />
                   </label>
-                  <Button tone="primary" onclick={probe} disabled={probing}>{probing ? t("probe_probing") : t("probe_button")}</Button>
+                  <Button tone="primary" onclick={probe} disabled={probing}>
+                    {probing ? t("probe_probing") : t("probe_button")}
+                  </Button>
                 </div>
 
                 {#if probeError}
@@ -218,7 +253,10 @@
                   {#if probeResult.vendor || probeResult.model}
                     <p class="text-s text-baba-text-faint">
                       {t("probe_vendor")}:
-                      <span class="text-baba-text-muted">{probeResult.vendor ?? "?"} {probeResult.model ?? ""}</span>
+                      <span class="text-baba-text-muted">
+                        {probeResult.vendor ?? "?"}
+                        {probeResult.model ?? ""}
+                      </span>
                     </p>
                   {/if}
 
@@ -237,7 +275,9 @@
                               class="block aspect-video w-full bg-black object-contain"
                             />
                           {:else}
-                            <div class="grid aspect-video w-full place-items-center bg-black text-s text-baba-text-faint">
+                            <div
+                              class="grid aspect-video w-full place-items-center bg-black text-s text-baba-text-faint"
+                            >
                               {t("probe_no_preview")}
                             </div>
                           {/if}
@@ -256,9 +296,23 @@
                             </div>
                             <div class="text-xs text-baba-text-faint">
                               {cand.codec ?? "?"} · {cand.width ?? "?"}×{cand.height ?? "?"}
-                              {#if cand.fps}· {formatNumber(cand.fps, { maximumFractionDigits: 1 })} {t("stream_fps")}{/if}
+                              {#if cand.fps}· {formatNumber(cand.fps, { maximumFractionDigits: 1 })}
+                                {t("stream_fps")}{/if}
                             </div>
-                            <div class="mt-1 grid"><Button tone="primary" size="small" onclick={() => addCandidate(cand)} disabled={addingUrl !== null}>{addingUrl === cand.stream_url ? t("probe_adding") : (isMain && subCandidate ? t("probe_add_camera_paired") : t("probe_add_camera"))}</Button></div>
+                            <div class="mt-1 grid">
+                              <Button
+                                tone="primary"
+                                size="small"
+                                onclick={() => addCandidate(cand)}
+                                disabled={addingUrl !== null}
+                              >
+                                {addingUrl === cand.stream_url
+                                  ? t("probe_adding")
+                                  : isMain && subCandidate
+                                    ? t("probe_add_camera_paired")
+                                    : t("probe_add_camera")}
+                              </Button>
+                            </div>
                           </div>
                         </div>
                       {/each}

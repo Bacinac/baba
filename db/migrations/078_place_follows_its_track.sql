@@ -12,8 +12,8 @@
 -- its evidence expires.
 
 UPDATE place_occupancy
-   SET global_id = NULL, evidence = 'unknown'
- WHERE released_at IS NULL;
+SET global_id = NULL, evidence = 'unknown'
+WHERE released_at IS NULL;
 
 -- One car in one place was a uniqueness rule over those copies. Open episodes
 -- no longer hold one, and the invariant now comes from the binding itself: a

@@ -186,6 +186,6 @@ def _parse_polygon(pts: object) -> list[tuple[float, float]] | None:
             return None
         try:
             out.append((float(p[0]), float(p[1])))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return None
     return out

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { byLabel } from "#lib/order.js";
   import { formatNumber, ApiError, Button, Card, Tag } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
@@ -62,7 +63,7 @@
     queryPreview = URL.createObjectURL(f);
     // Auto-search on pick. The user can refine with filters and
     // re-search via the form; first-shot UX is "drop image, see results".
-    runSearch();
+    void runSearch();
   }
 
   // Race guard, as every other loader in this app has. The three filter
@@ -88,8 +89,7 @@
       // hits anyway) and rely on class-name filtering client-side if
       // needed later. Person and bicycle are single-class so the
       // server filter is exact.
-      const class_id =
-        group && group.ids.length === 1 ? group.ids[0] : undefined;
+      const class_id = group?.ids.length === 1 ? group.ids[0] : undefined;
       const r = await api.searchVisual(queryFile, {
         limit,
         class_id,
@@ -101,9 +101,10 @@
     } catch (e) {
       if (mySeq !== searchSeq) return;
       // Backend returns 503 with a message when embedder isn't loaded.
-      error = e instanceof ApiError && e.status === 503
-        ? t("search_error_disabled")
-        : (e as Error).message;
+      error =
+        e instanceof ApiError && e.status === 503
+          ? t("search_error_disabled")
+          : (e as Error).message;
     } finally {
       if (mySeq === searchSeq) loading = false;
     }
@@ -129,7 +130,7 @@
   function onDrop(e: DragEvent) {
     e.preventDefault();
     dragActive = false;
-    const f = e.dataTransfer?.files?.[0];
+    const f = e.dataTransfer?.files[0];
     if (f) pickFile(f);
   }
 
@@ -160,7 +161,6 @@
 <svelte:window onpaste={onPaste} />
 
 <div class="space-y-6">
-
   <!-- Drop zone + query preview -->
   <section class="grid gap-4 md:grid-cols-[1fr_auto]">
     <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -186,7 +186,9 @@
         type="file"
         accept="image/jpeg,image/png,image/webp"
         class="hidden"
-        onchange={(e) => pickFile((e.currentTarget as HTMLInputElement).files?.[0] ?? null)}
+        onchange={(e) => {
+          pickFile(e.currentTarget.files?.[0] ?? null);
+        }}
       />
     </div>
 
@@ -198,7 +200,9 @@
           alt=""
           class="mt-1 h-32 w-32 rounded border border-baba-border object-cover"
         />
-        <div class="mt-1 grid"><Button size="small" onclick={clearAll}>{t("search_clear")}</Button></div>
+        <div class="mt-1 grid">
+          <Button size="small" onclick={clearAll}>{t("search_clear")}</Button>
+        </div>
       </div>
     {/if}
   </section>
@@ -215,7 +219,7 @@
             class="rounded border border-baba-border bg-baba-bg px-2 py-1 text-m"
           >
             <option value="">{t("search_filter_class_all")}</option>
-            {#each CLASS_GROUPS as g}
+            {#each CLASS_GROUPS as g (g.id)}
               <option value={g.id}>{t(g.key)}</option>
             {/each}
           </select>
@@ -237,7 +241,8 @@
 
         <label class="flex flex-col gap-1 text-s">
           <span class="text-baba-text-faint">
-            {t("search_filter_threshold")} {formatNumber(threshold, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {t("search_filter_threshold")}
+            {formatNumber(threshold, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>
           <input
             type="range"
@@ -280,26 +285,37 @@
               class="block aspect-square w-full bg-black object-cover"
             />
           {:else}
-            <div class="grid aspect-square w-full place-items-center bg-baba-panel-2 text-s text-baba-text-faint">
+            <div
+              class="grid aspect-square w-full place-items-center bg-baba-panel-2 text-s text-baba-text-faint"
+            >
               —
             </div>
           {/if}
           <div class="space-y-1 px-2 py-2 text-s">
             <div class="flex items-center justify-between gap-2">
               <span class="truncate font-medium">{hit.label_name ?? hit.class_name ?? "?"}</span>
-              <span class="tabular-nums"><Tag
-                tone="quiet"
-                title={`${t("search_match_distance")} = ${formatNumber(hit.distance, { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`}
-              >{formatNumber(hit.distance, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</Tag></span>
+              <span class="tabular-nums">
+                <Tag
+                  tone="quiet"
+                  title={`${t("search_match_distance")} = ${formatNumber(hit.distance, { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`}
+                >
+                  {formatNumber(hit.distance, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </Tag>
+              </span>
             </div>
             <div class="truncate text-baba-text-faint">
               {hit.camera_name} · {dt.short(hit.started_at)}
             </div>
             {#if hit.global_id}
               <a
-                href={`/identities/${hit.global_id}`}
+                href={resolve("/identities/[gid]", { gid: hit.global_id })}
                 class="block text-baba-accent hover:underline"
-              >{t("search_match_open_identity")} →</a>
+              >
+                {t("search_match_open_identity")} →
+              </a>
             {/if}
           </div>
         </article>

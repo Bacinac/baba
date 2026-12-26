@@ -32,7 +32,7 @@ CREATE TABLE telemetry_incidents (
     verdict text,
     suggestion jsonb,
     status text NOT NULL DEFAULT 'open'
-        CHECK (status IN ('open', 'analyzed', 'applied', 'dismissed', 'closed'))
+    CHECK (status IN ('open', 'analyzed', 'applied', 'dismissed', 'closed'))
 );
 CREATE INDEX telemetry_incidents_cam ON telemetry_incidents (camera_slug, opened_at DESC);
 CREATE INDEX telemetry_incidents_open ON telemetry_incidents (status) WHERE status = 'open';

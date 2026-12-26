@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { goto } from "$app/navigation";
   import { theme, Button } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
@@ -8,7 +9,9 @@
   import ThemeSwitcher from "#lib/ThemeSwitcher.svelte";
   import Brand from "#lib/Brand.svelte";
 
-  onMount(() => theme.sync());
+  onMount(() => {
+    theme.sync();
+  });
 
   let username = $state("");
   let password = $state("");
@@ -32,17 +35,15 @@
     if (land && land.startsWith("/") && !land.startsWith("//") && !land.startsWith("/\\")) {
       dest = land;
     }
-    goto(dest, { replace: true }).catch(() => goto("/", { replace: true }));
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the landing page is a path the server stores, not a route known at build time
+    goto(dest, { replace: true }).catch(() => goto(resolve("/"), { replace: true }));
   }
 
   async function onSubmit(e: SubmitEvent) {
     e.preventDefault();
     busy = true;
     error = null;
-    const result = await auth.login(
-      username, password,
-      stage === "totp" ? totpCode : undefined,
-    );
+    const result = await auth.login(username, password, stage === "totp" ? totpCode : undefined);
     busy = false;
     if (result === null) {
       landAfterLogin();
@@ -57,9 +58,7 @@
       error = t("login_error_invalid_2fa");
       return;
     }
-    error = result === "invalid"
-      ? t("login_error_invalid")
-      : t("login_error_network");
+    error = result === "invalid" ? t("login_error_invalid") : t("login_error_network");
   }
 
   function backToPassword() {
@@ -88,7 +87,9 @@
 
       {#if stage === "password"}
         <div>
-          <label class="block text-s text-baba-text-muted" for="username">{t("login_username")}</label>
+          <label class="block text-s text-baba-text-muted" for="username">
+            {t("login_username")}
+          </label>
           <input
             id="username"
             bind:value={username}
@@ -99,7 +100,9 @@
         </div>
 
         <div>
-          <label class="block text-s text-baba-text-muted" for="password">{t("login_password")}</label>
+          <label class="block text-s text-baba-text-muted" for="password">
+            {t("login_password")}
+          </label>
           <input
             id="password"
             type="password"
@@ -129,18 +132,22 @@
         <p class="text-m text-red-400">{error}</p>
       {/if}
 
-      <div class="grid"><Button tone="primary" type="submit" disabled={busy}>
-        {#if busy}
-          {t("login_submitting")}
-        {:else if stage === "totp"}
-          {t("login_2fa_verify")}
-        {:else}
-          {t("login_submit")}
-        {/if}
-      </Button></div>
+      <div class="grid">
+        <Button tone="primary" type="submit" disabled={busy}>
+          {#if busy}
+            {t("login_submitting")}
+          {:else if stage === "totp"}
+            {t("login_2fa_verify")}
+          {:else}
+            {t("login_submit")}
+          {/if}
+        </Button>
+      </div>
 
       {#if stage === "totp"}
-        <div class="grid"><Button size="small" onclick={backToPassword}>{t("login_2fa_back")}</Button></div>
+        <div class="grid">
+          <Button size="small" onclick={backToPassword}>{t("login_2fa_back")}</Button>
+        </div>
       {/if}
     </form>
 

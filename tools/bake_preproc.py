@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Bake uint8 → float32 normalisation + HWC→CHW permute into a DETR ONNX.
 
 Use case: a HuggingFace-style RT-DETR / D-FINE ONNX export expects input
@@ -92,7 +91,10 @@ def _input_dtype(value_info: onnx.ValueInfoProto) -> int:
 
 
 def _build_rgb_preproc(
-    new_input_name: str, orig_name: str, batch_symbol: str, input_size: int,
+    new_input_name: str,
+    orig_name: str,
+    batch_symbol: str,
+    input_size: int,
     family: str = "dfine",
 ) -> tuple[onnx.ValueInfoProto, list[onnx.NodeProto], list[onnx.TensorProto]]:
     """Cast + normalise + Transpose NHWC→NCHW for uint8 RGB input.
@@ -108,30 +110,47 @@ def _build_rgb_preproc(
     )
     cast_out = f"{new_input_name}__cast"
     cast_node = helper.make_node(
-        "Cast", inputs=[new_input_name], outputs=[cast_out],
-        to=TensorProto.FLOAT, name="preproc_cast",
+        "Cast",
+        inputs=[new_input_name],
+        outputs=[cast_out],
+        to=TensorProto.FLOAT,
+        name="preproc_cast",
     )
     scale_arr, bias_arr = _norm_constants(family)
     scale = numpy_helper.from_array(scale_arr, name="preproc_scale")
     inits = [scale]
     mul_out = f"{new_input_name}__norm"
-    nodes = [cast_node, helper.make_node(
-        "Mul", inputs=[cast_out, "preproc_scale"], outputs=[mul_out],
-        name="preproc_mul",
-    )]
+    nodes = [
+        cast_node,
+        helper.make_node(
+            "Mul",
+            inputs=[cast_out, "preproc_scale"],
+            outputs=[mul_out],
+            name="preproc_mul",
+        ),
+    ]
     if bias_arr is not None:
         bias = numpy_helper.from_array(bias_arr, name="preproc_bias")
         inits.append(bias)
         shifted = f"{new_input_name}__shift"
-        nodes.append(helper.make_node(
-            "Sub", inputs=[mul_out, "preproc_bias"], outputs=[shifted],
-            name="preproc_sub",
-        ))
+        nodes.append(
+            helper.make_node(
+                "Sub",
+                inputs=[mul_out, "preproc_bias"],
+                outputs=[shifted],
+                name="preproc_sub",
+            )
+        )
         mul_out = shifted
-    nodes.append(helper.make_node(
-        "Transpose", inputs=[mul_out], outputs=[orig_name],
-        perm=[0, 3, 1, 2], name="preproc_transpose",
-    ))
+    nodes.append(
+        helper.make_node(
+            "Transpose",
+            inputs=[mul_out],
+            outputs=[orig_name],
+            perm=[0, 3, 1, 2],
+            name="preproc_transpose",
+        )
+    )
     return new_input, nodes, inits
 
 
@@ -151,16 +170,21 @@ def _build_rgb_preproc(
 # (Conv/BatchNorm in the model swallows the noise; clipping would cost an
 # extra Min/Max pair for negligible accuracy).
 _BT709_LIMITED_BIAS = np.array([16.0, 128.0, 128.0], dtype=np.float32)
+# fmt: off
 _BT709_LIMITED_MATRIX = np.array([
     # Y_out   U_out   V_out   (input)
     [1.164,   1.164,  1.164],   # → R   G   B   (Y contributes)
     [0.000,  -0.213,  2.112],   # → R   G   B   (U contributes)
     [1.793,  -0.533,  0.000],   # → R   G   B   (V contributes)
 ], dtype=np.float32)
+# fmt: on
 
 
 def _build_nv12_preproc(
-    new_input_name: str, orig_name: str, batch_symbol: str, input_size: int,
+    new_input_name: str,
+    orig_name: str,
+    batch_symbol: str,
+    input_size: int,
     family: str = "dfine",
 ) -> tuple[onnx.ValueInfoProto, list[onnx.NodeProto], list[onnx.TensorProto]]:
     """Slice Y/UV, 2× upsample UV (nearest), BT.709 limited YUV→RGB matrix,
@@ -178,7 +202,8 @@ def _build_nv12_preproc(
     W2 = W // 2
 
     new_input = helper.make_tensor_value_info(
-        new_input_name, TensorProto.UINT8,
+        new_input_name,
+        TensorProto.UINT8,
         [batch_symbol, H + H2, W],
     )
 
@@ -187,10 +212,15 @@ def _build_nv12_preproc(
 
     # 1. Cast uint8 → float32 once for the whole NV12 buffer.
     cast_out = "nv12__f32"
-    nodes.append(helper.make_node(
-        "Cast", [new_input_name], [cast_out],
-        to=TensorProto.FLOAT, name="nv12_cast",
-    ))
+    nodes.append(
+        helper.make_node(
+            "Cast",
+            [new_input_name],
+            [cast_out],
+            to=TensorProto.FLOAT,
+            name="nv12_cast",
+        )
+    )
 
     # 2. Slice Y plane out of the top of the buffer.
     # Slice(data, starts, ends, axes, steps). axes=[1] (the row dimension).
@@ -200,115 +230,162 @@ def _build_nv12_preproc(
     steps_one = numpy_helper.from_array(np.array([1], dtype=np.int64), name="nv12_steps_one")
     inits.extend([y_starts, y_ends, axes_row, steps_one])
     y_plane = "nv12__y"  # (B, H, W) float32
-    nodes.append(helper.make_node(
-        "Slice",
-        [cast_out, "nv12_y_starts", "nv12_y_ends", "nv12_axes_row", "nv12_steps_one"],
-        [y_plane], name="nv12_slice_y",
-    ))
+    nodes.append(
+        helper.make_node(
+            "Slice",
+            [cast_out, "nv12_y_starts", "nv12_y_ends", "nv12_axes_row", "nv12_steps_one"],
+            [y_plane],
+            name="nv12_slice_y",
+        )
+    )
 
     # 3. Slice UV interleaved plane out of the bottom of the buffer.
     uv_starts = numpy_helper.from_array(np.array([H], dtype=np.int64), name="nv12_uv_starts")
     uv_ends = numpy_helper.from_array(np.array([H + H2], dtype=np.int64), name="nv12_uv_ends")
     inits.extend([uv_starts, uv_ends])
     uv_flat = "nv12__uv_flat"  # (B, H/2, W) float32 — UVUV...
-    nodes.append(helper.make_node(
-        "Slice",
-        [cast_out, "nv12_uv_starts", "nv12_uv_ends", "nv12_axes_row", "nv12_steps_one"],
-        [uv_flat], name="nv12_slice_uv",
-    ))
+    nodes.append(
+        helper.make_node(
+            "Slice",
+            [cast_out, "nv12_uv_starts", "nv12_uv_ends", "nv12_axes_row", "nv12_steps_one"],
+            [uv_flat],
+            name="nv12_slice_uv",
+        )
+    )
 
     # 4. Reshape (B, H/2, W) → (B, H/2, W/2, 2) so U and V land on a real
     #    channel axis (last dim).
     uv_split_shape = numpy_helper.from_array(
-        np.array([-1, H2, W2, 2], dtype=np.int64), name="nv12_uv_split_shape",
+        np.array([-1, H2, W2, 2], dtype=np.int64),
+        name="nv12_uv_split_shape",
     )
     inits.append(uv_split_shape)
     uv_pairs = "nv12__uv_pairs"
-    nodes.append(helper.make_node(
-        "Reshape", [uv_flat, "nv12_uv_split_shape"], [uv_pairs],
-        name="nv12_uv_reshape",
-    ))
+    nodes.append(
+        helper.make_node(
+            "Reshape",
+            [uv_flat, "nv12_uv_split_shape"],
+            [uv_pairs],
+            name="nv12_uv_reshape",
+        )
+    )
 
     # 5. Nearest-neighbour upsample 2× on H and W of the UV pairs.
     #    Result: (B, H, W, 2). Nearest is enough for detection — chroma
     #    detail isn't visually critical, and bilinear would cost another
     #    op + read-modify-write for very little accuracy delta.
     uv_scales = numpy_helper.from_array(
-        np.array([1.0, 2.0, 2.0, 1.0], dtype=np.float32), name="nv12_uv_scales",
+        np.array([1.0, 2.0, 2.0, 1.0], dtype=np.float32),
+        name="nv12_uv_scales",
     )
     inits.append(uv_scales)
     uv_full = "nv12__uv_full"  # (B, H, W, 2) float32
-    nodes.append(helper.make_node(
-        "Resize",
-        [uv_pairs, "", "nv12_uv_scales"],
-        [uv_full],
-        mode="nearest",
-        coordinate_transformation_mode="asymmetric",
-        nearest_mode="floor",
-        name="nv12_uv_upsample",
-    ))
+    nodes.append(
+        helper.make_node(
+            "Resize",
+            [uv_pairs, "", "nv12_uv_scales"],
+            [uv_full],
+            mode="nearest",
+            coordinate_transformation_mode="asymmetric",
+            nearest_mode="floor",
+            name="nv12_uv_upsample",
+        )
+    )
 
     # 6. Reshape Y from (B, H, W) → (B, H, W, 1) so it can concat with UV
     #    on the last axis.
     y_expand_shape = numpy_helper.from_array(
-        np.array([-1, H, W, 1], dtype=np.int64), name="nv12_y_expand_shape",
+        np.array([-1, H, W, 1], dtype=np.int64),
+        name="nv12_y_expand_shape",
     )
     inits.append(y_expand_shape)
     y_4d = "nv12__y_4d"
-    nodes.append(helper.make_node(
-        "Reshape", [y_plane, "nv12_y_expand_shape"], [y_4d],
-        name="nv12_y_reshape",
-    ))
+    nodes.append(
+        helper.make_node(
+            "Reshape",
+            [y_plane, "nv12_y_expand_shape"],
+            [y_4d],
+            name="nv12_y_reshape",
+        )
+    )
 
     # 7. Concat Y + UV → (B, H, W, 3) YUV NHWC.
     yuv = "nv12__yuv"
-    nodes.append(helper.make_node(
-        "Concat", [y_4d, uv_full], [yuv],
-        axis=-1, name="nv12_concat_yuv",
-    ))
+    nodes.append(
+        helper.make_node(
+            "Concat",
+            [y_4d, uv_full],
+            [yuv],
+            axis=-1,
+            name="nv12_concat_yuv",
+        )
+    )
 
     # 8. Subtract BT.709 limited bias (16, 128, 128).
     yuv_bias = numpy_helper.from_array(_BT709_LIMITED_BIAS, name="nv12_bt709_bias")
     inits.append(yuv_bias)
     yuv_centered = "nv12__yuv_centered"
-    nodes.append(helper.make_node(
-        "Sub", [yuv, "nv12_bt709_bias"], [yuv_centered],
-        name="nv12_sub_bias",
-    ))
+    nodes.append(
+        helper.make_node(
+            "Sub",
+            [yuv, "nv12_bt709_bias"],
+            [yuv_centered],
+            name="nv12_sub_bias",
+        )
+    )
 
     # 9. MatMul to apply the 3×3 BT.709 limited matrix → RGB in [0, 255].
     bt709_init = numpy_helper.from_array(
-        _BT709_LIMITED_MATRIX, name="nv12_bt709_matrix",
+        _BT709_LIMITED_MATRIX,
+        name="nv12_bt709_matrix",
     )
     inits.append(bt709_init)
     rgb_255 = "nv12__rgb255"
-    nodes.append(helper.make_node(
-        "MatMul", [yuv_centered, "nv12_bt709_matrix"], [rgb_255],
-        name="nv12_matmul_yuv2rgb",
-    ))
+    nodes.append(
+        helper.make_node(
+            "MatMul",
+            [yuv_centered, "nv12_bt709_matrix"],
+            [rgb_255],
+            name="nv12_matmul_yuv2rgb",
+        )
+    )
 
     # 10. Normalise to whatever convention the detector family expects.
     scale_arr, bias_arr = _norm_constants(family)
     inits.append(numpy_helper.from_array(scale_arr, name="nv12_scale"))
     rgb_norm = "nv12__rgb_norm"
-    nodes.append(helper.make_node(
-        "Mul", [rgb_255, "nv12_scale"], [rgb_norm],
-        name="nv12_normalise",
-    ))
+    nodes.append(
+        helper.make_node(
+            "Mul",
+            [rgb_255, "nv12_scale"],
+            [rgb_norm],
+            name="nv12_normalise",
+        )
+    )
     if bias_arr is not None:
         inits.append(numpy_helper.from_array(bias_arr, name="nv12_bias"))
         shifted = "nv12__rgb_shift"
-        nodes.append(helper.make_node(
-            "Sub", [rgb_norm, "nv12_bias"], [shifted], name="nv12_imagenet_shift",
-        ))
+        nodes.append(
+            helper.make_node(
+                "Sub",
+                [rgb_norm, "nv12_bias"],
+                [shifted],
+                name="nv12_imagenet_shift",
+            )
+        )
         rgb_norm = shifted
 
     # 11. Transpose NHWC → NCHW so the downstream graph sees the original
     #     pixel_values shape unchanged.
-    nodes.append(helper.make_node(
-        "Transpose", [rgb_norm], [orig_name],
-        perm=[0, 3, 1, 2], name="nv12_transpose",
-    ))
+    nodes.append(
+        helper.make_node(
+            "Transpose",
+            [rgb_norm],
+            [orig_name],
+            perm=[0, 3, 1, 2],
+            name="nv12_transpose",
+        )
+    )
 
     return new_input, nodes, inits
 
@@ -344,18 +421,28 @@ def bake(
 
     if input_format == "rgb":
         new_input, new_nodes, new_initialisers = _build_rgb_preproc(
-            new_input_name, orig_name, batch_symbol, input_size, family,
+            new_input_name,
+            orig_name,
+            batch_symbol,
+            input_size,
+            family,
         )
     elif input_format == "nv12":
         new_input, new_nodes, new_initialisers = _build_nv12_preproc(
-            new_input_name, orig_name, batch_symbol, input_size, family,
+            new_input_name,
+            orig_name,
+            batch_symbol,
+            input_size,
+            family,
         )
     else:
-        raise ValueError(
-            f"unsupported input_format: {input_format!r} (expected 'rgb' or 'nv12')"
-        )
-    log.info("Baking %s preprocessing chain (%d nodes, %d initialisers)",
-             input_format, len(new_nodes), len(new_initialisers))
+        raise ValueError(f"unsupported input_format: {input_format!r} (expected 'rgb' or 'nv12')")
+    log.info(
+        "Baking %s preprocessing chain (%d nodes, %d initialisers)",
+        input_format,
+        len(new_nodes),
+        len(new_initialisers),
+    )
 
     # Replace the input in graph.input. Existing initialisers stay where
     # they are; we only swap the user-facing input.
@@ -406,17 +493,24 @@ def bake(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--input", "-i", type=Path, required=True,
-                        help="Source ONNX (float32 NCHW input)")
-    parser.add_argument("--output", "-o", type=Path, required=True,
-                        help="Destination ONNX (uint8 NHWC input)")
-    parser.add_argument("--input-size", type=int, default=640,
-                        help="Spatial size the upstream pipeline resizes to (default: 640)")
-    parser.add_argument("--input-name", default="image",
-                        help="Name of the new uint8 input tensor")
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument(
-        "--input-format", choices=("rgb", "nv12"), default="rgb",
+        "--input", "-i", type=Path, required=True, help="Source ONNX (float32 NCHW input)"
+    )
+    parser.add_argument(
+        "--output", "-o", type=Path, required=True, help="Destination ONNX (uint8 NHWC input)"
+    )
+    parser.add_argument(
+        "--input-size",
+        type=int,
+        default=640,
+        help="Spatial size the upstream pipeline resizes to (default: 640)",
+    )
+    parser.add_argument("--input-name", default="image", help="Name of the new uint8 input tensor")
+    parser.add_argument(
+        "--input-format",
+        choices=("rgb", "nv12"),
+        default="rgb",
         help=(
             "Pixel format the new model input accepts. "
             "'rgb' bakes only Cast+Mul+Transpose (caller still does NV12→RGB upstream); "
@@ -425,7 +519,9 @@ def main() -> int:
         ),
     )
     parser.add_argument(
-        "--family", choices=("dfine", "rfdetr"), default="dfine",
+        "--family",
+        choices=("dfine", "rfdetr"),
+        default="dfine",
         help=(
             "Input normalisation convention. 'dfine' (D-FINE / RT-DETR) scales to "
             "[0, 1]; 'rfdetr' (RF-DETR / LWDETR) additionally applies the ImageNet "
@@ -448,8 +544,12 @@ def main() -> int:
         log.warning("Overwriting existing %s", args.output)
 
     bake(
-        args.input, args.output, args.input_size, args.input_name,
-        input_format=args.input_format, family=args.family,
+        args.input,
+        args.output,
+        args.input_size,
+        args.input_name,
+        input_format=args.input_format,
+        family=args.family,
     )
     log.info("OK")
     return 0

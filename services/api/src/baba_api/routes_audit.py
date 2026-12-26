@@ -118,9 +118,7 @@ class AuditFacets(BaseModel):
 @audit_router.get("/audit/facets", response_model=AuditFacets)
 async def audit_facets(request: Request) -> AuditFacets:
     """What the log actually holds, so the filters offer nothing that finds no row."""
-    rows = await request.app.state.pool.fetch(
-        "SELECT DISTINCT resource_type, op FROM admin_audit"
-    )
+    rows = await request.app.state.pool.fetch("SELECT DISTINCT resource_type, op FROM admin_audit")
     return AuditFacets(
         resource_types=sorted({r["resource_type"] for r in rows}),
         ops=sorted({r["op"] for r in rows}),

@@ -10,7 +10,8 @@ compose=(docker compose --project-directory "$ROOT")
 cleanup() {
     result=$?
     if (( result != 0 )); then
-        latest_log=$(ls -1t "$WORK"/*.log 2>/dev/null | head -1 || true)
+        latest_log=$(find "$WORK" -maxdepth 1 -name '*.log' -printf '%T@ %p\n' 2>/dev/null \
+                     | sort -rn | sed -n '1s/^[^ ]* //p' || true)
         [[ -z "$latest_log" ]] || tail -n 30 "$latest_log" >&2
     fi
     "${compose[@]}" down -v >/dev/null 2>&1 || true
@@ -163,7 +164,7 @@ BABA_BACKUP_KEEP=1 bash "$ROOT/scripts/backup.sh" > "$WORK/second-backup.log" 2>
 [[ "$(find "$WORK/archives" -maxdepth 1 -name 'baba-backup-*.tar.gz' | wc -l)" == 1 ]]
 [[ ! -e "$ARCHIVE" ]]
 [[ -e "$WORK/archives/pre-deploy/baba-backup-19990101T000000Z.tar.gz" ]]
-if tar -tzf "$(find "$WORK/archives" -maxdepth 1 -name 'baba-backup-*.tar.gz')" | grep -q 'backup.json'; then
+if grep -q 'backup.json' < <(tar -tzf "$(find "$WORK/archives" -maxdepth 1 -name 'baba-backup-*.tar.gz')"); then
     echo 'the archive carries its own report' >&2; exit 1
 fi
 echo 'backup/restore: corrupt archive, project/schema boundaries, stop failure, SQL rollback, populated round trip, failure report and retention passed'

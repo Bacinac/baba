@@ -18,11 +18,14 @@ def run(pg, body):
             event = await pool.fetchval(
                 "INSERT INTO events(camera_id,track_id,kind,at,payload) "
                 "VALUES($1,$2,'zone_enter',now(),$3::jsonb) RETURNING id",
-                camera, track_id, json.dumps({"class_id": 2, "class_name": "car", "track_id": "1"}),
+                camera,
+                track_id,
+                json.dumps({"class_id": 2, "class_name": "car", "track_id": "1"}),
             )
             await body(pool, camera, track_id, event)
         finally:
             await pool.close()
+
     asyncio.run(main())
 
 
@@ -30,7 +33,8 @@ async def finalize_as_truck(pool, camera, track_id):
     await pool.execute(
         "INSERT INTO tracks_all(id,camera_id,local_track_id,class_id,class_name,started_at,ended_at,n_observations) "
         "VALUES($1,$2,1,7,'truck',now()-interval '10 seconds',now(),10)",
-        track_id, camera,
+        track_id,
+        camera,
     )
 
 

@@ -10,7 +10,9 @@
     const next = NEXT[i18n.locale];
     i18n.set(next);
     if (auth.user) {
-      api.patchPreferences({ locale: next }).catch(() => {});
+      api.patchPreferences({ locale: next }).catch(() => {
+        // the choice already applies in this browser; storing it is best effort
+      });
     }
   }
 </script>

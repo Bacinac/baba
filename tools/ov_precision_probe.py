@@ -22,6 +22,7 @@ Usage (inside the detector container, which has openvino + baba packages):
 With --camera it pulls a real frame off that camera's SHM ring; otherwise it
 uses a deterministic synthetic gradient (enough to exercise the collapse).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -43,7 +44,9 @@ def real_frame(camera: str) -> np.ndarray:
     rf = FrameRingReader(camera).get_latest()
     if rf is None:
         raise SystemExit(f"no frame in ring for camera {camera!r}")
-    rgb = cv2.cvtColor(rf.pixels, cv2.COLOR_YUV2RGB_NV12) if rf.pixel_format == "nv12" else rf.pixels
+    rgb = (
+        cv2.cvtColor(rf.pixels, cv2.COLOR_YUV2RGB_NV12) if rf.pixel_format == "nv12" else rf.pixels
+    )
     h, w = rgb.shape[:2]
     s = min(TARGET / h, TARGET / w)
     nw, nh = round(w * s), round(h * s)
@@ -71,7 +74,9 @@ def compile_model(model_path: str, precision: str):
 
 def run(model_path: str, camera: str | None) -> None:
     tensor = real_frame(camera) if camera else synthetic()
-    print(f"input: shape={tensor.shape} mean={tensor.mean():.3f} source={'camera ' + camera if camera else 'synthetic'}")
+    print(
+        f"input: shape={tensor.shape} mean={tensor.mean():.3f} source={'camera ' + camera if camera else 'synthetic'}"
+    )
     for precision in ("f16", "f32-accuracy"):
         cm = compile_model(model_path, precision)
         maxes = []
@@ -79,7 +84,9 @@ def run(model_path: str, camera: str | None) -> None:
             r = cm(tensor)
             maxes.append(float(sigmoid(np.asarray(r[cm.outputs[0]])[0]).max()))
         verdict = "STABLE" if max(maxes) - min(maxes) < 0.05 else "COLLAPSE after call 0"
-        print(f"  {precision:14s} sigmoid-max per call = {[f'{v:.3f}' for v in maxes]}  -> {verdict}")
+        print(
+            f"  {precision:14s} sigmoid-max per call = {[f'{v:.3f}' for v in maxes]}  -> {verdict}"
+        )
 
 
 if __name__ == "__main__":

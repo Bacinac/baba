@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { without } from "#lib/records.js";
   // Pipeline-incidents panel (System page). The event-manager's watchers
   // open incidents over the telemetry flight recorder; here the operator
   // reads the AI verdict (or runs it manually), applies its constrained
@@ -37,14 +38,26 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
-    api.getTelemetryUsage().then((u) => (usage = u)).catch(() => {});
+    api
+      .getTelemetryUsage()
+      .then((u) => (usage = u))
+      .catch(() => {
+        // the usage line is an extra; the list stands without it
+      });
   }
 
   onMount(() => {
-    load();
-    api.getTelemetrySettings().then((s) => (autoAnalyze = s.auto_analyze)).catch(() => {});
-    const id = setInterval(load, 60_000);
-    return () => clearInterval(id);
+    void load();
+    api
+      .getTelemetrySettings()
+      .then((s) => (autoAnalyze = s.auto_analyze))
+      .catch(() => {
+        // the switch keeps its default when the setting cannot be read
+      });
+    const id = setInterval(() => void load(), 60_000);
+    return () => {
+      clearInterval(id);
+    };
   });
 
   async function toggleAuto() {
@@ -77,8 +90,7 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
-      const { [inc.id]: _, ...rest } = busy;
-      busy = rest;
+      busy = without(busy, inc.id);
     }
   }
 
@@ -90,8 +102,7 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
-      const { [inc.id]: _, ...rest } = busy;
-      busy = rest;
+      busy = without(busy, inc.id);
     }
   }
 
@@ -103,8 +114,7 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
-      const { [inc.id]: _, ...rest } = busy;
-      busy = rest;
+      busy = without(busy, inc.id);
     }
   }
 
@@ -116,16 +126,15 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
-      const { [inc.id]: _, ...rest } = busy;
-      busy = rest;
+      busy = without(busy, inc.id);
     }
   }
 
-  const KIND_KEYS: Record<string, MessageKey> = {
+  const KIND_KEYS: Partial<Record<string, MessageKey>> = {
     active_pinned: "incident_kind_active_pinned",
     drop_spike: "incident_kind_drop_spike",
   };
-  const CAUSE_KEYS: Record<string, MessageKey> = {
+  const CAUSE_KEYS: Partial<Record<string, MessageKey>> = {
     real_activity: "incident_cause_real_activity",
     false_positives: "incident_cause_false_positives",
     misconfigured_rule: "incident_cause_misconfigured_rule",
@@ -193,13 +202,18 @@
 </script>
 
 <section class="rounded-lg border border-baba-border bg-baba-panel">
-  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-baba-border px-4 py-2">
+  <header
+    class="flex flex-wrap items-center justify-between gap-2 border-b border-baba-border px-4 py-2"
+  >
     <h3 class="text-m font-medium">{t("system_section_incidents")}</h3>
     <div class="flex flex-wrap items-center gap-4">
       {#if usage && usage.analyses > 0}
         <span class="text-s tabular-nums text-baba-text-faint">
           {t("incidents_usage_prefix")}: {usage.analyses} ·
-          {formatNumber(usage.input_tokens, { maximumFractionDigits: 1 })} / {formatNumber(usage.output_tokens, { maximumFractionDigits: 1 })}
+          {formatNumber(usage.input_tokens, { maximumFractionDigits: 1 })} / {formatNumber(
+            usage.output_tokens,
+            { maximumFractionDigits: 1 },
+          )}
           {t("incidents_usage_tokens")}
         </span>
       {/if}
@@ -241,7 +255,9 @@
               >
                 <td class="px-2 py-1.5 font-mono text-s">{inc.camera_slug}</td>
                 <td class="px-2 py-1.5">{kindLabel(inc.kind)}</td>
-                <td class="px-2 py-1.5 text-s tabular-nums text-baba-text-muted">{headline(inc)}</td>
+                <td class="px-2 py-1.5 text-s tabular-nums text-baba-text-muted">
+                  {headline(inc)}
+                </td>
                 <td class="px-2 py-1.5">
                   <Tag tone={STATUS_TONE[inc.status] ?? "quiet"}>
                     {t(`incident_status_${inc.status}`)}
@@ -285,7 +301,12 @@
                           {#if inc.suggestion?.model}
                             <span class="text-s tabular-nums text-baba-text-faint">
                               {inc.suggestion.model}{#if inc.suggestion.usage?.input_tokens}
-                                · {formatNumber(inc.suggestion.usage.input_tokens, { maximumFractionDigits: 1 })} / {formatNumber(inc.suggestion.usage.output_tokens ?? 0, { maximumFractionDigits: 1 })} {t("incidents_usage_tokens")}{/if}
+                                · {formatNumber(inc.suggestion.usage.input_tokens, {
+                                  maximumFractionDigits: 1,
+                                })} / {formatNumber(inc.suggestion.usage.output_tokens ?? 0, {
+                                  maximumFractionDigits: 1,
+                                })}
+                                {t("incidents_usage_tokens")}{/if}
                             </span>
                           {/if}
                         </div>
@@ -298,8 +319,12 @@
                             <ul class="mt-1 space-y-1">
                               {#each changes(inc) as c, idx (idx)}
                                 <li class="text-s">
-                                  <span class="font-mono">{changeTarget(c)} → {metric(c.value)}</span>
-                                  {#if c.reason}<span class="text-baba-text-muted"> — {c.reason}</span>{/if}
+                                  <span class="font-mono">
+                                    {changeTarget(c)} → {metric(c.value)}
+                                  </span>
+                                  {#if c.reason}<span class="text-baba-text-muted">
+                                      — {c.reason}
+                                    </span>{/if}
                                 </li>
                               {/each}
                             </ul>
@@ -312,10 +337,14 @@
 
                     {#if inc.status === "applied"}
                       <div class="mt-2">
-                        <Button size="small" disabled={!!busy[inc.id]} onclick={(e) => {
+                        <Button
+                          size="small"
+                          disabled={!!busy[inc.id]}
+                          onclick={(e: MouseEvent) => {
                             e.stopPropagation();
-                            revert(inc);
-                          }}>
+                            void revert(inc);
+                          }}
+                        >
                           {busy[inc.id] === "revert"
                             ? t("incident_reverting")
                             : t("incident_revert")}
@@ -324,20 +353,57 @@
                     {/if}
                     {#if !closed}
                       <div class="mt-2 flex flex-wrap gap-2">
-                        <Button tone="accent" size="small" disabled={!!busy[inc.id]} onclick={(e) => { e.stopPropagation(); analyze(inc); }}>{busy[inc.id] === "analyze" ? t("incident_analyzing") : t("incident_analyze")}</Button>
+                        <Button
+                          tone="accent"
+                          size="small"
+                          disabled={!!busy[inc.id]}
+                          onclick={(e: MouseEvent) => {
+                            e.stopPropagation();
+                            void analyze(inc);
+                          }}
+                        >
+                          {busy[inc.id] === "analyze"
+                            ? t("incident_analyzing")
+                            : t("incident_analyze")}
+                        </Button>
                         {#if changes(inc).length}
                           <!-- Evidence before consent: the suggestion is an
                                argument until you have watched what it does to
                                the footage that produced it. -->
-                          <Button size="small" selected={replaying === inc.id} onclick={(e) => { e.stopPropagation(); replaying = replaying === inc.id ? null : inc.id; }}>{t("incident_compare")}</Button>
+                          <Button
+                            size="small"
+                            selected={replaying === inc.id}
+                            onclick={(e: MouseEvent) => {
+                              e.stopPropagation();
+                              replaying = replaying === inc.id ? null : inc.id;
+                            }}
+                          >
+                            {t("incident_compare")}
+                          </Button>
                         {/if}
                         {#if inc.status === "analyzed" && changes(inc).length}
-                          <Button tone="primary" size="small" disabled={!!busy[inc.id]} onclick={(e) => { e.stopPropagation(); apply(inc); }}>{busy[inc.id] === "apply" ? t("incident_applying") : t("incident_apply")}</Button>
+                          <Button
+                            tone="primary"
+                            size="small"
+                            disabled={!!busy[inc.id]}
+                            onclick={(e: MouseEvent) => {
+                              e.stopPropagation();
+                              void apply(inc);
+                            }}
+                          >
+                            {busy[inc.id] === "apply"
+                              ? t("incident_applying")
+                              : t("incident_apply")}
+                          </Button>
                         {/if}
-                        <Button size="small" disabled={!!busy[inc.id]} onclick={(e) => {
+                        <Button
+                          size="small"
+                          disabled={!!busy[inc.id]}
+                          onclick={(e: MouseEvent) => {
                             e.stopPropagation();
-                            dismiss(inc);
-                          }}>
+                            void dismiss(inc);
+                          }}
+                        >
                           {t("incident_dismiss")}
                         </Button>
                       </div>
@@ -356,7 +422,12 @@
     {/if}
 
     {#if history.length}
-      <div class="mt-2"><Button size="small" onclick={() => (showHistory = !showHistory)}>{showHistory ? "▾" : "▸"} {t("incidents_show_history")} ({history.length})</Button></div>
+      <div class="mt-2">
+        <Button size="small" onclick={() => (showHistory = !showHistory)}>
+          {showHistory ? "▾" : "▸"}
+          {t("incidents_show_history")} ({history.length})
+        </Button>
+      </div>
     {/if}
   </div>
 </section>

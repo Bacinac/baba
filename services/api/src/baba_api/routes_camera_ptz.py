@@ -105,13 +105,19 @@ async def goto_preset(camera_id: UUID, body: Goto, request: Request) -> None:
 
 @camera_ptz_router.post("/cameras/{camera_id}/ptz/presets")
 async def save_preset(
-    camera_id: UUID, body: NewPreset, request: Request,
+    camera_id: UUID,
+    body: NewPreset,
+    request: Request,
     user: AuthUser = Depends(current_user),
 ) -> dict:
     preset = await _do(_ptz(request).save_preset(camera_id, body.name.strip()))
     await write_audit(
-        request.app.state.pool, user=user, resource_type="camera", op="update",
-        resource_id=camera_id, payload={"ptz_preset": {"id": preset.id, "name": preset.name}},
+        request.app.state.pool,
+        user=user,
+        resource_type="camera",
+        op="update",
+        resource_id=camera_id,
+        payload={"ptz_preset": {"id": preset.id, "name": preset.name}},
     )
     return {"id": preset.id, "name": preset.name}
 
@@ -122,8 +128,12 @@ async def save_home(
 ) -> dict:
     saved = await _do(_ptz(request).set_home(camera_id))
     await write_audit(
-        request.app.state.pool, user=user, resource_type="camera", op="update",
-        resource_id=camera_id, payload={"ptz_home": saved},
+        request.app.state.pool,
+        user=user,
+        resource_type="camera",
+        op="update",
+        resource_id=camera_id,
+        payload={"ptz_home": saved},
     )
     return saved
 
@@ -135,11 +145,17 @@ async def go_home(camera_id: UUID, request: Request) -> None:
 
 @camera_ptz_router.put("/cameras/{camera_id}/ptz/tracking", status_code=204)
 async def set_tracking(
-    camera_id: UUID, body: Tracking, request: Request,
+    camera_id: UUID,
+    body: Tracking,
+    request: Request,
     user: AuthUser = Depends(current_user),
 ) -> None:
     await _do(_ptz(request).set_tracking(camera_id, body.on))
     await write_audit(
-        request.app.state.pool, user=user, resource_type="camera", op="update",
-        resource_id=camera_id, payload={"ptz_tracking": body.on},
+        request.app.state.pool,
+        user=user,
+        resource_type="camera",
+        op="update",
+        resource_id=camera_id,
+        payload={"ptz_tracking": body.on},
     )

@@ -135,7 +135,7 @@ async def _accepts(host: str, port: int) -> bool | None:
         )
     except ConnectionRefusedError:
         return False
-    except (OSError, TimeoutError):
+    except OSError, TimeoutError:
         return None
     writer.close()
     with contextlib.suppress(OSError):
@@ -212,9 +212,7 @@ def has_no_light(exc: Exception) -> bool:
 
 async def read_settings(creds: CameraCreds) -> dict:
     """The camera's FULL imaging settings, as the device has them now."""
-    value = await _call(
-        creds, "GetIsp", [{"cmd": "GetIsp", "action": 0, "param": {"channel": 0}}]
-    )
+    value = await _call(creds, "GetIsp", [{"cmd": "GetIsp", "action": 0, "param": {"channel": 0}}])
     isp = value.get("Isp")
     if not isinstance(isp, dict):
         raise RuntimeError("GetIsp: no settings in answer")
@@ -231,9 +229,7 @@ async def write_settings(creds: CameraCreds, changes: dict) -> dict:
     """
     baseline = await read_settings(creds)
     merged = {**baseline, **changes}
-    await _call(
-        creds, "SetIsp", [{"cmd": "SetIsp", "action": 0, "param": {"Isp": merged}}]
-    )
+    await _call(creds, "SetIsp", [{"cmd": "SetIsp", "action": 0, "param": {"Isp": merged}}])
     return baseline
 
 
@@ -319,8 +315,10 @@ def lamp_rail(site: tuple[float, float] | None, day: date | None = None) -> dict
     # Outwards to the whole minute: the end minute is exclusive on the device.
     rise += timedelta(minutes=1)
     return {
-        "StartHour": sset.hour, "StartMin": sset.minute,
-        "EndHour": rise.hour, "EndMin": rise.minute,
+        "StartHour": sset.hour,
+        "StartMin": sset.minute,
+        "EndHour": rise.hour,
+        "EndMin": rise.minute,
     }
 
 
@@ -369,8 +367,7 @@ async def keep_lamp_rails(pool: Any) -> int:
     """
     rail = lamp_rail(await site_of(pool))
     rows = await pool.fetch(
-        "SELECT slug, stream_url FROM cameras"
-        " WHERE enabled AND light_armed_mode IS NOT NULL"
+        "SELECT slug, stream_url FROM cameras WHERE enabled AND light_armed_mode IS NOT NULL"
     )
     moved = 0
     for row in rows:
@@ -385,8 +382,13 @@ async def keep_lamp_rails(pool: Any) -> int:
             await _call(
                 creds,
                 "SetWhiteLed",
-                [{"cmd": "SetWhiteLed", "action": 0, "param": {"WhiteLed": {
-                    **led, "channel": 0, "LightingSchedule": rail}}}],
+                [
+                    {
+                        "cmd": "SetWhiteLed",
+                        "action": 0,
+                        "param": {"WhiteLed": {**led, "channel": 0, "LightingSchedule": rail}},
+                    }
+                ],
             )
         except Exception:
             log.exception("camera %s: the floodlight timer was not checked", row["slug"])
@@ -394,16 +396,16 @@ async def keep_lamp_rails(pool: Any) -> int:
         moved += 1
         log.info(
             "camera %s: floodlight timer %s -> %02d:%02d-%02d:%02d",
-            row["slug"], sched, *(rail[k] for k in _RAIL_KEYS),
+            row["slug"],
+            sched,
+            *(rail[k] for k in _RAIL_KEYS),
         )
     return moved
 
 
 async def armed_mode_of(pool: Any, camera_id: Any) -> int | None:
     """The mode this camera's lamp was last seen armed in, if we ever saw it."""
-    return await pool.fetchval(
-        "SELECT light_armed_mode FROM cameras WHERE id = $1", camera_id
-    )
+    return await pool.fetchval("SELECT light_armed_mode FROM cameras WHERE id = $1", camera_id)
 
 
 async def note_armed_mode(pool: Any, camera_id: Any, mode: int | None) -> None:
@@ -415,7 +417,8 @@ async def note_armed_mode(pool: Any, camera_id: Any, mode: int | None) -> None:
     await pool.execute(
         "UPDATE cameras SET light_armed_mode = $2 WHERE id = $1 "
         "AND light_armed_mode IS DISTINCT FROM $2",
-        camera_id, int(mode),
+        camera_id,
+        int(mode),
     )
 
 
@@ -447,18 +450,25 @@ async def _journal(
                 "SELECT light_condition FROM cameras WHERE id = $1", camera_id
             )
             await record_change(
-                conn, camera_id, source=source,
-                light_condition=band or "unknown", before=before, after=after,
+                conn,
+                camera_id,
+                source=source,
+                light_condition=band or "unknown",
+                before=before,
+                after=after,
             )
     except Exception:
-        log.exception(
-            "camera %s: %s for %r not journalled", camera_id, source, reason
-        )
+        log.exception("camera %s: %s for %r not journalled", camera_id, source, reason)
 
 
 async def apply_profile(
-    pool: Any, camera_id: Any, creds: CameraCreds, changes: dict,
-    *, reason: str, seconds: float,
+    pool: Any,
+    camera_id: Any,
+    creds: CameraCreds,
+    changes: dict,
+    *,
+    reason: str,
+    seconds: float,
 ) -> bool:
     """Hold a camera in a temporary profile, with the way back written down.
 
@@ -482,7 +492,9 @@ async def apply_profile(
         VALUES ($1, $2::jsonb, $3, now() + make_interval(secs => $4))
         ON CONFLICT (camera_id) DO NOTHING
         """,
-        camera_id, json.dumps(baseline), reason,
+        camera_id,
+        json.dumps(baseline),
+        reason,
         min(float(seconds), _MAX_OVERRIDE.total_seconds()),
     )
     await _journal(pool, camera_id, "hold", reason, before=baseline, after=changes)
@@ -500,21 +512,16 @@ async def restore(pool: Any, camera_id: Any, creds: CameraCreds) -> bool:
         return False
     baseline = row["baseline"]
     baseline = json.loads(baseline) if isinstance(baseline, str) else baseline
-    await _call(
-        creds, "SetIsp", [{"cmd": "SetIsp", "action": 0, "param": {"Isp": baseline}}]
-    )
+    await _call(creds, "SetIsp", [{"cmd": "SetIsp", "action": 0, "param": {"Isp": baseline}}])
     # Only after the device took it back. A row deleted first, on a call that
     # then failed, is a camera nobody knows is still overridden.
-    await pool.execute(
-        "DELETE FROM camera_profile_override WHERE camera_id = $1", camera_id
-    )
+    await pool.execute("DELETE FROM camera_profile_override WHERE camera_id = $1", camera_id)
     # The other end of the pair. Without it the journal shows a camera going
     # into a profile and never coming out, and how long it was held is the
     # thing you want when a plate went unread. `before` is empty by necessity:
     # the override row persists only the baseline, so by the time a camera
     # comes back nothing on record says what it was wearing.
-    await _journal(pool, camera_id, "release", row["reason"],
-                   before={}, after=baseline)
+    await _journal(pool, camera_id, "release", row["reason"], before={}, after=baseline)
     log.info("camera %s restored after %r", camera_id, row["reason"])
     return True
 
@@ -538,8 +545,9 @@ async def sweep_overrides(pool: Any, *, expired_only: bool = True) -> int:
     for r in rows:
         creds = creds_for(r["stream_url"])
         if creds is None:
-            log.warning("camera %s is held but has no reachable address — "
-                        "cannot restore", r["slug"])
+            log.warning(
+                "camera %s is held but has no reachable address — cannot restore", r["slug"]
+            )
             continue
         try:
             if await restore(pool, r["camera_id"], creds):
@@ -599,7 +607,10 @@ async def serve_profile_requests(nc: Any, pool: Any) -> Any:
                     reply["applied"] = await restore(pool, camera_id, creds)
                 else:
                     reply["applied"] = await apply_profile(
-                        pool, camera_id, creds, PLATE_PROFILE,
+                        pool,
+                        camera_id,
+                        creds,
+                        PLATE_PROFILE,
                         reason=str(req.get("reason") or "plate"),
                         seconds=float(req.get("seconds") or 30),
                     )

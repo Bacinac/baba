@@ -42,12 +42,18 @@ $$ LANGUAGE plpgsql;
 -- Self-heal what the old projection already left behind: an open episode whose
 -- bound track no longer carries a labelled identity is not that identity's.
 UPDATE place_occupancy o
-   SET global_id = NULL, evidence = 'unknown'
- WHERE o.released_at IS NULL
-   AND o.global_id IS NOT NULL
-   AND o.track_id IS NOT NULL
-   AND NOT EXISTS (
-       SELECT 1 FROM tracks t
-        WHERE t.id = o.track_id
-          AND t.global_id = o.global_id
-          AND EXISTS (SELECT 1 FROM identity_labels il WHERE il.global_id = t.global_id));
+SET global_id = NULL, evidence = 'unknown'
+WHERE
+    o.released_at IS NULL
+    AND o.global_id IS NOT NULL
+    AND o.track_id IS NOT NULL
+    AND NOT EXISTS (
+        SELECT 1 FROM tracks AS t
+        WHERE
+            t.id = o.track_id
+            AND t.global_id = o.global_id
+            AND EXISTS (
+                SELECT 1 FROM identity_labels AS il
+                WHERE il.global_id = t.global_id
+            )
+    );

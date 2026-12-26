@@ -35,8 +35,8 @@ detect_variant() {
     #    primarily for the Arc decode engine; older iGPUs run fine on the
     #    software decoder.
     if command -v lspci >/dev/null 2>&1; then
-        if lspci -nn 2>/dev/null | grep -iE "display controller|3d controller|vga compatible controller" \
-            | grep -qiE "intel.*(arc|battlemage|alchemist|xe)"; then
+        if grep -qiE "intel.*(arc|battlemage|alchemist|xe)" \
+            < <(lspci -nn 2>/dev/null | grep -iE "display controller|3d controller|vga compatible controller"); then
             if [[ -d /dev/dri ]]; then
                 echo "intel"
                 return

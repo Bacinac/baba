@@ -13,9 +13,9 @@
 -- NULL means "enrolled before this column existed"; it is not the same as 0,
 -- which means a face was found but is unusably small.
 ALTER TABLE identity_reference_photos
-    ADD COLUMN IF NOT EXISTS face_px real;
+ADD COLUMN IF NOT EXISTS face_px real;
 
 COMMENT ON COLUMN identity_reference_photos.face_px IS
-    'Shorter side of the detected face box, in pixels of the stored photo. '
-    'NULL = enrolled before the column existed. Quality signal for enrolment '
-    'floors and for purging references that can only cause false accepts.';
+'Shorter side of the detected face box, in pixels of the stored photo. '
+'NULL = enrolled before the column existed. Quality signal for enrolment '
+'floors and for purging references that can only cause false accepts.';

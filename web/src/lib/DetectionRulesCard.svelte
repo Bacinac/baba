@@ -3,11 +3,7 @@
   import { formatNumber, Button, Card, Toggle } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { onMount } from "svelte";
-  import {
-    api,
-    type DetectionClass,
-    type GlobalDetectionRule,
-  } from "#lib/api/index.js";
+  import { api, type DetectionClass, type GlobalDetectionRule } from "#lib/api/index.js";
   import { classLabel } from "#lib/classLabels.js";
 
   let classes = $state<DetectionClass[]>([]);
@@ -49,7 +45,7 @@
     return t("detection_rules_group_other");
   }
   let grouped = $derived.by(() => {
-    const out: Record<string, GlobalDetectionRule[]> = {};
+    const out: Partial<Record<string, GlobalDetectionRule[]>> = {};
     for (const r of rules) {
       const g = groupOf(r.class_name);
       (out[g] ??= []).push(r);
@@ -57,12 +53,12 @@
     // Stable order: person → vehicle → animal → other; alphabetical within.
     const order = ["person", "vehicle", "animal", "other"];
     return order
-      .filter((g) => out[g]?.length)
       .map((g) => ({
         group: g,
         label: groupLabel(g),
-        items: byLabel(out[g], (r) => classLabel(r.class_name)),
-      }));
+        items: byLabel(out[g] ?? [], (r) => classLabel(r.class_name)),
+      }))
+      .filter((g) => g.items.length);
   });
 
   let unconfigured = $derived(
@@ -79,12 +75,10 @@
       const saved = await api.putGlobalDetectionRule(rule.class_name, {
         min_confidence: next.min_confidence,
         enabled: next.enabled,
-        min_box_pct: next.min_box_pct ?? 0,
-        max_box_pct: next.max_box_pct ?? 0,
+        min_box_pct: next.min_box_pct,
+        max_box_pct: next.max_box_pct,
       });
-      rules = rules.map((r) =>
-        r.class_name === saved.class_name ? saved : r,
-      );
+      rules = rules.map((r) => (r.class_name === saved.class_name ? saved : r));
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -114,9 +108,7 @@
       // 0.40 for animals, 0.35 for others.
       const g = classes.find((c) => c.name === name)?.group ?? "other";
       const defaultConf =
-        g === "person" ? 0.25 :
-        g === "vehicle" ? 0.30 :
-        g === "animal" ? 0.40 : 0.35;
+        g === "person" ? 0.25 : g === "vehicle" ? 0.3 : g === "animal" ? 0.4 : 0.35;
       const saved = await api.putGlobalDetectionRule(name, {
         min_confidence: defaultConf,
         enabled: true,
@@ -169,73 +161,107 @@
           </div>
           <div class="space-y-2">
             {#each section.items as r (r.class_name)}
-              <div class="grid grid-cols-[1fr_auto_auto] md:grid-cols-[10rem_1fr_3.5rem_1fr_4.5rem_1fr_4.5rem_7.5rem_auto] items-center gap-x-3 gap-y-1 md:gap-3 rounded border border-baba-border bg-baba-bg/40 px-3 py-2">
+              <div
+                class="grid grid-cols-[1fr_auto_auto] md:grid-cols-[10rem_1fr_3.5rem_1fr_4.5rem_1fr_4.5rem_7.5rem_auto] items-center gap-x-3 gap-y-1 md:gap-3 rounded border border-baba-border bg-baba-bg/40 px-3 py-2"
+              >
                 <div class="text-m font-medium" class:opacity-50={!r.enabled}>
                   {classLabel(r.class_name)}
                 </div>
                 <input
                   type="range"
-                  min="0" max="1" step="0.05"
+                  min="0"
+                  max="1"
+                  step="0.05"
                   value={r.min_confidence}
                   oninput={(e) => {
                     const v = parseFloat((e.target as HTMLInputElement).value);
                     rules = rules.map((x) =>
-                      x.class_name === r.class_name
-                        ? { ...x, min_confidence: v } : x,
+                      x.class_name === r.class_name ? { ...x, min_confidence: v } : x,
                     );
                   }}
                   onchange={() => save(r, { min_confidence: r.min_confidence })}
                   class="w-full max-md:row-start-2 max-md:col-span-2"
                 />
-                <div class="text-right font-mono text-s text-baba-text-faint max-md:row-start-2 max-md:col-start-3">
-                  {formatNumber(r.min_confidence, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                <div
+                  class="text-right font-mono text-s text-baba-text-faint max-md:row-start-2 max-md:col-start-3"
+                >
+                  {formatNumber(r.min_confidence, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
                 </div>
                 <input
                   type="range"
-                  min="0" max="50" step="0.5"
-                  value={r.min_box_pct ?? 0}
+                  min="0"
+                  max="50"
+                  step="0.5"
+                  value={r.min_box_pct}
                   title={t("detection_rules_min_size_help")}
                   oninput={(e) => {
                     const v = parseFloat((e.target as HTMLInputElement).value);
                     rules = rules.map((x) =>
-                      x.class_name === r.class_name
-                        ? { ...x, min_box_pct: v } : x,
+                      x.class_name === r.class_name ? { ...x, min_box_pct: v } : x,
                     );
                   }}
-                  onchange={() => save(r, { min_box_pct: r.min_box_pct ?? 0 })}
+                  onchange={() => save(r, { min_box_pct: r.min_box_pct })}
                   class="w-full accent-sky-500 max-md:row-start-3 max-md:col-span-2"
                 />
                 <div
                   class="text-right font-mono text-s text-baba-text-faint max-md:row-start-3 max-md:col-start-3"
                   title={t("detection_rules_min_size")}
                 >
-                  {formatNumber(r.min_box_pct ?? 0, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
+                  {formatNumber(r.min_box_pct, {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  })}%
                 </div>
                 <input
                   type="range"
-                  min="0" max="100" step="1"
-                  value={r.max_box_pct ?? 0}
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={r.max_box_pct}
                   oninput={(e) => {
                     const v = parseFloat((e.target as HTMLInputElement).value);
                     rules = rules.map((x) =>
-                      x.class_name === r.class_name
-                        ? { ...x, max_box_pct: v } : x,
+                      x.class_name === r.class_name ? { ...x, max_box_pct: v } : x,
                     );
                   }}
-                  onchange={() => save(r, { max_box_pct: r.max_box_pct ?? 0 })}
+                  onchange={() => save(r, { max_box_pct: r.max_box_pct })}
                   class="w-full accent-amber-500 max-md:row-start-4 max-md:col-span-2"
                 />
                 <div
                   class="text-right font-mono text-s text-baba-text-faint max-md:row-start-4 max-md:col-start-3"
                   title={t("detection_rules_max_size")}
                 >
-                  {formatNumber(r.max_box_pct ?? 0, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
+                  {formatNumber(r.max_box_pct, {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  })}%
                 </div>
-                <label class="inline-flex items-center gap-2 text-s max-md:row-start-1 max-md:col-start-2">
-                  <Toggle size="small" checked={r.enabled} onclick={() => save(r, { enabled: !r.enabled })} />
+                <label
+                  class="inline-flex items-center gap-2 text-s max-md:row-start-1 max-md:col-start-2"
+                >
+                  <Toggle
+                    size="small"
+                    checked={r.enabled}
+                    onclick={() => save(r, { enabled: !r.enabled })}
+                  />
                   {t("detection_rules_enabled")}
                 </label>
-                <span class="max-md:row-start-1 max-md:col-start-3"><Button tone="danger" size="small" square onclick={() => removeRule(r)} disabled={savingClass === r.class_name} title={t("detection_rules_remove")} label={t("detection_rules_remove")}>✕</Button></span>
+                <span class="max-md:row-start-1 max-md:col-start-3">
+                  <Button
+                    tone="danger"
+                    size="small"
+                    square
+                    onclick={() => removeRule(r)}
+                    disabled={savingClass === r.class_name}
+                    title={t("detection_rules_remove")}
+                    label={t("detection_rules_remove")}
+                  >
+                    ✕
+                  </Button>
+                </span>
               </div>
             {/each}
           </div>
@@ -245,7 +271,12 @@
 
     <div class="mt-5 flex items-center gap-2">
       {#if !pickerOpen}
-        <Button onclick={() => { pickerOpen = true; pickerValue = ""; }}>
+        <Button
+          onclick={() => {
+            pickerOpen = true;
+            pickerValue = "";
+          }}
+        >
           + {t("detection_rules_add")}
         </Button>
       {:else}
@@ -261,7 +292,16 @@
         <Button tone="primary" onclick={addClass} disabled={!pickerValue}>
           {t("detection_rules_add")}
         </Button>
-        <Button size="small" label={t("common.close")} onclick={() => { pickerOpen = false; pickerValue = ""; }}>✕</Button>
+        <Button
+          size="small"
+          label={t("common.close")}
+          onclick={() => {
+            pickerOpen = false;
+            pickerValue = "";
+          }}
+        >
+          ✕
+        </Button>
       {/if}
     </div>
   {/if}

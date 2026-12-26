@@ -37,8 +37,7 @@ def test_an_open_segment_is_bounded_by_its_own_start():
 
 def test_it_carries_whatever_alias_the_query_uses():
     assert covers_until_sql("r.started_at", "r.ended_at") == (
-        "COALESCE(r.ended_at, r.started_at + interval "
-        f"'{OPEN_SEGMENT_GRACE}')"
+        f"COALESCE(r.ended_at, r.started_at + interval '{OPEN_SEGMENT_GRACE}')"
     )
 
 
@@ -53,8 +52,7 @@ def test_no_query_treats_an_open_segment_as_unbounded():
             line = body[: m.start()].count("\n") + 1
             offenders.append(f"{rel}:{line}")
     assert not offenders, (
-        "an open recording is being treated as covering all time at: "
-        + ", ".join(offenders)
+        "an open recording is being treated as covering all time at: " + ", ".join(offenders)
     )
 
 

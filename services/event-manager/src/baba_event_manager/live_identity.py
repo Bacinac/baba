@@ -44,7 +44,6 @@ class LiveIdentityMatcher:
             self._last_gc = now
         out: dict[UUID, tuple[str, str]] = {}
         for tid, rec in tracks.items():
-            assert rec.db_track_id is not None
             ids = frozenset(rec.previous_ids | {tid})
             entry = self._visits.get(rec.db_track_id)
             # Tracker counters restart. The visit UUID survives a handover,
@@ -56,7 +55,10 @@ class LiveIdentityMatcher:
                 entry.last_try = now
                 try:
                     hit = await enrolled_match(
-                        conn, self._cfg(), camera_id=camera_uuid, local_ids=list(ids),
+                        conn,
+                        self._cfg(),
+                        camera_id=camera_uuid,
+                        local_ids=list(ids),
                         since=datetime.fromtimestamp(rec.first_seen_ns / 1e9, tz=UTC),
                     )
                 except Exception:

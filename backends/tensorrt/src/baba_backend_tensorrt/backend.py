@@ -177,9 +177,8 @@ class TensorRTBackend(InferenceBackend):
         if self._engine is not None:
             self.unload()
 
-        global _TRT_TO_NP
         if not _TRT_TO_NP:
-            _TRT_TO_NP = _init_dtype_map()
+            _TRT_TO_NP.update(_init_dtype_map())
 
         # Bind to the requested CUDA device first — engine deserialize and
         # context creation are device-scoped.
@@ -319,7 +318,7 @@ class TensorRTBackend(InferenceBackend):
         profile = builder.create_optimization_profile()
         for i in range(network.num_inputs):
             inp = network.get_input(i)
-            inp_shape = list(inp.shape)  # batch dim is -1 (dynamic)
+            inp_shape = tuple(inp.shape)  # batch dim is -1 (dynamic)
             if not inp_shape or inp_shape[0] != -1:
                 raise ValueError(
                     f"Input {inp.name!r} has shape {inp_shape}; expected "
@@ -441,10 +440,10 @@ class TensorRTBackend(InferenceBackend):
 
         # Set input shape(s) for this call's batch and copy data H2D.
         batch: int | None = None
-        for name, arr in feed.items():
+        for name, given in feed.items():
             if name not in self._input_names:
                 raise KeyError(f"Unknown input {name!r}; engine has {self._input_names}")
-            arr = np.ascontiguousarray(arr.astype(self._tensor_dtype[name], copy=False))
+            arr = np.ascontiguousarray(given.astype(self._tensor_dtype[name], copy=False))
             shape = arr.shape
             batch = shape[0] if batch is None else batch
             self._context.set_input_shape(name, shape)
@@ -498,7 +497,7 @@ class TensorRTBackend(InferenceBackend):
         # Now that the stream is synced, materialize each output as a copy so
         # the next infer() call doesn't overwrite the pinned buffer.
         result: list[np.ndarray] = []
-        for pinned, out_shape, elems, _dtype in out_arrays:  # type: ignore[misc]
+        for pinned, out_shape, elems, _dtype in out_arrays:
             view = pinned.reshape(-1)[:elems].reshape(out_shape)
             result.append(view.copy())
 

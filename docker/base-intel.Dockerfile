@@ -9,7 +9,10 @@
 
 FROM openvino/ubuntu24_runtime:2026.5.1 AS base
 
-USER root
+# The runtime image arrives as its own unprivileged user; the installs below
+# need root, and every service image built on this one ends on USER 1000.
+# hadolint ignore=DL3002
+USER 0
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \

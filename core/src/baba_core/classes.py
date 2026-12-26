@@ -47,8 +47,8 @@ PET_GROUP: frozenset[int] = frozenset({15, 16})  # cat, dog
 # includes itself). Classes not listed implicitly form a singleton group
 # of themselves — consumers should treat a missing key as `{class_id}`.
 CLASS_GROUPS: dict[int, frozenset[int]] = {
-    **{cid: VEHICLE_GROUP for cid in VEHICLE_GROUP},
-    **{cid: PET_GROUP for cid in PET_GROUP},
+    **dict.fromkeys(VEHICLE_GROUP, VEHICLE_GROUP),
+    **dict.fromkeys(PET_GROUP, PET_GROUP),
 }
 
 
@@ -104,6 +104,7 @@ def canonical_class(class_id: int) -> str:
 # Single source of truth: the detector's postprocessor maps class ids to
 # names with this, and the api's detection-rules catalogue derives its
 # picker from it. Index == COCO class id.
+# fmt: off
 COCO_CLASSES: tuple[str, ...] = (
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train",
     "truck", "boat", "traffic light", "fire hydrant", "stop sign",
@@ -119,6 +120,7 @@ COCO_CLASSES: tuple[str, ...] = (
     "refrigerator", "book", "clock", "vase", "scissors", "teddy bear",
     "hair drier", "toothbrush",
 )
+# fmt: on
 
 
 def class_id_for_name(name: str | None) -> int | None:

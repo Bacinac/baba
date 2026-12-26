@@ -19,12 +19,34 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from baba_core.variant import build_variant
 
+if TYPE_CHECKING:
+    import numpy as np
+
 log = logging.getLogger(__name__)
+
+
+class NodeArg(Protocol):
+    name: str
+    shape: list[Any]
+    type: str
+
+
+class Session(Protocol):
+    """The slice of onnxruntime.InferenceSession BABA's consumers touch."""
+
+    def get_inputs(self) -> Sequence[NodeArg]: ...
+    def get_outputs(self) -> Sequence[NodeArg]: ...
+    def get_providers(self) -> Sequence[str]: ...
+    def run(
+        self, output_names: list[str] | None, input_feed: dict[str, np.ndarray]
+    ) -> list[np.ndarray]: ...
+
 
 # nvidia binds the CUDA EP, not TensorRT: the embedder and the api each load
 # several small models through here, and a TRT engine per model per process
@@ -81,17 +103,18 @@ def _np_to_ort_type(dtype: Any) -> str:
     inspects it (none do today, but keep the contract honest)."""
     import numpy as np
 
-    global _NP_TO_ORT_TYPE
     if not _NP_TO_ORT_TYPE:
-        _NP_TO_ORT_TYPE = {
-            np.dtype(np.float32): "tensor(float)",
-            np.dtype(np.float16): "tensor(float16)",
-            np.dtype(np.uint8): "tensor(uint8)",
-            np.dtype(np.int8): "tensor(int8)",
-            np.dtype(np.int32): "tensor(int32)",
-            np.dtype(np.int64): "tensor(int64)",
-            np.dtype(np.bool_): "tensor(bool)",
-        }
+        _NP_TO_ORT_TYPE.update(
+            {
+                np.dtype(np.float32): "tensor(float)",
+                np.dtype(np.float16): "tensor(float16)",
+                np.dtype(np.uint8): "tensor(uint8)",
+                np.dtype(np.int8): "tensor(int8)",
+                np.dtype(np.int32): "tensor(int32)",
+                np.dtype(np.int64): "tensor(int64)",
+                np.dtype(np.bool_): "tensor(bool)",
+            }
+        )
     return _NP_TO_ORT_TYPE.get(dtype, "tensor(float)")
 
 
@@ -103,7 +126,7 @@ class _NodeArg:
 
     __slots__ = ("name", "shape", "type")
 
-    def __init__(self, name: str, shape: list[int | None], type_: str) -> None:
+    def __init__(self, name: str, shape: list[Any], type_: str) -> None:
         self.name = name
         self.shape = shape
         self.type = type_
@@ -148,7 +171,9 @@ class _OpenVINOSession:
     def get_providers(self) -> list[str]:
         return [self._provider]
 
-    def run(self, output_names: list[str] | None, input_feed: dict):
+    def run(
+        self, output_names: list[str] | None, input_feed: dict[str, np.ndarray]
+    ) -> list[np.ndarray]:
         result = self._backend.infer(input_feed)
         outs = result if isinstance(result, list) else [result]
         if output_names is None:
@@ -225,7 +250,7 @@ def make_session(
     intra_op_threads: int = 4,
     name: str | None = None,
     input_hw: tuple[int, int] | None = None,
-):
+) -> tuple[Session, str]:
     """Create an inference session for `model_path` on this build's execution
     target. Returns (session, provider_name), e.g. "CUDAExecutionProvider" —
     useful for logging and capability decisions ("can I batch large?").
@@ -256,4 +281,6 @@ def make_session(
     session = ort.InferenceSession(str(model_path), sess_options=opts, providers=[provider])
     check_bound_provider(session, provider, label)
     log.info("%s: using %s (path=%s)", label, provider, model_path.name)
-    return session, provider
+    # onnxruntime types run() for sparse and sequence outputs as well; every
+    # graph that comes through here produces dense tensors.
+    return cast("Session", session), provider

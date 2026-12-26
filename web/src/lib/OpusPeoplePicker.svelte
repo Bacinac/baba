@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   // The people of OPUS · Library, for choosing whom to enrol from. One
   // component for both doors in — adding a person to the identities page and
   // adding references on an identity — so the two never drift apart.
@@ -52,9 +53,12 @@
   });
 
   function summary(p: OpusPerson): string {
-    const faces = t("opus_picker_faces").replace("{n}", formatNumber(p.faces, { maximumFractionDigits: 1 }));
+    const faces = t("opus_picker_faces").replace(
+      "{n}",
+      formatNumber(p.faces, { maximumFractionDigits: 1 }),
+    );
     const [a, b] = p.years;
-    if (a === null || a === undefined) return faces;
+    if (a === null) return faces;
     return `${faces} · ${a === b ? a : `${a}–${b}`}`;
   }
 </script>
@@ -65,7 +69,9 @@
       src={api.opusPersonCoverUrl(p.id)}
       alt=""
       loading="lazy"
-      onerror={() => { failedCovers = new Set([...failedCovers, p.id]); }}
+      onerror={() => {
+        failedCovers = new Set([...failedCovers, p.id]);
+      }}
       class="h-9 w-9 shrink-0 rounded-full object-cover"
     />
   {:else}
@@ -79,7 +85,7 @@
   {:else if !configured}
     <p class="text-m text-amber-400">
       {t("opus_picker_unconfigured")}
-      <a href="/settings/face-recognition" class="underline hover:text-amber-300">
+      <a href={resolve("/settings/face-recognition")} class="underline hover:text-amber-300">
         {t("opus_picker_settings_link")}
       </a>
     </p>
@@ -104,19 +110,23 @@
           <li>
             {#if p.identity}
               <a
-                href="/identities/{p.identity}"
+                href={resolve("/identities/[gid]", { gid: p.identity })}
                 title={t("opus_picker_linked")}
                 class="flex w-full items-center gap-3 px-2 py-1.5 text-left text-m text-baba-text-muted hover:bg-baba-panel"
               >
                 {@render face(p)}
                 <span class="min-w-0 flex-1 truncate">{p.name}</span>
                 <span class="shrink-0 text-s text-baba-text-faint">{summary(p)}</span>
-                <span class="shrink-0 text-s text-baba-accent underline">{t("opus_picker_linked_link")}</span>
+                <span class="shrink-0 text-s text-baba-accent underline">
+                  {t("opus_picker_linked_link")}
+                </span>
               </a>
             {:else}
               <button
                 type="button"
-                onclick={() => onpick(p)}
+                onclick={() => {
+                  onpick(p);
+                }}
                 disabled={busy}
                 title={p.same_name ? t("opus_picker_same_name_hint") : ""}
                 class="flex w-full items-center gap-3 px-2 py-1.5 text-left text-m hover:bg-baba-panel disabled:opacity-50"
@@ -125,9 +135,11 @@
                 <span class="min-w-0 flex-1 truncate">{p.name}</span>
                 <span class="shrink-0 text-s text-baba-text-faint">{summary(p)}</span>
                 {#if p.same_name}
-                  <span class="shrink-0"><Tag tone="busy">
-                    {t("opus_picker_same_name")}
-                  </Tag></span>
+                  <span class="shrink-0">
+                    <Tag tone="busy">
+                      {t("opus_picker_same_name")}
+                    </Tag>
+                  </span>
                 {/if}
               </button>
             {/if}

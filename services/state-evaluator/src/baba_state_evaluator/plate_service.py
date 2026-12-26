@@ -51,8 +51,7 @@ async def _run() -> None:
     stats = StatsCollector(service=SERVICE)
     stats.set_label("plates", "on" if stack else "off")
     pool = await asyncpg.create_pool(dsn_from_env(), min_size=1, max_size=2)
-    nc = await nats_connect(os.environ.get("BABA_NATS_URL", "nats://nats:4222"),
-                            name=SERVICE)
+    nc = await nats_connect(os.environ.get("BABA_NATS_URL", "nats://nats:4222"), name=SERVICE)
     await stats.start(nc)
 
     stop = asyncio.Event()
@@ -60,8 +59,7 @@ async def _run() -> None:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
 
-    tasks = [spawn(HealthMarker("baba", SERVICE).run_loop(),
-                   name=f"{SERVICE}-health", log=log)]
+    tasks = [spawn(HealthMarker("baba", SERVICE).run_loop(), name=f"{SERVICE}-health", log=log)]
     if stack is not None:
         media_root = Path(os.environ.get("BABA_MEDIA_PATH", "/media"))
         reader = PlateReader(pool, media_root, stack)

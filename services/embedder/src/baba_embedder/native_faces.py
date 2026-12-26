@@ -154,6 +154,7 @@ class NativeFace:
 @dataclass(slots=True)
 class Window:
     """Frames cut from a segment around a sample, best-aligned first."""
+
     crops: list[np.ndarray]
     # Seconds from the sample's claimed offset to the frame that matched the
     # ring's crop, when one stood out; None when nothing could be aligned.
@@ -196,7 +197,9 @@ def _scale_of(width: float, height: float, ring_edge: int | None) -> float:
     return long_edge / float(ring_edge)
 
 
-def _box(frame: np.ndarray, bbox: Any, scale: float, pad: float) -> tuple[int, int, int, int] | None:
+def _box(
+    frame: np.ndarray, bbox: Any, scale: float, pad: float
+) -> tuple[int, int, int, int] | None:
     h, w = frame.shape[:2]
     x1, y1, x2, y2 = (float(v) * scale for v in bbox)
     pw, ph = (x2 - x1) * pad, (y2 - y1) * pad
@@ -216,9 +219,15 @@ def _unlike(frame: np.ndarray, box: tuple[int, int, int, int], ref: np.ndarray) 
 
 
 def read_window(
-    path: Path, seg_start: datetime, at: datetime, bbox: Any,
-    ring_edge: int | None, ref: np.ndarray | None,
-    window: tuple[float, float], *, open_segment: bool = False,
+    path: Path,
+    seg_start: datetime,
+    at: datetime,
+    bbox: Any,
+    ring_edge: int | None,
+    ref: np.ndarray | None,
+    window: tuple[float, float],
+    *,
+    open_segment: bool = False,
 ) -> Window | str:
     """The person's crops around a sample's moment, cut from its segment, or
     the reason there are none. With the ring's crop in hand the frames come
@@ -299,13 +308,19 @@ def best_face(face_stack: Any, crops: list[np.ndarray]) -> NativeFace | str:
         return _NO_FACE
     rgb, px, det = best
     aligned = align_face(rgb, det.landmarks)
-    return NativeFace(face_stack.embedder.embed(aligned), aligned, px, float(det.score),
-                      frontality_residual(det.landmarks),
-                      face_stack.detector.detect(aligned) is not None)
+    return NativeFace(
+        face_stack.embedder.embed(aligned),
+        aligned,
+        px,
+        float(det.score),
+        frontality_residual(det.landmarks),
+        face_stack.detector.detect(aligned) is not None,
+    )
 
 
-async def _file_face(pool: Any, crops_dir: Path, model_key: str, sample_id: Any,
-                     face: NativeFace) -> None:
+async def _file_face(
+    pool: Any, crops_dir: Path, model_key: str, sample_id: Any, face: NativeFace
+) -> None:
     rel = MediaLayout.rel(FACE_CROPS, f"{sample_id}.jpg")
     with contextlib.suppress(Exception):
         cv2.imwrite(
@@ -322,17 +337,30 @@ async def _file_face(pool: Any, crops_dir: Path, model_key: str, sample_id: Any,
                face_realigned = $8
          WHERE id = $1
         """,
-        sample_id, _vec(face.vector), face.px, face.score, rel, model_key,
-        face.frontality, face.realigned,
+        sample_id,
+        _vec(face.vector),
+        face.px,
+        face.score,
+        rel,
+        model_key,
+        face.frontality,
+        face.realigned,
     )
 
 
 class _Reader:
     """What both readers share: the models, the lock around them, the media."""
 
-    def __init__(self, pool: Any, media_root: Path, face_stack: Any,
-                 face_model_key: str, face_crops_dir: Path,
-                 lock: asyncio.Lock, lag: RecordingLag) -> None:
+    def __init__(
+        self,
+        pool: Any,
+        media_root: Path,
+        face_stack: Any,
+        face_model_key: str,
+        face_crops_dir: Path,
+        lock: asyncio.Lock,
+        lag: RecordingLag,
+    ) -> None:
         self._pool = pool
         self._media_root = media_root
         self._face = face_stack
@@ -342,15 +370,32 @@ class _Reader:
         self._lag = lag
 
     async def _read_face(
-        self, slug: str, path: Path, seg_start: datetime, at: datetime, bbox: Any,
-        ring_edge: int | None, ref: np.ndarray | None, *, open_segment: bool = False,
+        self,
+        slug: str,
+        path: Path,
+        seg_start: datetime,
+        at: datetime,
+        bbox: Any,
+        ring_edge: int | None,
+        ref: np.ndarray | None,
+        *,
+        open_segment: bool = False,
     ) -> NativeFace | str:
         """Decoding takes the better part of a second of CPU and runs outside
         the lock; only the face models, tens of milliseconds, run inside it.
         Holding the lock across the decode stopped the live path for as long
         as a whole re-read pass took, and the ring moved on meanwhile."""
-        win = await run_native(read_window, path, seg_start, at, bbox, ring_edge, ref,
-                               self._lag.window(slug), open_segment=open_segment)
+        win = await run_native(
+            read_window,
+            path,
+            seg_start,
+            at,
+            bbox,
+            ring_edge,
+            ref,
+            self._lag.window(slug),
+            open_segment=open_segment,
+        )
         if isinstance(win, str):
             return win
         self._lag.learn(slug, win.lag)
@@ -400,7 +445,9 @@ class NativeFaceReader(_Reader):
                      s.face_score DESC NULLS LAST
             LIMIT $2
             """,  # noqa: S608
-            track_id, _SAMPLES_PER_TRACK, FRONTALITY_MAX,
+            track_id,
+            _SAMPLES_PER_TRACK,
+            FRONTALITY_MAX,
         )
 
     def _reference(self, crop_path: str | None) -> np.ndarray | None:
@@ -421,8 +468,13 @@ class NativeFaceReader(_Reader):
         for s in samples:
             ref = await run_native(self._reference, s.get("crop_path"))
             got = await self._read_face(
-                track["slug"], self._media_root / s["path"], s["started_at"],
-                s["captured_at"], s["bbox"], track["downscale_max_edge"], ref,
+                track["slug"],
+                self._media_root / s["path"],
+                s["started_at"],
+                s["captured_at"],
+                s["bbox"],
+                track["downscale_max_edge"],
+                ref,
             )
             if isinstance(got, str):
                 why.append(got)
@@ -453,7 +505,8 @@ class NativeFaceReader(_Reader):
                 # now stamped, and will never be asked again.
                 log.info(
                     "%s: face re-read rescued nothing — %s; the ring had %.0f px",
-                    track["slug"], "; ".join(dict.fromkeys(why)),
+                    track["slug"],
+                    "; ".join(dict.fromkeys(why)),
                     track["face_px"] or 0.0,
                 )
                 continue
@@ -461,8 +514,10 @@ class NativeFaceReader(_Reader):
             # decision sees what the recording actually held.
             await set_canonical_face(self._pool, track["id"], self._model_key)
             log.info(
-                "%s: face re-read from the recording — %.0f px against %.0f "
-                "from the ring%s", track["slug"], best_px, track["face_px"] or 0.0,
+                "%s: face re-read from the recording — %.0f px against %.0f from the ring%s",
+                track["slug"],
+                best_px,
+                track["face_px"] or 0.0,
                 ", now identifiable" if best_px >= FACE_ID_MIN_PX else "",
             )
 
@@ -479,6 +534,7 @@ class NativeFaceReader(_Reader):
 @dataclass(slots=True, frozen=True)
 class LiveSample:
     """A person sample whose ring face was too small to name anybody."""
+
     slug: str
     camera_id: Any
     local_track_id: int
@@ -520,8 +576,7 @@ class LiveNativeFaces(_Reader):
         key = (sample.slug, sample.local_track_id)
         st = self._tracks.setdefault(key, _LiveTrack())
         st.seen = now
-        if (st.faces >= _LIVE_FACES_PER_TRACK or st.waiting
-                or now - st.last_offer < _LIVE_MIN_GAP_S):
+        if st.faces >= _LIVE_FACES_PER_TRACK or st.waiting or now - st.last_offer < _LIVE_MIN_GAP_S:
             return False
         try:
             self._queue.put_nowait(sample)
@@ -547,7 +602,8 @@ class LiveNativeFaces(_Reader):
               AND {covers_until_sql()} > $2
             ORDER BY started_at DESC LIMIT 1
             """,  # noqa: S608
-            sample.camera_id, sample.captured_at,
+            sample.camera_id,
+            sample.captured_at,
         )
 
     async def _read(self, sample: LiveSample) -> NativeFace | str:
@@ -561,8 +617,13 @@ class LiveNativeFaces(_Reader):
             seg = await self._segment(sample)
             if seg is not None:
                 got = await self._read_face(
-                    sample.slug, self._media_root / seg["path"], seg["started_at"],
-                    sample.captured_at, sample.bbox, sample.ring_edge, sample.ref,
+                    sample.slug,
+                    self._media_root / seg["path"],
+                    seg["started_at"],
+                    sample.captured_at,
+                    sample.bbox,
+                    sample.ring_edge,
+                    sample.ref,
                     open_segment=seg["ended_at"] is None,
                 )
                 if got != _NOT_YET:
@@ -592,8 +653,11 @@ class LiveNativeFaces(_Reader):
         if st.faces == 1:
             log.info(
                 "%s track %s: live face from the recording — %.0f px against %.0f "
-                "on the ring, %.1f s after the sample", sample.slug,
-                sample.local_track_id, got.px, sample.ring_px,
+                "on the ring, %.1f s after the sample",
+                sample.slug,
+                sample.local_track_id,
+                got.px,
+                sample.ring_px,
                 time.time() - sample.captured_at.timestamp(),
             )
 

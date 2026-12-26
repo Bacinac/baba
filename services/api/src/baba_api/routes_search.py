@@ -81,7 +81,9 @@ def _decode_query_image(buf: bytes) -> np.ndarray | None:
     return cap_long_edge(arr)
 
 
-@search_router.post("/search/visual", response_model=SearchResult, dependencies=[Depends(INFERENCE)])
+@search_router.post(
+    "/search/visual", response_model=SearchResult, dependencies=[Depends(INFERENCE)]
+)
 async def search_visual(
     request: Request,
     file: UploadFile = File(...),

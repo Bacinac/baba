@@ -8,10 +8,11 @@
 --
 -- Adaptive off is spelled NULL. Rewriting these rows changes no frame rate:
 -- a camera at idle_fps = target_fps already publishes target_fps.
-UPDATE cameras SET idle_fps = NULL WHERE idle_fps IS NOT NULL AND idle_fps >= target_fps;
+UPDATE cameras SET idle_fps = NULL
+WHERE idle_fps IS NOT NULL AND idle_fps >= target_fps;
 
 -- The ingestor's own contract is `1..target_fps-1` (see CameraWorker); the
 -- CHECK said `<=` and let the meaningless value through at every layer.
 ALTER TABLE cameras DROP CONSTRAINT IF EXISTS cameras_idle_fps_range;
 ALTER TABLE cameras ADD CONSTRAINT cameras_idle_fps_range
-    CHECK (idle_fps IS NULL OR (idle_fps >= 1 AND idle_fps < target_fps));
+CHECK (idle_fps IS NULL OR (idle_fps >= 1 AND idle_fps < target_fps));

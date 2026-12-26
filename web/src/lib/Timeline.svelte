@@ -14,7 +14,7 @@
   // live/zone-editor detection overlays.
   import { classColor as colorForClass } from "#lib/detectionColors.js";
 
-  type Props = {
+  interface Props {
     // Time window the overview spans, in absolute ms. Any window works
     // (1h, 24h, a calendar day, 7d) — the axis ticks adapt to the span.
     windowStartMs: number;
@@ -31,7 +31,7 @@
     /** Scrub to an absolute ms time. Parent decides whether to fine-seek
      *  the active <video> in-place or pick a different segment. */
     onSeekTo: (absMs: number) => void;
-  };
+  }
   let {
     windowStartMs,
     windowEndMs,
@@ -50,11 +50,11 @@
 
   // Layout constants. The SVG uses a viewBox so it scales to container width
   // without recalculating on resize.
-  const VB_WIDTH = 1440;        // 1 px = 1 minute, friendly arithmetic
+  const VB_WIDTH = 1440; // 1 px = 1 minute, friendly arithmetic
   const AXIS_HEIGHT = 20;
-  const LANE_HEIGHT = 22;       // compact lanes so many cameras stay scannable
+  const LANE_HEIGHT = 22; // compact lanes so many cameras stay scannable
   const LANE_GAP = 3;
-  const GUTTER_PX = 92;         // left column for crisp (non-stretched) names
+  const GUTTER_PX = 92; // left column for crisp (non-stretched) names
 
   let height = $derived(AXIS_HEIGHT + cameras.length * (LANE_HEIGHT + LANE_GAP));
 
@@ -70,14 +70,25 @@
   // 1 day for a week). Labels are clock time for sub-day intervals, date for
   // day+ intervals.
   const _TICK_STEPS_MS = [
-    15 * 60_000, 30 * 60_000, 60 * 60_000, 2 * 3_600_000, 3 * 3_600_000,
-    6 * 3_600_000, 12 * 3_600_000, 86_400_000, 2 * 86_400_000, 7 * 86_400_000,
+    15 * 60_000,
+    30 * 60_000,
+    60 * 60_000,
+    2 * 3_600_000,
+    3 * 3_600_000,
+    6 * 3_600_000,
+    12 * 3_600_000,
+    86_400_000,
+    2 * 86_400_000,
+    7 * 86_400_000,
   ];
   let axisTicks = $derived.by<{ x: number; label: string; major: boolean }[]>(() => {
     const target = 12;
     let step = _TICK_STEPS_MS[_TICK_STEPS_MS.length - 1];
     for (const s of _TICK_STEPS_MS) {
-      if (windowMs / s <= target) { step = s; break; }
+      if (windowMs / s <= target) {
+        step = s;
+        break;
+      }
     }
     const dayStep = step >= 86_400_000;
     const out: { x: number; label: string; major: boolean }[] = [];
@@ -85,11 +96,12 @@
       // Day-mode ticks land on LOCAL midnight, incremented with Date day
       // arithmetic so DST transitions don't drift them off midnight.
       const days = Math.round(step / 86_400_000);
-      const d = new Date(windowStartMs);
-      d.setHours(0, 0, 0, 0);
-      while (d.getTime() < windowStartMs) d.setDate(d.getDate() + days);
-      for (; d.getTime() <= windowEndMs; d.setDate(d.getDate() + days)) {
-        const t = d.getTime();
+      const first = new Date(windowStartMs);
+      const midnight = (n: number) =>
+        new Date(first.getFullYear(), first.getMonth(), first.getDate() + n).getTime();
+      let n = 0;
+      while (midnight(n) < windowStartMs) n += days;
+      for (let t = midnight(n); t <= windowEndMs; n += days, t = midnight(n)) {
         out.push({
           x: msToX(t),
           label: dt.day(t),
@@ -116,14 +128,12 @@
     const start = new Date(r.started_at).getTime();
     // Use ended_at if known, otherwise treat the segment as ongoing up to
     // (now or window-end) — whichever is sooner.
-    const endRaw = r.ended_at
-      ? new Date(r.ended_at).getTime()
-      : Math.min(Date.now(), windowEndMs);
+    const endRaw = r.ended_at ? new Date(r.ended_at).getTime() : Math.min(Date.now(), windowEndMs);
     const lo = Math.max(start, windowStartMs);
     const hi = Math.min(endRaw, windowEndMs);
     if (hi <= lo) return null;
     const x = msToX(lo);
-    const width = Math.max(2, msToX(hi) - x);  // floor width so 1-second segments still register a click
+    const width = Math.max(2, msToX(hi) - x); // floor width so 1-second segments still register a click
     return { x, width };
   }
 
@@ -146,7 +156,13 @@
     activeCameraId === null ? "idle" : cameraId === activeCameraId ? "playing" : "other";
 
   // Pre-compute renderable segment + event rows so the template stays clean.
-  type SegmentRow = { rec: Recording; lane: number; x: number; width: number; tone: Tone };
+  interface SegmentRow {
+    rec: Recording;
+    lane: number;
+    x: number;
+    width: number;
+    tone: Tone;
+  }
   let segmentRows = $derived.by<SegmentRow[]>(() => {
     const out: SegmentRow[] = [];
     for (const r of recordings) {
@@ -155,8 +171,10 @@
       const dims = clampSegmentForWindow(r);
       if (!dims) continue;
       out.push({
-        rec: r, lane: info.lane,
-        x: dims.x, width: dims.width,
+        rec: r,
+        lane: info.lane,
+        x: dims.x,
+        width: dims.width,
         tone: toneFor(r.camera.id),
       });
     }
@@ -166,7 +184,13 @@
   // Markers are drawn as BARS spanning the visit's duration (a sighting that
   // lasts 9 min is a 9-min bar, not a dot), inset inside the lane so the gray
   // recording-coverage shows as a thin frame around them.
-  type EventBar = { ev: BabaEvent; x: number; y: number; width: number; color: string };
+  interface EventBar {
+    ev: BabaEvent;
+    x: number;
+    y: number;
+    width: number;
+    color: string;
+  }
   let eventBars = $derived.by<EventBar[]>(() => {
     const out: EventBar[] = [];
     for (const ev of events) {
@@ -180,7 +204,10 @@
       const x = msToX(lo);
       const width = Math.max(2, msToX(hi) - x);
       out.push({
-        ev, x, y: laneY(info.lane) + 2, width,
+        ev,
+        x,
+        y: laneY(info.lane) + 2,
+        width,
         color: colorForClass(ev.track?.class_id ?? 0),
       });
     }
@@ -198,7 +225,7 @@
   // real time. This compact strip zooms in to a window centered on the
   // playhead so the user actually sees smooth scrubbing: the world (segments
   // + events) slides right→left under a fixed centered playhead.
-  const STRIP_WINDOW_MS = 10 * 60 * 1000;   // 10 minutes
+  const STRIP_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
   const STRIP_VB_WIDTH = 1200;
   const STRIP_HEIGHT = 36;
   const STRIP_CENTER_X = STRIP_VB_WIDTH / 2;
@@ -212,7 +239,12 @@
     return ((ms - start) / STRIP_WINDOW_MS) * STRIP_VB_WIDTH;
   }
 
-  type StripSegment = { rec: Recording; x: number; width: number; tone: Tone };
+  interface StripSegment {
+    rec: Recording;
+    x: number;
+    width: number;
+    tone: Tone;
+  }
   let stripSegments = $derived.by<StripSegment[]>(() => {
     if (stripWindowStart === null) return [];
     const start = stripWindowStart;
@@ -236,7 +268,12 @@
     return out;
   });
 
-  type StripEvent = { ev: BabaEvent; x: number; width: number; color: string };
+  interface StripEvent {
+    ev: BabaEvent;
+    x: number;
+    width: number;
+    color: string;
+  }
   let stripEvents = $derived.by<StripEvent[]>(() => {
     if (stripWindowStart === null) return [];
     const start = stripWindowStart;
@@ -344,7 +381,10 @@
   function onStripClick(e: MouseEvent): void {
     // Drag gestures also fire `click` on pointerup if total movement was
     // small enough — suppress when we know the user actually dragged.
-    if (stripDragMoved) { stripDragMoved = false; return; }
+    if (stripDragMoved) {
+      stripDragMoved = false;
+      return;
+    }
     const target = e.currentTarget as SVGSVGElement;
     const tMs = stripClientXToMs(e.clientX, target);
     if (tMs !== null) onSeekTo(tMs);
@@ -360,7 +400,7 @@
 
   function onStripKey(e: KeyboardEvent): void {
     if (playheadMs === null) return;
-    let delta = 0;
+    let delta: number;
     if (e.key === "ArrowLeft") delta = e.shiftKey ? -10_000 : -1_000;
     else if (e.key === "ArrowRight") delta = e.shiftKey ? 10_000 : 1_000;
     else return;
@@ -370,114 +410,138 @@
 </script>
 
 <div class="overflow-hidden rounded-lg border border-baba-border bg-baba-panel">
- <div class="flex">
-  <!-- Left gutter: camera names as crisp HTML (the SVG uses
+  <div class="flex">
+    <!-- Left gutter: camera names as crisp HTML (the SVG uses
        preserveAspectRatio=none which would horizontally squash SVG text).
        Rows line up 1:1 with the SVG lanes (y is unscaled). -->
-  <div class="shrink-0 border-r border-baba-border bg-baba-panel-2" style:width="{GUTTER_PX}px">
-    <div style:height="{AXIS_HEIGHT}px"></div>
-    {#each cameras as cam (cam.id)}
-      <div
-        class="flex items-center truncate px-2 text-s font-medium text-baba-text"
-        style:height="{LANE_HEIGHT + LANE_GAP}px"
-        title={cam.name}
-      >{cam.name}</div>
-    {/each}
-  </div>
+    <div class="shrink-0 border-r border-baba-border bg-baba-panel-2" style:width="{GUTTER_PX}px">
+      <div style:height="{AXIS_HEIGHT}px"></div>
+      {#each cameras as cam (cam.id)}
+        <div
+          class="flex items-center truncate px-2 text-s font-medium text-baba-text"
+          style:height="{LANE_HEIGHT + LANE_GAP}px"
+          title={cam.name}
+        >
+          {cam.name}
+        </div>
+      {/each}
+    </div>
 
-  <svg
-    viewBox="0 0 {VB_WIDTH} {height}"
-    preserveAspectRatio="none"
-    class="block min-w-0 flex-1"
-    style:height="{height}px"
-    role="img"
-    aria-label={t("recordings_title")}
-  >
-    <!-- adaptive time grid -->
-    {#each axisTicks as tick (tick.x)}
-      <line
-        x1={tick.x} y1={0}
-        x2={tick.x} y2={height}
-        stroke="var(--color-baba-border)"
-        stroke-width={tick.major ? 1.5 : 0.5}
-        vector-effect="non-scaling-stroke"
-      />
-      <text
-        x={tick.x + 4}
-        y={AXIS_HEIGHT - 6}
-        class="fill-baba-text-faint"
-        style="font: 10px ui-sans-serif, system-ui, sans-serif;"
-      >{tick.label}</text>
-    {/each}
+    <svg
+      viewBox="0 0 {VB_WIDTH} {height}"
+      preserveAspectRatio="none"
+      class="block min-w-0 flex-1"
+      style:height="{height}px"
+      role="img"
+      aria-label={t("recordings_title")}
+    >
+      <!-- adaptive time grid -->
+      {#each axisTicks as tick (tick.x)}
+        <line
+          x1={tick.x}
+          y1={0}
+          x2={tick.x}
+          y2={height}
+          stroke="var(--color-baba-border)"
+          stroke-width={tick.major ? 1.5 : 0.5}
+          vector-effect="non-scaling-stroke"
+        />
+        <text
+          x={tick.x + 4}
+          y={AXIS_HEIGHT - 6}
+          class="fill-baba-text-faint"
+          style="font: 10px ui-sans-serif, system-ui, sans-serif;"
+        >
+          {tick.label}
+        </text>
+      {/each}
 
-    <!-- lane backgrounds (names live in the HTML gutter on the left) -->
-    {#each cameras as cam, i (cam.id)}
-      <rect
-        x={0} y={laneY(i)} width={VB_WIDTH} height={LANE_HEIGHT}
-        fill="var(--color-baba-panel-2)"
-      />
-    {/each}
+      <!-- lane backgrounds (names live in the HTML gutter on the left) -->
+      {#each cameras as cam, i (cam.id)}
+        <rect
+          x={0}
+          y={laneY(i)}
+          width={VB_WIDTH}
+          height={LANE_HEIGHT}
+          fill="var(--color-baba-panel-2)"
+        />
+      {/each}
 
-    <!-- recording coverage (subtle background — footage exists here, scrubable;
+      <!-- recording coverage (subtle background — footage exists here, scrubable;
          the colored sighting bars on top are the activity). -->
-    {#each segmentRows as row (row.rec.id)}
-      {@const top = laneY(row.lane) + 2}
-      {@const h = LANE_HEIGHT - 4}
-      <rect
-        x={row.x} y={top}
-        width={row.width} height={h}
-        fill={row.tone === "playing" ? "var(--color-baba-accent)" : "var(--color-baba-text-muted)"}
-        fill-opacity={row.tone === "other" ? 0.1 : 0.22}
-        stroke={row.tone === "playing" ? "var(--color-baba-accent)" : "transparent"}
-        stroke-width="1"
-        vector-effect="non-scaling-stroke"
-        class="cursor-pointer transition-opacity hover:fill-opacity-30"
-        onclick={(e) => {
-          const svg = (e.currentTarget as SVGElement).ownerSVGElement!;
-          const rect = svg.getBoundingClientRect();
-          onSegmentClick(row, (e as MouseEvent).clientX - rect.left, rect.width);
-        }}
-        onkeydown={(e) => onSegmentKey(e, row)}
-        role="button"
-        tabindex="0"
-      >
-        <title>{row.rec.camera.name} — {dt.hms(row.rec.started_at)}</title>
-      </rect>
-    {/each}
+      {#each segmentRows as row (row.rec.id)}
+        {@const top = laneY(row.lane) + 2}
+        {@const h = LANE_HEIGHT - 4}
+        <rect
+          x={row.x}
+          y={top}
+          width={row.width}
+          height={h}
+          fill={row.tone === "playing"
+            ? "var(--color-baba-accent)"
+            : "var(--color-baba-text-muted)"}
+          fill-opacity={row.tone === "other" ? 0.1 : 0.22}
+          stroke={row.tone === "playing" ? "var(--color-baba-accent)" : "transparent"}
+          stroke-width="1"
+          vector-effect="non-scaling-stroke"
+          class="cursor-pointer transition-opacity hover:fill-opacity-30"
+          onclick={(e) => {
+            const svg = e.currentTarget.ownerSVGElement;
+            if (!svg) return;
+            const rect = svg.getBoundingClientRect();
+            onSegmentClick(row, (e as MouseEvent).clientX - rect.left, rect.width);
+          }}
+          onkeydown={(e) => {
+            onSegmentKey(e, row);
+          }}
+          role="button"
+          tabindex="0"
+        >
+          <title>{row.rec.camera.name} — {dt.hms(row.rec.started_at)}</title>
+        </rect>
+      {/each}
 
-    <!-- sighting bars (span the visit duration) -->
-    {#each eventBars as bar (bar.ev.id)}
-      <rect
-        x={bar.x} y={bar.y}
-        width={bar.width} height={LANE_HEIGHT - 4}
-        rx="1.5"
-        fill={bar.color}
-        fill-opacity="1"
-        class="cursor-pointer"
-        onclick={() => onPickEvent(bar.ev)}
-        onkeydown={(e) => onEventKey(e, bar.ev)}
-        role="button"
-        tabindex="0"
-      >
-        <title>
-          {bar.ev.track?.class_name ?? bar.ev.kind} — {dt.hms(bar.ev.at)}
-        </title>
-      </rect>
-    {/each}
+      <!-- sighting bars (span the visit duration) -->
+      {#each eventBars as bar (bar.ev.id)}
+        <rect
+          x={bar.x}
+          y={bar.y}
+          width={bar.width}
+          height={LANE_HEIGHT - 4}
+          rx="1.5"
+          fill={bar.color}
+          fill-opacity="1"
+          class="cursor-pointer"
+          onclick={() => {
+            onPickEvent(bar.ev);
+          }}
+          onkeydown={(e) => {
+            onEventKey(e, bar.ev);
+          }}
+          role="button"
+          tabindex="0"
+        >
+          <title>
+            {bar.ev.track?.class_name ?? bar.ev.kind} — {dt.hms(bar.ev.at)}
+          </title>
+        </rect>
+      {/each}
 
-    <!-- playhead -->
-    {#if playheadX !== null}
-      <line
-        x1={playheadX} y1={0}
-        x2={playheadX} y2={height}
-        stroke="var(--color-baba-accent)"
-        stroke-width="2"
-        vector-effect="non-scaling-stroke"
-        style="pointer-events: none"
-      />
-    {/if}
-  </svg>
- </div>
+      <!-- playhead -->
+      {#if playheadX !== null}
+        <line
+          x1={playheadX}
+          y1={0}
+          x2={playheadX}
+          y2={height}
+          stroke="var(--color-baba-accent)"
+          stroke-width="2"
+          vector-effect="non-scaling-stroke"
+          style="pointer-events: none"
+        />
+      {/if}
+    </svg>
+  </div>
 
   <!-- Detail strip: 10-min window centered on the playhead. Segments slide
        right→left under a fixed centered playhead while video plays. The
@@ -517,25 +581,34 @@
         <!-- minute ticks -->
         {#each stripMinuteTicks as tick (tick.label)}
           <line
-            x1={tick.x} y1={0}
-            x2={tick.x} y2={STRIP_HEIGHT}
+            x1={tick.x}
+            y1={0}
+            x2={tick.x}
+            y2={STRIP_HEIGHT}
             stroke="var(--color-baba-border)"
             stroke-width="0.5"
             vector-effect="non-scaling-stroke"
           />
           <text
-            x={tick.x + 2} y={10}
+            x={tick.x + 2}
+            y={10}
             class="fill-baba-text-faint"
             style="font: 9px ui-sans-serif, system-ui, sans-serif; pointer-events: none;"
-          >{tick.label}</text>
+          >
+            {tick.label}
+          </text>
         {/each}
 
         <!-- segments -->
         {#each stripSegments as seg (seg.rec.id)}
           <rect
-            x={seg.x} y={14}
-            width={seg.width} height={STRIP_HEIGHT - 16}
-            fill={seg.tone === "playing" ? "var(--color-baba-accent)" : "var(--color-baba-text-muted)"}
+            x={seg.x}
+            y={14}
+            width={seg.width}
+            height={STRIP_HEIGHT - 16}
+            fill={seg.tone === "playing"
+              ? "var(--color-baba-accent)"
+              : "var(--color-baba-text-muted)"}
             fill-opacity={seg.tone === "other" ? 0.3 : 0.5}
             style="pointer-events: none"
           />
@@ -544,8 +617,10 @@
         <!-- sighting bars -->
         {#each stripEvents as bar (bar.ev.id)}
           <rect
-            x={bar.x} y={STRIP_HEIGHT - 8}
-            width={bar.width} height={6}
+            x={bar.x}
+            y={STRIP_HEIGHT - 8}
+            width={bar.width}
+            height={6}
             rx="1.5"
             fill={bar.color}
             fill-opacity="0.85"
@@ -555,8 +630,10 @@
 
         <!-- centered playhead (stays fixed; the world moves under it) -->
         <line
-          x1={STRIP_CENTER_X} y1={0}
-          x2={STRIP_CENTER_X} y2={STRIP_HEIGHT}
+          x1={STRIP_CENTER_X}
+          y1={0}
+          x2={STRIP_CENTER_X}
+          y2={STRIP_HEIGHT}
           stroke="var(--color-baba-accent)"
           stroke-width="2"
           vector-effect="non-scaling-stroke"

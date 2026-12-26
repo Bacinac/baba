@@ -31,8 +31,11 @@ export function connectLive(
   return {
     close() {
       video.removeEventListener("playing", onPlaying);
-      try { handle.close(); } catch { /* ignore */ }
+      try {
+        handle.close();
+      } catch {
+        /* ignore */
+      }
     },
   };
 }
-

@@ -158,19 +158,14 @@ def test_a_track_with_no_samples_keeps_what_it_read():
 
 def _seen(plate_xy, text="ZG9420GZ", width=80.0):
     """Readings with no owner — what a read triggered by a place filling has."""
-    return [
-        PlateSighting(text=text, confidence=1.0, width=width, at=p)
-        for p in plate_xy
-    ]
+    return [PlateSighting(text=text, confidence=1.0, width=width, at=p) for p in plate_xy]
 
 
 def test_a_plate_that_crossed_the_window_is_the_arrival():
     # 26.08 16:12:33, west: the plate grew 75 -> 124 px as the car came up the
     # approach, and its position swept most of the zone. No track existed for
     # this arrival at all, which is the whole reason this path exists.
-    kept, dropped = drop_standing(
-        _seen([(220, 300), (300, 340), (410, 390), (560, 450)])
-    )
+    kept, dropped = drop_standing(_seen([(220, 300), (300, 340), (410, 390), (560, 450)]))
     assert len(kept) == 4 and dropped == []
 
 
@@ -186,9 +181,8 @@ def test_a_plate_standing_in_the_zone_is_not_the_arrival():
 
 
 def test_the_arrival_is_kept_and_the_scenery_dropped_in_one_window():
-    sightings = (
-        _seen([(220, 300), (300, 340), (410, 390), (560, 450)], text="ZG9420GZ")
-        + _seen([(880, 210)] * 4, text="ZG9648GZ")
+    sightings = _seen([(220, 300), (300, 340), (410, 390), (560, 450)], text="ZG9420GZ") + _seen(
+        [(880, 210)] * 4, text="ZG9648GZ"
     )
     kept, dropped = drop_standing(sightings)
     assert {s.text for s in kept} == {"ZG9420GZ"}
@@ -206,10 +200,12 @@ def test_a_single_reading_cannot_testify_and_is_dropped():
 
 def _samples(boxes, t0=0):
     """(bbox, captured_at) samples one second apart."""
-    from datetime import datetime, timedelta
-    base = datetime(2026, 8, 22, 17, 34, 43)
-    return [{"bbox": b, "captured_at": base + timedelta(seconds=t0 + i)}
-            for i, b in enumerate(boxes)]
+    from datetime import UTC, datetime, timedelta
+
+    base = datetime(2026, 8, 22, 17, 34, 43, tzinfo=UTC)
+    return [
+        {"bbox": b, "captured_at": base + timedelta(seconds=t0 + i)} for i, b in enumerate(boxes)
+    ]
 
 
 def test_a_car_that_stopped_is_not_read_after_it_stopped():
@@ -269,8 +265,6 @@ def test_a_car_coming_head_on_still_counts_as_moving():
     assert len(moving_samples(_samples(boxes))) >= 8
 
 
-
-
 def _sighting(text, at, width=83.0, owner=None):
     return PlateSighting(text=text, confidence=1.0, width=width, at=at, owner=owner)
 
@@ -279,8 +273,10 @@ def test_fixture_is_dropped_even_when_the_car_stood_still():
     """04.09 22:32: seventeen readings of a neighbour's plate at the same pixel
     while the car being read reversed into a bay two spaces over. The car had
     not travelled, so the comparison abstained — and abstaining kept it."""
-    still = [_sighting("ZG9648GZ", (1752.0 + i * 0.4, 350.0), owner=(2100.0 + i, 400.0))
-             for i in range(17)]
+    still = [
+        _sighting("ZG9648GZ", (1752.0 + i * 0.4, 350.0), owner=(2100.0 + i, 400.0))
+        for i in range(17)
+    ]
     kept, dropped = drop_fixtures(still)
     assert kept == []
     assert [d[0] for d in dropped] == ["ZG9648GZ"]
@@ -289,8 +285,10 @@ def test_fixture_is_dropped_even_when_the_car_stood_still():
 def test_a_stopped_car_still_gives_up_its_own_plate():
     """The case the rule protects: a car halted at a gate, its own plate moving
     with it as it inches forward."""
-    rolling = [_sighting("ZG9420GZ", (400.0 + i * 30.0, 500.0), owner=(600.0 + i * 30.0, 520.0))
-               for i in range(8)]
+    rolling = [
+        _sighting("ZG9420GZ", (400.0 + i * 30.0, 500.0), owner=(600.0 + i * 30.0, 520.0))
+        for i in range(8)
+    ]
     kept, dropped = drop_fixtures(rolling)
     assert len(kept) == 8
     assert dropped == []
@@ -312,8 +310,7 @@ def test_the_plate_of_the_car_standing_here_is_bound_to_this_place():
 
 def test_the_plate_one_bay_over_is_not():
     """Same frame, same second: 8.2 widths away, and nearer to the other bay."""
-    kept, rejected = bind_to_place(
-        [_sighting("ZGX3729P", (2152.0, 385.0), width=51.0)], "P2", SHED)
+    kept, rejected = bind_to_place([_sighting("ZGX3729P", (2152.0, 385.0), width=51.0)], "P2", SHED)
     assert kept == []
     assert rejected and rejected[0][1] == "P1"
 

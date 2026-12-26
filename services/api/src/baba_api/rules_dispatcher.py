@@ -149,7 +149,8 @@ async def _validated_filter(pool, rule):
         log.exception("notification rule %s has an invalid filter", rule["id"])
         await pool.execute(
             "UPDATE notification_rules SET last_error = $2 WHERE id = $1",
-            rule["id"], f"Invalid filter: {exc}",
+            rule["id"],
+            f"Invalid filter: {exc}",
         )
         return None
 

@@ -27,15 +27,31 @@ BLURRED = cv2.GaussianBlur(SHARP, (0, 0), 12)
 
 
 def _track(tid=1, box=LEAF, motion="parked", cls="person"):
-    return TrackWire(track_id=tid, x1=box[0], y1=box[1], x2=box[2], y2=box[3], class_id=0,
-                     class_name=cls, confidence=0.41, motion_state=motion)
+    return TrackWire(
+        track_id=tid,
+        x1=box[0],
+        y1=box[1],
+        x2=box[2],
+        y2=box[3],
+        class_id=0,
+        class_name=cls,
+        confidence=0.41,
+        motion_state=motion,
+    )
 
 
 def _run(lens, image, ticks, *, start=0, motion="parked", tid=1, box=LEAF):
     out = []
     for i in range(ticks):
-        out = lens.screen("patio", [_track(tid, box, motion)], FRAME, start + i * SECOND,
-                          W, H, lambda _f, _b: image)
+        out = lens.screen(
+            "patio",
+            [_track(tid, box, motion)],
+            FRAME,
+            start + i * SECOND,
+            W,
+            H,
+            lambda _f, _b: image,
+        )
     return out
 
 
@@ -67,24 +83,41 @@ def test_a_rebirth_on_the_obstruction_is_withheld_on_its_first_frame():
     lens = LensObjects()
     _run(lens, BLURRED, JUDGE_SAMPLES + 1)
     t = (JUDGE_SAMPLES + 2) * SECOND
-    assert lens.screen("patio", [_track(tid=2, motion="active")], FRAME, t, W, H,
-                       lambda _f, _b: BLURRED) == []
+    assert (
+        lens.screen(
+            "patio", [_track(tid=2, motion="active")], FRAME, t, W, H, lambda _f, _b: BLURRED
+        )
+        == []
+    )
 
 
 def test_a_sharp_subject_on_the_obstruction_spot_is_kept():
     lens = LensObjects()
     _run(lens, BLURRED, JUDGE_SAMPLES + 1)
     t = (JUDGE_SAMPLES + 2) * SECOND
-    assert len(lens.screen("patio", [_track(tid=2, motion="active")], FRAME, t, W, H,
-                           lambda _f, _b: SHARP)) == 1
+    assert (
+        len(
+            lens.screen(
+                "patio", [_track(tid=2, motion="active")], FRAME, t, W, H, lambda _f, _b: SHARP
+            )
+        )
+        == 1
+    )
 
 
 def test_the_obstruction_clears_once_nothing_is_there():
     lens = LensObjects()
     _run(lens, BLURRED, JUDGE_SAMPLES + 1)
     assert lens.obstructions("patio") != []
-    lens.screen("patio", [], FRAME, (JUDGE_SAMPLES + 1) * SECOND + CLEAR_AFTER_NS + SECOND, W, H,
-                lambda _f, _b: None)
+    lens.screen(
+        "patio",
+        [],
+        FRAME,
+        (JUDGE_SAMPLES + 1) * SECOND + CLEAR_AFTER_NS + SECOND,
+        W,
+        H,
+        lambda _f, _b: None,
+    )
     assert lens.obstructions("patio") == []
 
 
@@ -92,8 +125,15 @@ def test_a_track_that_walks_off_the_obstruction_is_released():
     lens = LensObjects()
     _run(lens, BLURRED, JUDGE_SAMPLES + 1)
     away = (700.0, 200.0, 900.0, 560.0)
-    out = lens.screen("patio", [_track(box=away, motion="active")], FRAME,
-                      (JUDGE_SAMPLES + 2) * SECOND, W, H, lambda _f, _b: BLURRED)
+    out = lens.screen(
+        "patio",
+        [_track(box=away, motion="active")],
+        FRAME,
+        (JUDGE_SAMPLES + 2) * SECOND,
+        W,
+        H,
+        lambda _f, _b: BLURRED,
+    )
     assert len(out) == 1
 
 

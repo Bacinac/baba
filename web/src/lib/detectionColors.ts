@@ -41,14 +41,14 @@ export const MOTION_COLORS = {
 // been still past the threshold reads better as "still" (operator report:
 // "parked dog"). Display-level only; wire/event kinds keep one vocabulary.
 const PARKABLE_IDS = new Set([1, 2, 3, 5, 7]); // bicycle, car, motorcycle, bus, truck
-const STATE_KEYS = {
+const STATE_KEYS: Partial<Record<string, MessageKey>> = {
   parked: "live_badge_parked",
   stationary: "live_badge_stationary",
   active: "live_badge_active",
-} as const satisfies Record<string, MessageKey>;
+};
 
 export function motionStateLabel(state: string, classId: number): string {
   if (state === "parked" && !PARKABLE_IDS.has(classId)) return t("live_badge_still");
-  const key = STATE_KEYS[state as keyof typeof STATE_KEYS];
+  const key = STATE_KEYS[state];
   return key ? t(key) : state;
 }

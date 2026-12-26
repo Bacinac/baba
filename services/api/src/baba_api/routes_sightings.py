@@ -145,9 +145,7 @@ async def _parked_episodes(pool, since: datetime) -> list[dict[str, Any]]:
     return out
 
 
-async def _parking_departures(
-    pool, since: datetime
-) -> list[tuple[datetime, datetime | None]]:
+async def _parking_departures(pool, since: datetime) -> list[tuple[datetime, datetime | None]]:
     """Occupancy intervals of the parking places, from the registry.
 
     This used to replay `scene_state_change` events with per-view state held
@@ -216,11 +214,16 @@ def _expand_visit(
             if left_at and parked_since
             else v["duration_s"]
         )
-        arrival = {**v, "id": v["id"] + ":arr", "kind": "arrival",
-                   "visit_duration_s": stood_s, "duration_s": _BOOKEND_S,
-                   "thumbnail_path": v["arrival_thumbnail"],
-                   "started_at": v["started_at"],
-                   "ended_at": (started + timedelta(seconds=_BOOKEND_S)).isoformat()}
+        arrival = {
+            **v,
+            "id": v["id"] + ":arr",
+            "kind": "arrival",
+            "visit_duration_s": stood_s,
+            "duration_s": _BOOKEND_S,
+            "thumbnail_path": v["arrival_thumbnail"],
+            "started_at": v["started_at"],
+            "ended_at": (started + timedelta(seconds=_BOOKEND_S)).isoformat(),
+        }
         # Anchor the departure clip on the moment the spot emptied when we have
         # it; the track's own end is only a fallback for cameras with no
         # parking region watching them.
@@ -237,13 +240,18 @@ def _expand_visit(
         # already reversing. Only a camera with no parking region watching it
         # falls back to a bookend.
         dep_from = (ep or {}).get("departure_from") or (
-            dep_end - timedelta(seconds=DEPARTURE_BOOKEND_S))
-        departure = {**v, "id": v["id"] + ":dep", "kind": "departure",
-                     "visit_duration_s": stood_s,
-                     "duration_s": (dep_end - dep_from).total_seconds(),
-                     "thumbnail_path": v["departure_thumbnail"],
-                     "started_at": dep_from.isoformat(),
-                     "ended_at": dep_end.isoformat()}
+            dep_end - timedelta(seconds=DEPARTURE_BOOKEND_S)
+        )
+        departure = {
+            **v,
+            "id": v["id"] + ":dep",
+            "kind": "departure",
+            "visit_duration_s": stood_s,
+            "duration_s": (dep_end - dep_from).total_seconds(),
+            "thumbnail_path": v["departure_thumbnail"],
+            "started_at": dep_from.isoformat(),
+            "ended_at": dep_end.isoformat(),
+        }
         if ep is not None and ep["name"]:
             named = {"name": ep["name"], "kind": ep["kind"] or "vehicle"}
             arrival["identity"] = departure["identity"] = named
@@ -561,9 +569,7 @@ async def list_sightings(
     # dropped every earlier episode of a busy day, and fetched only when some
     # sighting existed it produced nothing on a quiet window whose one event
     # was a car leaving.
-    episodes = await _parked_episodes(
-        pool, since or (datetime.now(UTC) - _EPISODE_DEFAULT_WINDOW)
-    )
+    episodes = await _parked_episodes(pool, since or (datetime.now(UTC) - _EPISODE_DEFAULT_WINDOW))
     feed: list[dict[str, Any]] = []
     claimed: set[tuple[str, int]] = set()
     for v in sightings:
@@ -586,9 +592,7 @@ async def list_sightings(
     # is a moment, not a visit, but it belongs where the operator reads the
     # day. The row starts where the walk to the car does, so PLAY shows the
     # walk-out and the drive-off instead of a driver already seated.
-    for lwv in await _left_with_vehicle_rows(
-        pool, camera_id, since, until, identity
-    ):
+    for lwv in await _left_with_vehicle_rows(pool, camera_id, since, until, identity):
         _merge_left_with_vehicle(feed, lwv)
     # A car driving in and whoever got out of it walking off is one clip, the
     # same way a walk out and a drive-off is. Folded after everything is in the
@@ -646,7 +650,9 @@ async def _walk_to_drive_off(
              WHERE camera_id = $1 AND global_id = $2::uuid AND ended_at = $3
              LIMIT 1
             """,
-            r["camera_id"], p.get("vehicle_gid"), r["at"],
+            r["camera_id"],
+            p.get("vehicle_gid"),
+            r["at"],
         )
         closes = veh["ended_at"] if veh else r["at"]
         # When the car BEGAN MOVING, which is not when its track began. A
@@ -663,7 +669,10 @@ async def _walk_to_drive_off(
                AND payload->>'class_name' = ANY($4::text[])
                AND at <= $2 AND at > $2::timestamptz - $3::interval
             """,
-            r["camera_id"], closes, _WALK_HORIZON, sorted(VEHICLE_CLASSES),
+            r["camera_id"],
+            closes,
+            _WALK_HORIZON,
+            sorted(VEHICLE_CLASSES),
         )
         opens = unparked or (closes - _DRIVE_OFF_FALLBACK)
         walk = await pool.fetch(
@@ -673,7 +682,9 @@ async def _walk_to_drive_off(
                AND ended_at <= $2 AND ended_at > $3
              ORDER BY started_at DESC
             """,  # noqa: S608
-            r["camera_id"], opens, opens - _WALK_HORIZON,
+            r["camera_id"],
+            opens,
+            opens - _WALK_HORIZON,
         )
         run = opens
         for t in walk:  # backwards from the last person before the car moved
@@ -741,39 +752,39 @@ async def _left_with_vehicle_rows(
     out: list[dict[str, Any]] = []
     for r, p in zip(rows, payloads, strict=True):
         person = p.get("person_gid", "")
-        out.append({
-            # Keyed by the event's own uuid: camera+second collided the moment
-            # two episodes closed in the same second, and a duplicated feed id
-            # is a hard render error client-side.
-            "id": f"lwv:{r['event_id']}",
-            "camera": {"id": str(r["camera_id"]), "slug": r["slug"],
-                       "name": r["camera_name"]},
-            "global_id": person,
-            "identity": (
-                {"name": names[person], "kind": "person"}
-                if person in names else None
-            ),
-            "class_name": "person",
-            "started_at": spans[r["event_id"]][0].isoformat(),
-            "ended_at": spans[r["event_id"]][1].isoformat(),
-            "duration_s": (spans[r["event_id"]][1]
-                           - spans[r["event_id"]][0]).total_seconds(),
-            "track_count": 0,
-            "observations": 0,
-            "face_verified": False,
-            "plate_text": None,
-            "thumbnail_path": None,
-            "crop_path": None,
-            "arrival_thumbnail": None,
-            "departure_thumbnail": None,
-            "track_ids": [],
-            "kind": "left_with_vehicle",
-            "vehicle_name": names.get(p.get("vehicle_gid", "")),
-            "visit_duration_s": (spans[r["event_id"]][1]
-                                 - spans[r["event_id"]][0]).total_seconds(),
-            "zones": [],
-            "recording": None,
-        })
+        out.append(
+            {
+                # Keyed by the event's own uuid: camera+second collided the moment
+                # two episodes closed in the same second, and a duplicated feed id
+                # is a hard render error client-side.
+                "id": f"lwv:{r['event_id']}",
+                "camera": {"id": str(r["camera_id"]), "slug": r["slug"], "name": r["camera_name"]},
+                "global_id": person,
+                "identity": (
+                    {"name": names[person], "kind": "person"} if person in names else None
+                ),
+                "class_name": "person",
+                "started_at": spans[r["event_id"]][0].isoformat(),
+                "ended_at": spans[r["event_id"]][1].isoformat(),
+                "duration_s": (spans[r["event_id"]][1] - spans[r["event_id"]][0]).total_seconds(),
+                "track_count": 0,
+                "observations": 0,
+                "face_verified": False,
+                "plate_text": None,
+                "thumbnail_path": None,
+                "crop_path": None,
+                "arrival_thumbnail": None,
+                "departure_thumbnail": None,
+                "track_ids": [],
+                "kind": "left_with_vehicle",
+                "vehicle_name": names.get(p.get("vehicle_gid", "")),
+                "visit_duration_s": (
+                    spans[r["event_id"]][1] - spans[r["event_id"]][0]
+                ).total_seconds(),
+                "zones": [],
+                "recording": None,
+            }
+        )
     return out
 
 
@@ -967,13 +978,15 @@ async def _attach_zones(pool, sightings: list[dict[str, Any]]) -> None:
         if s is None:
             continue
         first_enter, last_exit, dwell_s = _zone_dwell(e["events"])
-        s["zones"].append({
-            "zone_id": e["zone_id"],
-            "zone_name": e["zone_name"],
-            "zone_kind": e["zone_kind"],
-            "first_enter": first_enter.isoformat() if first_enter else None,
-            "last_exit": last_exit.isoformat() if last_exit else None,
-            "dwell_s": dwell_s,
-        })
+        s["zones"].append(
+            {
+                "zone_id": e["zone_id"],
+                "zone_name": e["zone_name"],
+                "zone_kind": e["zone_kind"],
+                "first_enter": first_enter.isoformat() if first_enter else None,
+                "last_exit": last_exit.isoformat() if last_exit else None,
+                "dwell_s": dwell_s,
+            }
+        )
     for s in sightings:
         s["zones"].sort(key=lambda z: z.get("first_enter") or "")

@@ -20,7 +20,7 @@ docker network create --internal "$NAME" >/dev/null
 docker run -d --name "$NAME-pg" --network "$NAME" --network-alias postgres \
     --memory 512m --tmpfs /var/lib/postgresql:size=256m \
     -e POSTGRES_PASSWORD=storage_fixture -e POSTGRES_DB=storage "$PG_IMAGE" >/dev/null
-for attempt in {1..30}; do
+for _ in {1..30}; do
     if docker exec -e PGPASSWORD=storage_fixture "$NAME-pg" psql -h 127.0.0.1 -U postgres -d storage -Atc 'SELECT 1' >/dev/null 2>&1; then break; fi
     sleep 1
 done

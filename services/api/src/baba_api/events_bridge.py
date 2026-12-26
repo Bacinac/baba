@@ -59,7 +59,7 @@ class EventsNatsBridge:
         try:
             note = json.loads(payload_text)
             event_id = UUID(note["id"])
-        except (ValueError, KeyError, TypeError):
+        except ValueError, KeyError, TypeError:
             log.warning("events bridge: undecodable NOTIFY payload %r", payload_text)
             return
         try:
@@ -83,7 +83,9 @@ class EventsNatsBridge:
                 "id": str(row["id"]),
                 "camera_id": str(row["camera_id"]),
                 "camera_slug": row["camera_slug"],
-                "camera_name": row["camera_name"],  # authoritative friendly name (off-box DIDA uses it)
+                "camera_name": row[
+                    "camera_name"
+                ],  # authoritative friendly name (off-box DIDA uses it)
                 "track_id": str(row["track_id"]) if row["track_id"] else None,
                 "kind": row["kind"],
                 "at": row["at"].isoformat(),

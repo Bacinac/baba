@@ -83,7 +83,7 @@ def test_expired_pending_starts_over(monkeypatch):
         await reg.observe(CAM, {GID: ("Marko", "face")})
         clock.advance(90)  # beyond the pending TTL — whatever it was is gone
         await reg.observe(CAM, {GID: ("Marko", "face")})
-        clock.advance(5)   # sustained only 5 s since the fresh first sighting
+        clock.advance(5)  # sustained only 5 s since the fresh first sighting
         await reg.observe(CAM, {GID: ("Marko", "face")})
 
     asyncio.run(run())
@@ -116,7 +116,7 @@ def test_forget_re_arms_the_gate(monkeypatch):
         await reg.observe(CAM, {GID: ("Marko", "face")})  # open episode
         assert reg.since_of(CAM, GID) is not None  # cache fed by RETURNING
         reg._forget([{"global_id": GID, "camera_id": CAM}])
-        assert reg.since_of(CAM, GID) is None      # and cleared on close
+        assert reg.since_of(CAM, GID) is None  # and cleared on close
         clock.advance(120)
         await reg.observe(CAM, {GID: ("Marko", "face")})  # first sighting again
 
@@ -229,7 +229,6 @@ def test_an_attested_arrival_opens_an_unnamed_episode():
     assert conn.rows == [("P1",)]
 
 
-
 # The reconciler joins two event streams. These tests pin its ORCHESTRATION —
 # demote before name, one read consumed once, a guest named without a gid.
 # The SQL itself is proven against a schema clone of production (the dryrun
@@ -272,8 +271,7 @@ class ReconcileConn:
 
 
 def _joined(gid=GID, read_id=READ, plate="ZG9420GZ"):
-    return {"id": EPISODE, "place": "P1", "read_id": read_id,
-            "global_id": gid, "plate_text": plate}
+    return {"id": EPISODE, "place": "P1", "read_id": read_id, "global_id": gid, "plate_text": plate}
 
 
 def test_a_fill_takes_the_read_that_walked_in_ahead_of_it():
@@ -343,11 +341,19 @@ def test_no_read_in_the_window_leaves_the_place_honestly_unnamed():
 
 def _ep(place, released, name="Marko's car", cams=("cam-a",), occupied=0.0):
     from datetime import datetime, timedelta
+
     base = datetime(2026, 8, 23, 9, 0, tzinfo=UTC)
-    return {"place": place, "occupied_since": base + timedelta(seconds=occupied),
-            "released_at": base + timedelta(seconds=released), "global_id": GID,
-            "evidence": "plate", "name": name, "kind": "vehicle", "cameras": list(cams),
-            "views": [{"id": c, "slug": c, "name": c.upper()} for c in cams]}
+    return {
+        "place": place,
+        "occupied_since": base + timedelta(seconds=occupied),
+        "released_at": base + timedelta(seconds=released),
+        "global_id": GID,
+        "evidence": "plate",
+        "name": name,
+        "kind": "vehicle",
+        "cameras": list(cams),
+        "views": [{"id": c, "slug": c, "name": c.upper()} for c in cams],
+    }
 
 
 def test_who_is_entitled_to_a_vote_has_one_definition():
@@ -400,12 +406,12 @@ def test_an_arrival_and_a_departure_are_each_announced_once():
 
     conn = AnnounceConn([{"place": "P4", "name": "Goran"}])
     asyncio.run(announce_episodes(conn))
-    kinds = [k for k in ("vehicle_arrived", "vehicle_left")
-             if any(f"'{k}'" in q for q in conn.sql)]
+    kinds = [k for k in ("vehicle_arrived", "vehicle_left") if any(f"'{k}'" in q for q in conn.sql)]
     assert kinds == ["vehicle_arrived", "vehicle_left"]
     for q in conn.sql:
-        assert "NOT EXISTS" in q and "payload->>'episode_id'" in q, \
+        assert "NOT EXISTS" in q and "payload->>'episode_id'" in q, (
             "said once, and the events table is the only record of that"
+        )
 
 
 def test_a_departure_reaches_back_to_the_walk_and_an_arrival_does_not():
@@ -435,16 +441,18 @@ def test_a_departure_reaches_back_to_the_walk_and_an_arrival_does_not():
     arrival = next(q for q in conn.sql if "'vehicle_arrived'" in q)
     departure = next(q for q in conn.sql if "'vehicle_left'" in q)
 
-    assert "class_id = 0" in departure and "LEAST" in departure, \
+    assert "class_id = 0" in departure and "LEAST" in departure, (
         "the departure looks for the person who walked to the car"
+    )
     assert "class_id" not in arrival, "an arrival is the car's, not the walk's"
     # Never shorter than it was: the bookend is the ceiling of the LEAST.
     assert f"interval '{_BOOKEND_S} seconds'" in departure
     # And a departure with no person track to reach for gets the whole cap
     # rather than falling back to the minute — two of the six real departures
     # on record left no track on the witness camera at all.
-    assert departure.count(f"interval '{_APPROACH_MAX_S} seconds'") == 3, \
+    assert departure.count(f"interval '{_APPROACH_MAX_S} seconds'") == 3, (
         "cap as the floor, as the COALESCE default, and as the track window"
+    )
 
 
 def test_an_announcement_carries_a_bookend_not_the_whole_stay():
@@ -476,8 +484,9 @@ def test_the_witness_is_the_camera_that_read_the_plate():
     conn = AnnounceConn()
     asyncio.run(announce_episodes(conn))
     for q in conn.sql:
-        assert "ORDER BY (sr.camera_id = pr.camera_id) DESC" in q, \
+        assert "ORDER BY (sr.camera_id = pr.camera_id) DESC" in q, (
             "the camera that read the plate wins; the alphabet only breaks ties"
+        )
 
 
 def test_an_announcement_never_replays_the_registry():
@@ -494,8 +503,7 @@ class ReleaseConn:
     """Scripted views for one place, and a record of whether it was closed."""
 
     def __init__(self, any_present, any_empty, held_blind=False):
-        self.views = {"any_present": any_present, "any_empty": any_empty,
-                      "held_blind": held_blind}
+        self.views = {"any_present": any_present, "any_empty": any_empty, "held_blind": held_blind}
         self.closed = False
         self.seen_sql = ""
 
@@ -568,8 +576,9 @@ def test_the_read_taken_on_the_way_out_names_the_place_that_closed():
     had been standing there unused."""
     from baba_core.occupancy import name_departures
 
-    conn = DepartConn([{"id": EPISODE, "place": "P4", "read_id": READ,
-                        "global_id": GID, "plate_text": "SI421KL"}])
+    conn = DepartConn(
+        [{"id": EPISODE, "place": "P4", "read_id": READ, "global_id": GID, "plate_text": "SI421KL"}]
+    )
     asyncio.run(name_departures(conn))
     assert conn.writes == [(EPISODE, GID, READ)]
 
@@ -681,13 +690,21 @@ def test_one_departure_is_one_tile_from_the_walk_to_the_car_leaving():
     from baba_core.parked import row_covering
 
     cam = {"id": "cam-1", "slug": "west", "name": "West"}
-    registry = {"camera": cam, "class_name": "car", "kind": "departure",
-                "started_at": "2026-09-03T16:15:35+00:00",
-                "ended_at": "2026-09-03T16:16:43+00:00"}
-    person = {"camera": cam, "class_name": "person", "kind": "left_with_vehicle",
-              "identity": {"name": "Ana", "kind": "person"},
-              "started_at": "2026-09-03T16:15:35+00:00",
-              "ended_at": "2026-09-03T16:16:51+00:00"}
+    registry = {
+        "camera": cam,
+        "class_name": "car",
+        "kind": "departure",
+        "started_at": "2026-09-03T16:15:35+00:00",
+        "ended_at": "2026-09-03T16:16:43+00:00",
+    }
+    person = {
+        "camera": cam,
+        "class_name": "person",
+        "kind": "left_with_vehicle",
+        "identity": {"name": "Ana", "kind": "person"},
+        "started_at": "2026-09-03T16:15:35+00:00",
+        "ended_at": "2026-09-03T16:16:51+00:00",
+    }
 
     host = row_covering([registry], person)
     assert host is registry, "the two ends of one departure find each other"
@@ -699,8 +716,11 @@ def test_one_departure_is_one_tile_from_the_walk_to_the_car_leaving():
 
     # A different camera, or a departure an hour away, is not the same thing.
     assert row_covering([{**registry, "camera": {"id": "cam-2"}}], person) is None
-    apart = {**person, "started_at": "2026-09-03T17:15:35+00:00",
-             "ended_at": "2026-09-03T17:16:51+00:00"}
+    apart = {
+        **person,
+        "started_at": "2026-09-03T17:15:35+00:00",
+        "ended_at": "2026-09-03T17:16:51+00:00",
+    }
     assert row_covering([registry], apart) is None
 
 
@@ -717,13 +737,23 @@ def test_a_car_driving_in_and_the_walk_out_of_it_are_one_tile():
     from baba_core.parked import fold_arrival_walk
 
     cam = {"id": "cam-1", "slug": "west", "name": "West"}
-    car = {"camera": cam, "class_name": "car", "kind": "visit",
-           "identity": {"name": "Ana", "kind": "vehicle"},
-           "started_at": "2026-09-03T15:44:44+00:00",
-           "ended_at": "2026-09-03T15:45:05+00:00", "duration_s": 21.0}
-    walk = {"camera": cam, "class_name": "person", "kind": "visit",
-            "started_at": "2026-09-03T15:45:30+00:00",
-            "ended_at": "2026-09-03T15:45:52+00:00", "duration_s": 22.0}
+    car = {
+        "camera": cam,
+        "class_name": "car",
+        "kind": "visit",
+        "identity": {"name": "Ana", "kind": "vehicle"},
+        "started_at": "2026-09-03T15:44:44+00:00",
+        "ended_at": "2026-09-03T15:45:05+00:00",
+        "duration_s": 21.0,
+    }
+    walk = {
+        "camera": cam,
+        "class_name": "person",
+        "kind": "visit",
+        "started_at": "2026-09-03T15:45:30+00:00",
+        "ended_at": "2026-09-03T15:45:52+00:00",
+        "duration_s": 22.0,
+    }
 
     out = fold_arrival_walk([car, walk])
     assert len(out) == 1, "one arrival, one tile"
@@ -732,8 +762,11 @@ def test_a_car_driving_in_and_the_walk_out_of_it_are_one_tile():
     assert out[0]["duration_s"] == 68.0
 
     # Somebody who was there BEFORE the car is not somebody who got out of it.
-    early = {**walk, "started_at": "2026-09-03T15:44:00+00:00",
-             "ended_at": "2026-09-03T15:44:20+00:00"}
+    early = {
+        **walk,
+        "started_at": "2026-09-03T15:44:00+00:00",
+        "ended_at": "2026-09-03T15:44:20+00:00",
+    }
     assert len(fold_arrival_walk([{**car}, early])) == 2
 
     # Nor is somebody on another camera.
@@ -753,10 +786,12 @@ def test_the_repair_asks_the_same_question_as_the_gate():
     repair = inspect.getsource(occupancy.open_missing_episodes)
     claim = inspect.getsource(occupancy.claim_place)
     assert "vehicle_behind_place_sql" in repair, (
-        "the repair opens episodes without asking whether a car was there")
+        "the repair opens episodes without asking whether a car was there"
+    )
     assert "vehicle_behind_place_sql" in claim
     assert "_CLAIM_WINDOW" in repair and "_CLAIM_WINDOW" in claim, (
-        "the two ask the same question through different windows")
+        "the two ask the same question through different windows"
+    )
 
 
 def test_the_vehicle_predicate_numbers_its_parameters_from_where_it_is_told():

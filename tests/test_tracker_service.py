@@ -159,8 +159,7 @@ class OneLook:
         pass
 
     def embed(self, crops):
-        v = np.full((len(crops), 512), 1.0 / np.sqrt(512), dtype=np.float32)
-        return v
+        return np.full((len(crops), 512), 1.0 / np.sqrt(512), dtype=np.float32)
 
 
 class Frame:
@@ -216,13 +215,25 @@ class Feed:
     def wire(self, *boxes, cam=CAM) -> bytes:
         self.seq += 1
         dets = [
-            DetectionWire(x1=b[0], y1=b[1], x2=b[0] + 100, y2=b[1] + 250, class_id=b[2], class_name=b[3],
-                          confidence=0.9, birth_eligible=b[4] if len(b) > 4 else True)
+            DetectionWire(
+                x1=b[0],
+                y1=b[1],
+                x2=b[0] + 100,
+                y2=b[1] + 250,
+                class_id=b[2],
+                class_name=b[3],
+                confidence=0.9,
+                birth_eligible=b[4] if len(b) > 4 else True,
+            )
             for b in boxes
         ]
         msg = DetectionsMessage(
-            camera_id=cam, sequence=self.seq, timestamp_ns=T0 + self.seq * STEP_NS,
-            frame_width=W, frame_height=H, detections=dets,
+            camera_id=cam,
+            sequence=self.seq,
+            timestamp_ns=T0 + self.seq * STEP_NS,
+            frame_width=W,
+            frame_height=H,
+            detections=dets,
         )
         return msgspec.msgpack.encode(msg)
 
@@ -416,7 +427,9 @@ def _yard(seed):
     y = np.full((H, W), 120, dtype=np.uint8)
     for _ in range(40):
         x0, y0 = int(rng.integers(0, W - 80)), int(rng.integers(0, H - 60))
-        y[y0 : y0 + int(rng.integers(40, 300)), x0 : x0 + int(rng.integers(60, 420))] = rng.integers(20, 235)
+        y[y0 : y0 + int(rng.integers(40, 300)), x0 : x0 + int(rng.integers(60, 420))] = (
+            rng.integers(20, 235)
+        )
     return y
 
 

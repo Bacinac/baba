@@ -28,7 +28,7 @@ def _op(path: str, name: str) -> str:
     body = (SRC / path).read_text()
     start = body.index(f"async def {name}(")
     nxt = body.find("\nasync def ", start + 1)
-    return body[start:nxt if nxt != -1 else len(body)]
+    return body[start : nxt if nxt != -1 else len(body)]
 
 
 def test_a_merge_moves_every_table_that_names_an_identity():
@@ -48,7 +48,8 @@ def test_the_merge_keeps_one_open_presence_per_camera():
     the absorbed identity's rows across without folding the collisions would
     violate that index and abort the merge halfway."""
     merge = _op("_merge.py", "merge_identity")
-    fold = re.search(r"UPDATE presence_episodes.*?departed_at IS NULL", merge, re.S)
+    fold = re.search(r"UPDATE presence_episodes.*?departed_at IS NULL", merge, re.DOTALL)
     assert fold, "the merge moves presence without folding the open collision"
     assert "LEAST(s.present_since" in merge and "GREATEST(s.last_confirmed_at" in merge, (
-        "a folded presence must cover both, or the merge shortens somebody's visit")
+        "a folded presence must cover both, or the merge shortens somebody's visit"
+    )

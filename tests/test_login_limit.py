@@ -40,15 +40,17 @@ def test_the_sixth_guess_from_one_client_is_refused(app):
 def test_a_direct_caller_cannot_forge_fresh_addresses(app):
     client = TestClient(app, client=("192.168.10.50", 50000))
     codes = [
-        _login(client, headers={"X-Forwarded-For": f"203.0.113.{i}"}).status_code
-        for i in range(6)
+        _login(client, headers={"X-Forwarded-For": f"203.0.113.{i}"}).status_code for i in range(6)
     ]
     assert codes == [401] * 5 + [429]
 
 
 def test_one_account_is_guarded_across_rotating_clients(app):
     codes = [
-        _login(TestClient(app, client=(f"198.51.100.{i}", 50000)), username=("marko", "Marko", " MARKO ")[i % 3]).status_code
+        _login(
+            TestClient(app, client=(f"198.51.100.{i}", 50000)),
+            username=("marko", "Marko", " MARKO ")[i % 3],
+        ).status_code
         for i in range(11)
     ]
     assert codes == [401] * 10 + [429]

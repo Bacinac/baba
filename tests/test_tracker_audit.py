@@ -5,13 +5,12 @@ none, which is why every one of these lived. Each test below is a defect that
 was reaching production, not a hypothetical.
 """
 
-
-
 from baba_tracker import anchor_hold as ah
 from baba_tracker import phantom_spots as ps
 from baba_tracker.__main__ import MOTION_ACTIVE, MotionTracker, _advance
 
 # --- the anchor's context patch ------------------------------------------
+
 
 def test_a_wide_central_box_has_no_context_patch():
     """`_context_bbox` returns None when neither neighbour fits. Two of the
@@ -28,6 +27,7 @@ def test_a_narrow_box_still_gets_one():
 
 
 # --- the motion state machine --------------------------------------------
+
 
 def _motion() -> MotionTracker:
     return MotionTracker(
@@ -90,6 +90,7 @@ def test_demotion_leaves_a_different_spot_alone():
 
 # --- norfair's initialization delay ---------------------------------------
 
+
 class _FakeTracker:
     def __init__(self):
         self.initialization_delay = None
@@ -110,9 +111,9 @@ def test_one_observation_does_not_earn_an_id():
     re-identification stage, so the whole OSNet re-attach — wired, and exposed
     in the UI as `reid_lost_seconds` — could never fire."""
     t = _FakeTracker()
-    _advance(t, [], dt_s=0.5, frame_rate=15)          # 2 fps
+    _advance(t, [], dt_s=0.5, frame_rate=15)  # 2 fps
     assert t.initialization_delay == 8 == t.periods[-1]
-    _advance(t, [], dt_s=0.25, frame_rate=15)         # 4 fps
+    _advance(t, [], dt_s=0.25, frame_rate=15)  # 4 fps
     assert t.initialization_delay == 4 == t.periods[-1]
 
 
@@ -124,10 +125,13 @@ def test_the_reid_threshold_is_pushed_live():
 
 # --- the phantom birth registry -------------------------------------------
 
+
 def test_stationary_post_and_a_nearby_walker_do_not_share_births():
     from types import SimpleNamespace
 
-    reg = ps.PhantomSpots("", SimpleNamespace(i=lambda _: 20, f=lambda k: 0.7 if k.endswith("conf") else 86400))
+    reg = ps.PhantomSpots(
+        "", SimpleNamespace(i=lambda _: 20, f=lambda k: 0.7 if k.endswith("conf") else 86400)
+    )
     reg._enabled = True
     # Backyard: a post lies entirely inside a much larger path spot.
     path = (0.0, 0.23, 0.215, 0.996)
@@ -162,12 +166,24 @@ def test_the_spot_being_created_survives_the_cap():
     reg = ps.PhantomSpots.__new__(ps.PhantomSpots)
     cam = ps._CamState()
     for i in range(ps._MAX_SPOTS_PER_CAMERA + 1):
-        cam.spots.append(ps.Spot(
-            class_name="person", bbox=(0.0, 0.0, 0.1, 0.1),
-            births=10 + i, movers=0, first_birth_s=0.0, last_birth_s=0.0,
-        ))
-    newborn = ps.Spot(class_name="person", bbox=(0.5, 0.5, 0.6, 0.6),
-                      births=0, movers=0, first_birth_s=0.0, last_birth_s=0.0)
+        cam.spots.append(
+            ps.Spot(
+                class_name="person",
+                bbox=(0.0, 0.0, 0.1, 0.1),
+                births=10 + i,
+                movers=0,
+                first_birth_s=0.0,
+                last_birth_s=0.0,
+            )
+        )
+    newborn = ps.Spot(
+        class_name="person",
+        bbox=(0.5, 0.5, 0.6, 0.6),
+        births=0,
+        movers=0,
+        first_birth_s=0.0,
+        last_birth_s=0.0,
+    )
     cam.spots.append(newborn)
     reg._evict_if_needed(cam, keep=newborn)
     assert newborn in cam.spots
@@ -177,16 +193,23 @@ def test_without_keep_the_lowest_evidence_still_goes():
     reg = ps.PhantomSpots.__new__(ps.PhantomSpots)
     cam = ps._CamState()
     for i in range(ps._MAX_SPOTS_PER_CAMERA + 2):
-        cam.spots.append(ps.Spot(
-            class_name="person", bbox=(0.0, 0.0, 0.1, 0.1),
-            births=i, movers=0, first_birth_s=0.0, last_birth_s=0.0,
-        ))
+        cam.spots.append(
+            ps.Spot(
+                class_name="person",
+                bbox=(0.0, 0.0, 0.1, 0.1),
+                births=i,
+                movers=0,
+                first_birth_s=0.0,
+                last_birth_s=0.0,
+            )
+        )
     reg._evict_if_needed(cam)
     assert len(cam.spots) == ps._MAX_SPOTS_PER_CAMERA
     assert min(s.births for s in cam.spots) > 1
 
 
 # --- who counts as having arrived under their own power -------------------
+
 
 def test_a_phantom_cannot_renew_a_strangers_provenance():
     """`real_mover` gates whether a track is reported as a person at all, and a
@@ -200,12 +223,13 @@ def test_a_phantom_cannot_renew_a_strangers_provenance():
     movers — reporting a person to DIDA over an empty terrace."""
     m = _motion()
     earned_at = 1_000_000_000
-    fresh = (( 0.0, 0.0, 10.0, 10.0), "person", 0, earned_at, earned_at)
+    fresh = ((0.0, 0.0, 10.0, 10.0), "person", 0, earned_at, earned_at)
     assert m._ghost_mover(fresh, earned_at + 60 * 1_000_000_000)
 
     stale = earned_at + (m._MOVER_PROVENANCE_MS + 60_000) * 1_000_000
     assert not m._ghost_mover(fresh, stale), (
-        "provenance has to lapse, or a corner keeps a person's flag for ever")
+        "provenance has to lapse, or a corner keeps a person's flag for ever"
+    )
 
 
 def test_a_spot_nobody_ever_walked_carries_nothing():
@@ -216,6 +240,7 @@ def test_a_spot_nobody_ever_walked_carries_nothing():
 
 
 # --- the newborn under a variable period ----------------------------------
+
 
 def _tracker_with_reid():
     from baba_tracker.__main__ import _make_reid_distance, _norfair_tracker
@@ -234,7 +259,7 @@ def _tracker_with_reid():
 def _standing_car(embedding):
     import numpy as np
     from baba_tracker.__main__ import _DetData
-    from norfair import Detection
+    from norfair.tracker import Detection
 
     return Detection(
         points=np.array([[947.0, 201.0], [1871.0, 536.0]], dtype=np.float32),

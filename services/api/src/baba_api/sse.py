@@ -18,6 +18,7 @@ import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator
+from typing import Any
 
 import msgspec
 from baba_core.nats_conn import connect as nats_connect
@@ -44,6 +45,7 @@ _SSE_HEADERS = {
 # identities). It is NOT a disconnect detector — see `_detach` for how a client
 # going away is actually noticed.
 _HEARTBEAT_S = 20.0
+
 
 def _detach(request: Request, coro) -> None:
     """Run a stream's teardown OUTSIDE the generator that is being torn down.
@@ -251,7 +253,7 @@ async def detections_sse(
         fh = w.frame_height or 1
         out: list[dict] = []
         for d in w.detections:
-            item = {
+            item: dict[str, Any] = {
                 "x1": d.x1,
                 "y1": d.y1,
                 "x2": d.x2,
@@ -354,9 +356,7 @@ async def events_sse(request: Request, _user=Depends(current_user)) -> Streaming
 
 
 @sse_router.get("/sse/identities")
-async def identities_sse(
-    request: Request, _user=Depends(current_user)
-) -> StreamingResponse:
+async def identities_sse(request: Request, _user=Depends(current_user)) -> StreamingResponse:
     """Identity-level activity (merge / split / auto_match), backed by NOTIFY
     'identities_changed'. UI debounces a refetch of the affected view."""
     return StreamingResponse(

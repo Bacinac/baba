@@ -89,7 +89,9 @@ async def _prune_one_batch(
     then delete only the rows whose files are actually gone. Returns the number
     of rows deleted so the outer loop knows whether to keep draining."""
     return await finish_on_cancel(
-        _prune_track_transaction(pool, media_root, batch_size), name="track-retention-batch", log=log,
+        _prune_track_transaction(pool, media_root, batch_size),
+        name="track-retention-batch",
+        log=log,
     )
 
 
@@ -156,7 +158,8 @@ async def _prune_closed(pool: asyncpg.Pool, table: str, ended: str, batch_size: 
             LIMIT $1
         )
         """,  # noqa: S608
-        batch_size, ANONYMOUS,
+        batch_size,
+        ANONYMOUS,
     )
     return int(status.split()[-1])
 
@@ -165,7 +168,9 @@ async def _prune_plate_reads(pool: asyncpg.Pool, media_root: Path, batch_size: i
     """One batch of expired plate reads: crop off disk first, then only the rows
     whose crop is gone."""
     return await finish_on_cancel(
-        _prune_plate_transaction(pool, media_root, batch_size), name="plate-retention-batch", log=log,
+        _prune_plate_transaction(pool, media_root, batch_size),
+        name="plate-retention-batch",
+        log=log,
     )
 
 
@@ -186,7 +191,8 @@ async def _prune_locked_plate_reads(conn, media_root: Path, batch_size: int) -> 
         LIMIT $1
         FOR UPDATE OF r SKIP LOCKED
         """,  # noqa: S608
-        batch_size, ANONYMOUS,
+        batch_size,
+        ANONYMOUS,
     )
     if not rows:
         return 0
@@ -204,8 +210,14 @@ async def prune_expired(pool: asyncpg.Pool, media_root: Path, batch_size: int) -
     leaves the others to run."""
     kinds = (
         ("tracks", lambda: _prune_one_batch(pool, media_root, batch_size)),
-        ("parking places", lambda: _prune_closed(pool, "place_occupancy", "released_at", batch_size)),
-        ("presence episodes", lambda: _prune_closed(pool, "presence_episodes", "departed_at", batch_size)),
+        (
+            "parking places",
+            lambda: _prune_closed(pool, "place_occupancy", "released_at", batch_size),
+        ),
+        (
+            "presence episodes",
+            lambda: _prune_closed(pool, "presence_episodes", "departed_at", batch_size),
+        ),
         ("plate reads", lambda: _prune_plate_reads(pool, media_root, batch_size)),
     )
     pruned: dict[str, int] = {}

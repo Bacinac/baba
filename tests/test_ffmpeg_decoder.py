@@ -77,9 +77,14 @@ def test_after_the_first_frame_a_missing_reference_is_frames_lost(caplog, join):
 def test_a_live_process_with_no_decoded_frames_requests_reconnect(monkeypatch, first_frame):
     async def exercise():
         clock = SimpleNamespace(now=0.0)
-        monkeypatch.setattr(decoder_module, "time", SimpleNamespace(
-            monotonic=lambda: clock.now, monotonic_ns=lambda: 0,
-        ))
+        monkeypatch.setattr(
+            decoder_module,
+            "time",
+            SimpleNamespace(
+                monotonic=lambda: clock.now,
+                monotonic_ns=lambda: 0,
+            ),
+        )
 
         class Reader:
             sent = False
@@ -117,13 +122,16 @@ T0_US = 1_796_990_000_000_000
 
 
 def _showinfo(n: int, pts_us: int) -> bytes:
-    return (f"[Parsed_showinfo_4 @ 0x1] n:{n:4d} pts:{pts_us} pts_time:{pts_us / 1e6:.6f} "
-            f"duration:  40000 duration_time:0.04    fmt:nv12 cl:left sar:1/1 s:2x2 i:P iskey:0 type:P \n"
-            "[Parsed_showinfo_4 @ 0x1] color_range:unknown color_space:unknown\n").encode()
+    return (
+        f"[Parsed_showinfo_4 @ 0x1] n:{n:4d} pts:{pts_us} pts_time:{pts_us / 1e6:.6f} "
+        f"duration:  40000 duration_time:0.04    fmt:nv12 cl:left sar:1/1 s:2x2 i:P iskey:0 type:P \n"
+        "[Parsed_showinfo_4 @ 0x1] color_range:unknown color_space:unknown\n"
+    ).encode()
 
 
 def _decode(stderr: bytes, n_frames: int):
     """What frames() yields for `n_frames` frames on stdout and `stderr` beside them."""
+
     async def main():
         decoder = _Decoder()
         stdout, err = asyncio.StreamReader(), asyncio.StreamReader()
@@ -143,26 +151,35 @@ def _decode(stderr: bytes, n_frames: int):
     return asyncio.run(main())
 
 
-@pytest.mark.parametrize("backend", [FFmpegQsvNV12Decoder, FFmpegVaapiNV12Decoder,
-                                     FFmpegNvdecNV12Decoder, _Decoder])
+@pytest.mark.parametrize(
+    "backend", [FFmpegQsvNV12Decoder, FFmpegVaapiNV12Decoder, FFmpegNvdecNV12Decoder, _Decoder]
+)
 def test_every_ffmpeg_backend_carries_the_packets_arrival_time_out(backend):
     assert "_build_ffmpeg_args" not in vars(backend), "one argv for all, the base's"
     args = backend()._build_ffmpeg_args(
-        url="rtsp://go2rtc/yard", hw_decoder="h264", options={}, target_fps=4, out_w=640, out_h=360,
+        url="rtsp://go2rtc/yard",
+        hw_decoder="h264",
+        options={},
+        target_fps=4,
+        out_w=640,
+        out_h=360,
     )
-    before_input = args[:args.index("-i")]
+    before_input = args[: args.index("-i")]
     assert before_input[before_input.index("-use_wallclock_as_timestamps") + 1] == "1"
     assert "-copyts" in before_input
     chain = args[args.index("-vf") + 1]
     assert "fps=" not in chain, "fps re-stamps frames onto its own grid"
-    assert chain.startswith(rate_filter(4) + ",settb=1/1000000,showinfo=checksum=0,scale"), \
+    assert chain.startswith(rate_filter(4) + ",settb=1/1000000,showinfo=checksum=0,scale"), (
         "the time is read before the vendor's scaler, which may re-stamp"
+    )
     assert chain.endswith(",format=nv12")
     assert args[args.index("-fps_mode") + 1] == "passthrough"
     assert args[args.index("-loglevel") + 1] == "info", "showinfo is silent below info"
 
 
-@pytest.mark.parametrize(("camera_fps", "target_fps", "burst"), [(25, 5, 10), (15, 4, 1), (20, 4, 12)])
+@pytest.mark.parametrize(
+    ("camera_fps", "target_fps", "burst"), [(25, 5, 10), (15, 4, 1), (20, 4, 12)]
+)
 def test_frames_are_picked_evenly_however_they_arrive(camera_fps, target_fps, burst):
     """ffmpeg itself runs the pick over 30 s of a camera whose frames arrive
     `burst` at a time, all stamped with the moment the burst landed. Each
@@ -171,23 +188,44 @@ def test_frames_are_picked_evenly_however_they_arrive(camera_fps, target_fps, bu
     gap_ms = round(burst * 1000 / camera_fps)
     stamp = f"1796990000+floor(N/{burst})*{gap_ms}/1000+N*0.00001"
     out = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "info", "-nostats", "-f", "lavfi",
-         "-i", f"color=s=16x16:r={camera_fps}:d={seconds}",
-         "-vf", f"settb=1/1000000,setpts=({stamp})/TB,{rate_filter(target_fps)},showinfo=checksum=0",
-         "-fps_mode", "passthrough", "-f", "null", "-"],
-        capture_output=True, text=True, check=True,
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "info",
+            "-nostats",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=s=16x16:r={camera_fps}:d={seconds}",
+            "-vf",
+            f"settb=1/1000000,setpts=({stamp})/TB,{rate_filter(target_fps)},showinfo=checksum=0",
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
     ).stderr
-    kept = [round((int(pts) - 1_796_990_000_000_000) % (gap_ms * 1000) / 10)
-            for pts in re.findall(r"n: *\d+ pts: *(\d+) ", out)]
-    settled = [b - a for a, b in itertools.pairwise(kept)][len(kept) // 4:]
+    kept = [
+        round((int(pts) - 1_796_990_000_000_000) % (gap_ms * 1000) / 10)
+        for pts in re.findall(r"n: *\d+ pts: *(\d+) ", out)
+    ]
+    settled = [b - a for a, b in itertools.pairwise(kept)][len(kept) // 4 :]
     step = camera_fps / target_fps
-    assert step - 1.5 <= min(settled) and max(settled) <= step + 1.5, "one frame in every `step`, no bunching"
+    assert step - 1.5 <= min(settled) and max(settled) <= step + 1.5, (
+        "one frame in every `step`, no bunching"
+    )
     assert abs(len(kept) / seconds - target_fps) < 0.3
 
 
 def test_each_frame_comes_with_the_time_its_packet_arrived():
     stderr = b"Input #0, rtsp, from 'rtsp://go2rtc/yard':\n" + b"".join(
-        _showinfo(n, T0_US + n * 250_000) for n in range(3))
+        _showinfo(n, T0_US + n * 250_000) for n in range(3)
+    )
     assert _decode(stderr, 3) == [(T0_US + n * 250_000) * 1000 for n in range(3)]
 
 
@@ -211,10 +249,12 @@ def test_showinfo_lines_stay_out_of_the_log(caplog):
 class _AvFrame:
     def __init__(self, pts):
         from fractions import Fraction
+
         self.pts, self.time_base = pts, Fraction(1, 90_000)
 
-    def to_ndarray(self, format):
+    def to_ndarray(self, format):  # noqa: A002 — PyAV's own keyword, which the decoder passes by name
         import numpy as np
+
         return np.zeros((2, 2, 3), dtype=np.uint8)
 
 
@@ -231,7 +271,10 @@ def _software(frames):
 
 def test_the_software_decoder_gives_the_same_time():
     pts = T0_US * 90_000 // 1_000_000
-    assert _software([_AvFrame(pts), _AvFrame(pts + 9_000)]) == [T0_US * 1000, T0_US * 1000 + 100_000_000]
+    assert _software([_AvFrame(pts), _AvFrame(pts + 9_000)]) == [
+        T0_US * 1000,
+        T0_US * 1000 + 100_000_000,
+    ]
 
 
 def test_the_software_decoder_refuses_a_frame_without_a_timestamp():
@@ -241,7 +284,10 @@ def test_the_software_decoder_refuses_a_frame_without_a_timestamp():
 
 def test_the_software_decoder_asks_for_wall_clock_timestamps(monkeypatch):
     opened = {}
-    monkeypatch.setitem(sys.modules, "av", SimpleNamespace(
-        open=lambda url, options: opened.update(options) or object()))
+    monkeypatch.setitem(
+        sys.modules,
+        "av",
+        SimpleNamespace(open=lambda url, options: opened.update(options) or object()),
+    )
     asyncio.run(SoftwareDecoder().open(SimpleNamespace(url="rtsp://go2rtc/yard", options={})))
     assert opened["use_wallclock_as_timestamps"] == "1"

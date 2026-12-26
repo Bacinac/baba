@@ -72,13 +72,14 @@ def planned_dims(
     stuck: list[int] = []
     axes = sorted(spatial_axes(len(dims)))
     for k, i in enumerate(axes):
+        dim = dims[i]
         if batch_only:
-            if input_hw is not None and dims[i] is None:
+            if input_hw is not None and dim is None:
                 changes[i] = input_hw[k]
-        elif dims[i] is None:
+        elif dim is None:
             changes[i] = build_spatial
-        elif dims[i] != build_spatial:
-            stuck.append(dims[i])
+        elif dim != build_spatial:
+            stuck.append(dim)
     return changes, stuck
 
 
@@ -136,7 +137,7 @@ class OpenVINOBackend(InferenceBackend):
         # -> ~45% once the batch matched reality). Bounded cache: a fleet only
         # ever produces a handful of distinct batch sizes.
         self._compiled_by_batch: dict[int, Any] = {}
-        self._model: Any = None            # reshaped/PPP-wrapped, kept for re-compiles
+        self._model: Any = None  # reshaped/PPP-wrapped, kept for re-compiles
         self._compile_device: str = ""
         self._compile_config: dict[str, Any] = {}
 
@@ -223,7 +224,9 @@ class OpenVINOBackend(InferenceBackend):
         imagenet_norm = bool(extra.get("ov_imagenet_norm"))
         # Explicit per-deployment fp16 opt-in for the DETECTOR (see
         # _compile_hints for why this is opt-in rather than default).
-        detector_f16 = not batch_only and str(extra.get("ov_detector_precision", "")).lower() == "f16"
+        detector_f16 = (
+            not batch_only and str(extra.get("ov_detector_precision", "")).lower() == "f16"
+        )
         # Spatial size to pin dynamic H/W dims to at compile time. The detector
         # letterboxes to its input_size and passes it here; the compiled graph
         # must match. Lowering it (e.g. 640→512) is the ONE lever that actually
@@ -278,7 +281,11 @@ class OpenVINOBackend(InferenceBackend):
             config.precision, batch_only=batch_only, detector_f16=detector_f16
         )
         self._compile(
-            model, device_name, compile_config, precision=config.precision, detector_f16=detector_f16
+            model,
+            device_name,
+            compile_config,
+            precision=config.precision,
+            detector_f16=detector_f16,
         )
 
         # Keep what we need to re-compile this same graph at another batch
@@ -338,8 +345,7 @@ class OpenVINOBackend(InferenceBackend):
             probe.unlink()
         except OSError as e:
             log.info(
-                "openvino: cache dir %s not writable (%s); compiling without "
-                "a disk cache",
+                "openvino: cache dir %s not writable (%s); compiling without a disk cache",
                 cache_root,
                 e,
             )
@@ -355,20 +361,20 @@ class OpenVINOBackend(InferenceBackend):
         build_spatial: int,
         input_hw: tuple[int, int] | None,
     ) -> None:
-    # Reshape to dynamic batch. Two modes (the decision is planned_dims):
-    #  - spatial (default, the detector): also pin any *other* dynamic dim
-    #    to _BUILD_SPATIAL. Mirrors TRT's optimisation profile — the
-    #    detector letterboxes to a fixed square, and a concrete spatial
-    #    lets the GPU pick good kernels AND lets warmup() build a valid
-    #    dummy. Right for square-input DETR detectors.
-    #  - batch_only (opt-in via extra["ov_batch_only_reshape"], used by the
-    #    onnx_session shim for the small models): set the batch dim, pin a
-    #    dynamic H/W only to the size the caller names in
-    #    extra["ov_input_hw"], and leave every other dim exactly as the ONNX
-    #    declares. The 640-pinning is WRONG for models whose non-batch dims
-    #    are dynamic but not square 640 — e.g. DINOv2 exports input as
-    #    [?,?,?,?] and pinning would force channels to 640 (Conv channel
-    #    mismatch).
+        # Reshape to dynamic batch. Two modes (the decision is planned_dims):
+        #  - spatial (default, the detector): also pin any *other* dynamic dim
+        #    to _BUILD_SPATIAL. Mirrors TRT's optimisation profile — the
+        #    detector letterboxes to a fixed square, and a concrete spatial
+        #    lets the GPU pick good kernels AND lets warmup() build a valid
+        #    dummy. Right for square-input DETR detectors.
+        #  - batch_only (opt-in via extra["ov_batch_only_reshape"], used by the
+        #    onnx_session shim for the small models): set the batch dim, pin a
+        #    dynamic H/W only to the size the caller names in
+        #    extra["ov_input_hw"], and leave every other dim exactly as the ONNX
+        #    declares. The 640-pinning is WRONG for models whose non-batch dims
+        #    are dynamic but not square 640 — e.g. DINOv2 exports input as
+        #    [?,?,?,?] and pinning would force channels to 640 (Conv channel
+        #    mismatch).
         import openvino as ov
 
         try:
@@ -414,22 +420,21 @@ class OpenVINOBackend(InferenceBackend):
 
         first = model.inputs[0]
         return (
-            first.get_element_type() == Type.u8
-            and first.get_partial_shape().rank.get_length() == 3
+            first.get_element_type() == Type.u8 and first.get_partial_shape().rank.get_length() == 3
         )
 
     def _wrap_nv12_input(self, model, *, imagenet_norm: bool):
-    # GPU-side NV12->RGB colour conversion (extra["ov_nv12_input"], which the
-    # detector sets because the intel ingestor always decodes to NV12). Wrap
-    # the plain RGB model with an OpenVINO PrePostProcessor that takes a
-    # single-plane NV12 tensor (B, H+H/2, W, 1) uint8 and runs
-    # convert_color -> resize -> f32 -> /255 on-device. This is the
-    # hardware-adapter equivalent of the TensorRT nv12-baked ONNX graph: it
-    # moves the YUV->RGB matrix off the CPU (libswscale) onto the Arc media/
-    # compute engine. The plain /255 matches the detector's letterbox_batch
-    # float32 normalisation (no ImageNet mean/std). The detector runs f32 on
-    # OV regardless (fp16 is broken for these transformers — see the compile
-    # block below), so the PPP's f32 output feeds the graph directly.
+        # GPU-side NV12->RGB colour conversion (extra["ov_nv12_input"], which the
+        # detector sets because the intel ingestor always decodes to NV12). Wrap
+        # the plain RGB model with an OpenVINO PrePostProcessor that takes a
+        # single-plane NV12 tensor (B, H+H/2, W, 1) uint8 and runs
+        # convert_color -> resize -> f32 -> /255 on-device. This is the
+        # hardware-adapter equivalent of the TensorRT nv12-baked ONNX graph: it
+        # moves the YUV->RGB matrix off the CPU (libswscale) onto the Arc media/
+        # compute engine. The plain /255 matches the detector's letterbox_batch
+        # float32 normalisation (no ImageNet mean/std). The detector runs f32 on
+        # OV regardless (fp16 is broken for these transformers — see the compile
+        # block below), so the PPP's f32 output feeds the graph directly.
         from openvino import Layout, Type
         from openvino.preprocess import ColorFormat, PrePostProcessor, ResizeAlgorithm
 
@@ -445,9 +450,13 @@ class OpenVINOBackend(InferenceBackend):
         ov_in.tensor().set_element_type(Type.u8).set_color_format(
             ColorFormat.NV12_SINGLE_PLANE
         ).set_layout(Layout("NHWC"))
-        steps = ov_in.preprocess().convert_color(ColorFormat.RGB).resize(
-            ResizeAlgorithm.RESIZE_LINEAR
-        ).convert_element_type(Type.f32).scale(255.0)
+        steps = (
+            ov_in.preprocess()
+            .convert_color(ColorFormat.RGB)
+            .resize(ResizeAlgorithm.RESIZE_LINEAR)
+            .convert_element_type(Type.f32)
+            .scale(255.0)
+        )
         if imagenet_norm:
             # (x/255 - mean) / std per channel. mean() subtracts, scale()
             # divides; applied after the /255 above → net ImageNet norm.
@@ -550,8 +559,7 @@ class OpenVINOBackend(InferenceBackend):
                 str(compile_err),
             )
             log.warning(
-                "openvino: %s compile failed at precision=%s (%s); retrying in "
-                "ACCURACY/f32 mode",
+                "openvino: %s compile failed at precision=%s (%s); retrying in ACCURACY/f32 mode",
                 device_name,
                 precision.value,
                 last[:160],
@@ -630,9 +638,9 @@ class OpenVINOBackend(InferenceBackend):
 
         for b in {max(1, batch_size), max(1, max_b)}:
             dummy = {}
-            for name, shape in per_input_shape.items():
+            for name, static in per_input_shape.items():
                 # Dim 0 is batch and is the only legitimate dynamic dim.
-                concrete = tuple(b if s == 0 else s for s in shape)
+                concrete = tuple(b if s == 0 else s for s in static)
                 dummy[name] = np.zeros(
                     concrete,
                     dtype=self._input_dtypes.get(name, np.dtype(np.float32)),
@@ -678,7 +686,9 @@ class OpenVINOBackend(InferenceBackend):
             )
             self._compiled_by_batch[batch] = None  # negative cache: don't retry every frame
             return None
-        log.info("openvino: compiled batch=%d variant (was padding to %s)", batch, self._static_batch)
+        log.info(
+            "openvino: compiled batch=%d variant (was padding to %s)", batch, self._static_batch
+        )
         self._compiled_by_batch[batch] = compiled
         return compiled
 
@@ -710,9 +720,9 @@ class OpenVINOBackend(InferenceBackend):
         # blow up the EP. ascontiguousarray avoids a copy when already
         # contiguous; the dtype cast is no-op if already correct.
         normalised: dict[str, np.ndarray] = {}
-        for name, arr in feed.items():
+        for name, given in feed.items():
             want = self._input_dtypes.get(name, np.dtype(np.float32))
-            arr = arr.astype(want, copy=False)
+            arr = given.astype(want, copy=False)
             # NV12-PPP model wants a 4D single-plane tensor (B,H+H/2,W,1); the
             # detector feeds the 3D (B,H+H/2,W) contract we advertise in
             # input_tensors(). Add the trailing channel here.
@@ -737,8 +747,7 @@ class OpenVINOBackend(InferenceBackend):
         # is left intact.
         if real_batch is not None:
             outputs = [
-                o[:real_batch] if o.ndim >= 1 and o.shape[0] == pad_to else o
-                for o in outputs
+                o[:real_batch] if o.ndim >= 1 and o.shape[0] == pad_to else o for o in outputs
             ]
         if len(outputs) == 1:
             return outputs[0]

@@ -7,9 +7,10 @@ import shutil
 import time
 from datetime import timedelta
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import asyncpg
+from baba_core.dsn import PgConn
 from baba_core.native import run_native
 from baba_core.observed_record import OBSERVED_MEDIA_DIRS, OBSERVED_TABLES
 from baba_core.paths import MediaLayout
@@ -40,7 +41,7 @@ def _unlink_recording_files(media_root: Path, id_paths: list) -> list:
     return done
 
 
-async def _load_cameras(conn: asyncpg.Connection, go2rtc_rtsp_base: str) -> list[CameraSpec]:
+async def _load_cameras(conn: PgConn, go2rtc_rtsp_base: str) -> list[CameraSpec]:
     rows = await conn.fetch(
         """
         SELECT id::text AS id, slug
@@ -140,7 +141,7 @@ class RecorderSupervisor:
             pending = await self._pool.fetchval(
                 "SELECT purge_requested_at FROM recording_settings WHERE id = 1"
             )
-        except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
+        except asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError:
             # Column may not exist yet on the very first boot after the api
             # applies migration 055 — never let this break the reconcile that
             # this callback also drives.
@@ -181,9 +182,7 @@ class RecorderSupervisor:
             except Exception:
                 log.exception("orphan sweep failed — continuing")
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(
-                    self._stopping.wait(), timeout=_ORPHAN_SWEEP_S
-                )
+                await asyncio.wait_for(self._stopping.wait(), timeout=_ORPHAN_SWEEP_S)
 
     async def _close_orphaned_segments(self) -> None:
         """One-shot on startup: close every open segment that a newer segment
@@ -248,9 +247,7 @@ class RecorderSupervisor:
               AND r.ended_at IS NOT NULL
             """
         )
-        closed = await self._pool.fetchval(
-            "SELECT count(*) FROM recordings WHERE ended_at IS NULL"
-        )
+        closed = await self._pool.fetchval("SELECT count(*) FROM recordings WHERE ended_at IS NULL")
         log.info(
             "startup recordings reconcile: orphan close %s; codec backfill %s; "
             "%s open segment(s) remain",
@@ -310,7 +307,7 @@ class RecorderSupervisor:
     # File deletion runs before the DB delete so the table never references a
     # missing file; deletion is idempotent so a crash mid-pass just retries.
 
-    _DEFAULTS: ClassVar[dict[str, object]] = {
+    _DEFAULTS: ClassVar[dict[str, Any]] = {
         "mode": "continuous",
         "retention_days": 7,
         "disk_high_water_pct": 85,
@@ -384,8 +381,7 @@ class RecorderSupervisor:
         assert self._pool is not None
         async with self._purge_lock:
             pending = await self._pool.fetchrow(
-                "SELECT purge_requested_at, purge_scope"
-                " FROM recording_settings WHERE id = 1"
+                "SELECT purge_requested_at, purge_scope FROM recording_settings WHERE id = 1"
             )
             requested_at = pending["purge_requested_at"] if pending else None
             if requested_at is None:
@@ -434,11 +430,9 @@ class RecorderSupervisor:
                 )
             try:
                 n_rows = int(tag.split()[-1])
-            except (ValueError, IndexError):
+            except ValueError, IndexError:
                 n_rows = 0
-            log.warning(
-                "recordings purge done: files=%d rows=%d", n_files, n_rows
-            )
+            log.warning("recordings purge done: files=%d rows=%d", n_files, n_rows)
 
     async def _wipe_observed_record(self, media: Path) -> None:
         """Erase everything BABA has seen, keeping everything it watches with.
@@ -457,8 +451,7 @@ class RecorderSupervisor:
         async with self._pool.acquire() as conn:
             doomed: set[str] = set()
             for table, columns in (
-                ("tracks", ("crop_path", "face_crop_path", "plate_crop_path",
-                            "thumbnail_path")),
+                ("tracks", ("crop_path", "face_crop_path", "plate_crop_path", "thumbnail_path")),
                 ("track_embedding_samples", ("crop_path", "face_crop_path")),
                 ("plate_reads", ("crop_path",)),
             ):
@@ -470,9 +463,7 @@ class RecorderSupervisor:
                     doomed.update(r["p"] for r in rows)
             async with conn.transaction():
                 await conn.execute("SET LOCAL lock_timeout = '10s'")
-                await conn.execute(
-                    f"TRUNCATE {', '.join(OBSERVED_TABLES)}"
-                )
+                await conn.execute(f"TRUNCATE {', '.join(OBSERVED_TABLES)}")
 
         def _unlink() -> int:
             gone = 0
@@ -501,7 +492,8 @@ class RecorderSupervisor:
         n_files = await run_native(_unlink)
         log.warning(
             "purge: the observed record is gone — %d table(s), %d file(s)",
-            len(OBSERVED_TABLES), n_files,
+            len(OBSERVED_TABLES),
+            n_files,
         )
 
     async def _retention_loop(self) -> None:
@@ -690,15 +682,15 @@ class RecorderSupervisor:
             return 0
         id_paths = [(r["id"], r["path"]) for r in rows]
         return await finish_on_cancel(
-            self._delete_recording_batch(conn, id_paths), name="recording-retention-batch", log=log,
+            self._delete_recording_batch(conn, id_paths),
+            name="recording-retention-batch",
+            log=log,
         )
 
     async def _delete_recording_batch(self, conn, id_paths) -> int:
         deleted = await run_native(_unlink_recording_files, self._config.media_path, id_paths)
         if deleted:
-            await conn.execute(
-                "DELETE FROM recordings WHERE id = ANY($1::uuid[])", deleted
-            )
+            await conn.execute("DELETE FROM recordings WHERE id = ANY($1::uuid[])", deleted)
         return len(deleted)
 
     async def _disk_prune(self, conn, hi_pct: int, lo_pct: int) -> int:
@@ -758,7 +750,9 @@ class RecorderSupervisor:
                 break
             id_paths = [(r["id"], r["path"]) for r in batch]
             removed += await finish_on_cancel(
-                self._delete_recording_batch(conn, id_paths), name="recording-disk-prune-batch", log=log,
+                self._delete_recording_batch(conn, id_paths),
+                name="recording-disk-prune-batch",
+                log=log,
             )
             # Circuit breaker: deleting a batch of closed segments frees real
             # bytes. If `free` didn't rise afterwards, an external tenant is

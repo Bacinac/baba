@@ -64,7 +64,9 @@ def sharpness(rgb: np.ndarray) -> float:
     to exposure and contrast, which swing several-fold between day and IR."""
     g = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
     h, w = g.shape
-    g = cv2.resize(g, (max(8, round(w * _NORM_HEIGHT / h)), _NORM_HEIGHT), interpolation=cv2.INTER_AREA)
+    g = cv2.resize(
+        g, (max(8, round(w * _NORM_HEIGHT / h)), _NORM_HEIGHT), interpolation=cv2.INTER_AREA
+    )
     gx = cv2.Sobel(g, cv2.CV_32F, 1, 0)
     gy = cv2.Sobel(g, cv2.CV_32F, 0, 1)
     return float(np.mean(gx * gx + gy * gy) / (g.var() + 1e-6))
@@ -126,8 +128,15 @@ class LensObjects:
         return out
 
     def _on_lens(
-        self, slug: str, cam: _Camera, t: TrackWire, frame: RingFrame | None,
-        ts_ns: int, frame_w: int, frame_h: int, crop,
+        self,
+        slug: str,
+        cam: _Camera,
+        t: TrackWire,
+        frame: RingFrame | None,
+        ts_ns: int,
+        frame_w: int,
+        frame_h: int,
+        crop,
     ) -> bool:
         if t.class_name not in _CLASSES or t.y2 - t.y1 < MIN_BOX_PX or frame_w <= 0 or frame_h <= 0:
             return False
@@ -137,7 +146,9 @@ class LensObjects:
         if was_lens and known is None:
             # A lens object never leaves its spot; whatever walked away was not one.
             cam.lens_tracks.discard(t.track_id)
-            log.warning("lens object released: camera=%s track=%d left the obstruction", slug, t.track_id)
+            log.warning(
+                "lens object released: camera=%s track=%d left the obstruction", slug, t.track_id
+            )
             return False
         still = t.motion_state != "active"
         if not (was_lens or known or still) or frame is None:
@@ -149,12 +160,14 @@ class LensObjects:
         q = cam.samples.setdefault(t.track_id, deque(maxlen=JUDGE_SAMPLES))
         q.append((ts_ns, s))
         med = statistics.median(v for _, v in q)
-        if was_lens:
+        if was_lens and known is not None:
             if len(q) == JUDGE_SAMPLES and med >= SHARPNESS_THRESHOLD:
                 cam.lens_tracks.discard(t.track_id)
                 log.warning(
                     "lens object released: camera=%s track=%d sharpness=%.2f — in focus after all",
-                    slug, t.track_id, med,
+                    slug,
+                    t.track_id,
+                    med,
                 )
                 return False
             known.seen_ns = ts_ns
@@ -175,7 +188,12 @@ class LensObjects:
         log.warning(
             "lens object: camera=%s track=%d class=%s box=[%.3f,%.3f,%.3f,%.3f] "
             "sharpness=%.2f < %.1f — something is on the lens, not in the scene",
-            slug, t.track_id, t.class_name, *nbox, med, SHARPNESS_THRESHOLD,
+            slug,
+            t.track_id,
+            t.class_name,
+            *nbox,
+            med,
+            SHARPNESS_THRESHOLD,
         )
         return True
 
@@ -185,7 +203,9 @@ class LensObjects:
             if ts_ns - o.seen_ns > CLEAR_AFTER_NS:
                 log.warning(
                     "lens clear: camera=%s box=[%.3f,%.3f,%.3f,%.3f] — nothing there for %d s",
-                    slug, *o.box, CLEAR_AFTER_NS // 1_000_000_000,
+                    slug,
+                    *o.box,
+                    CLEAR_AFTER_NS // 1_000_000_000,
                 )
             else:
                 keep.append(o)

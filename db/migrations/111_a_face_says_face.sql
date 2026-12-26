@@ -16,6 +16,7 @@
 --
 -- Idempotent: a second run matches nothing.
 UPDATE tracks
-   SET identity_source = 'face'
- WHERE face_verified
-   AND identity_source = 'body';
+SET identity_source = 'face'
+WHERE
+    face_verified
+    AND identity_source = 'body';

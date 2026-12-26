@@ -14,23 +14,43 @@
 (function () {
   "use strict";
 
+  /** @typedef {Record<string, unknown>} Row */
+
   const BASE = "/api";
-  let db = null; // path -> recorded body (mutated by writes during the session)
+  /** path -> recorded body (mutated by writes during the session)
+   *  @type {Record<string, unknown>} */
+  let db = {};
 
   const ready = fetch("/demo-fixtures.json")
     .then((r) => r.json())
-    .then((j) => (db = j))
-    .catch(() => (db = {}));
+    .then((/** @type {Record<string, unknown>} */ j) => {
+      db = j;
+    })
+    .catch(() => {
+      db = {};
+    });
 
+  /** @param {unknown} body @param {number} [status] */
   const jsonRes = (body, status = 200) =>
-    new Response(JSON.stringify(body === undefined ? null : body), {
+    new Response(JSON.stringify(body ?? null), {
       status,
       headers: { "content-type": "application/json" },
     });
 
+  /** @param {unknown} v @returns {v is Row} */
+  const isRow = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  /** @param {unknown} v @returns {v is unknown[]} */
+  const isList = (v) => Array.isArray(v);
+  /** What a collection's row goes by in its path. @param {unknown} row */
+  const rowKey = (row) => {
+    const key = isRow(row) ? (row.id ?? row.gid ?? row.key) : undefined;
+    return typeof key === "string" || typeof key === "number" ? String(key) : "";
+  };
+
   // Fixtures keyed by path (+query when recorded). Fall back to the bare path so
   // `?t=…`/`?since=…`-style params still resolve; then to any recording of the
   // same bare path (time-ranged endpoints never repeat their exact key).
+  /** @param {string} path */
   function lookup(path) {
     if (path in db) return db[path];
     const bare = path.split("?")[0];
@@ -43,30 +63,34 @@
 
   // A write updates the snapshot where the shape makes that obvious, so the UI
   // reads its own change back instead of snapping to the old value.
+  /** @param {string} path @param {string} method @param {unknown} body */
   function applyWrite(path, method, body) {
     const bare = path.split("?")[0];
     const coll = bare.replace(/\/[^/]+$/, "");
     const idPart = bare.slice(coll.length + 1);
-    if (method === "DELETE" && Array.isArray(db[coll])) {
-      db[coll] = db[coll].filter((r) => String(r.id ?? r.gid ?? r.key ?? "") !== idPart);
+    const rows = db[coll];
+    const here = db[bare];
+    const patch = isRow(body) ? body : {};
+    if (method === "DELETE" && isList(rows)) {
+      db[coll] = rows.filter((r) => rowKey(r) !== idPart);
       return { ok: true };
     }
-    if (Array.isArray(db[bare]) && method === "POST") {
-      const row = { id: Date.now(), ...(body || {}) };
-      db[bare] = [...db[bare], row];
+    if (isList(here) && method === "POST") {
+      const row = { id: Date.now(), ...patch };
+      db[bare] = [...here, row];
       return row;
     }
-    if (Array.isArray(db[coll]) && (method === "PUT" || method === "PATCH")) {
+    if (isList(rows) && (method === "PUT" || method === "PATCH")) {
       let out = body;
-      db[coll] = db[coll].map((r) => {
-        if (String(r.id ?? r.gid ?? r.key ?? "") !== idPart) return r;
-        out = { ...r, ...(body || {}) };
+      db[coll] = rows.map((r) => {
+        if (rowKey(r) !== idPart) return r;
+        out = { ...(isRow(r) ? r : {}), ...patch };
         return out;
       });
       return out;
     }
-    if (bare in db && body && typeof body === "object" && !Array.isArray(db[bare])) {
-      db[bare] = { ...db[bare], ...body };
+    if (bare in db && isRow(body) && !isList(here)) {
+      db[bare] = { ...(isRow(here) ? here : {}), ...body };
       return db[bare];
     }
     return body ?? { ok: true };
@@ -75,8 +99,11 @@
   const realFetch = window.fetch.bind(window);
 
   window.fetch = async function (input, init) {
-    const url = typeof input === "string" ? input : input?.url ?? String(input);
-    const method = (init?.method || (typeof input !== "string" && input?.method) || "GET").toUpperCase();
+    const url =
+      typeof input === "string" ? input : input instanceof Request ? input.url : input.href;
+    const method = (
+      init?.method || (input instanceof Request ? input.method : "GET")
+    ).toUpperCase();
 
     if (!url.includes(BASE + "/")) return realFetch(input, init);
     await ready;
@@ -92,8 +119,13 @@
     // session endpoint depends on cache timing, and without a user the app
     // renders an empty shell — too fragile to leave to chance.
     const DEMO_USER = {
-      id: "1", username: "demo", name: "Demo", role: "admin",
-      is_admin: true, theme: "dark", locale: "hr",
+      id: "1",
+      username: "demo",
+      name: "Demo",
+      role: "admin",
+      is_admin: true,
+      theme: "dark",
+      locale: "hr",
     };
     if (/^\/(auth|session|me|user)\b/.test(path) && method === "GET") {
       return jsonRes(lookup(path) ?? DEMO_USER);
@@ -110,13 +142,15 @@
     // A blanket /cameras/ passthrough would also catch JSON calls like
     // /cameras/<id>/events, which would then receive the SPA's HTML and blow up.
     // Live solo view: /stream.mp4?src=<slug> → that camera's blurred clip.
-    const sm = path.match(/^\/stream\.mp4\b.*?[?&]src=([^&]+)/);
+    const sm = /^\/stream\.mp4\b.*?[?&]src=([^&]+)/.exec(path);
     if (sm) return realFetch(`/demo-clip-${sm[1]}.mp4`);
-    if (/^\/cameras\/[^/]+\/(live\.jpg|snapshot)/.test(path)
-        || /^\/(thumbnails|crops)\//.test(path)
-        || /^\/recordings\/cameras\/[^/]+\/clip/.test(path)
-        || /^\/stream\.(mp4|m3u8|mjpeg)/.test(path)
-        || /^\/(frame|thumbnails?)\b/.test(path)) {
+    if (
+      /^\/cameras\/[^/]+\/(live\.jpg|snapshot)/.test(path) ||
+      /^\/(thumbnails|crops)\//.test(path) ||
+      /^\/recordings\/cameras\/[^/]+\/clip/.test(path) ||
+      /^\/stream\.(mp4|m3u8|mjpeg)/.test(path) ||
+      /^\/(frame|thumbnails?)\b/.test(path)
+    ) {
       return realFetch(input, init);
     }
 
@@ -129,8 +163,13 @@
       return jsonRes(hit);
     }
 
+    /** @type {unknown} */
     let body;
-    try { body = init?.body ? JSON.parse(init.body) : undefined; } catch { body = undefined; }
+    try {
+      body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    } catch {
+      body = undefined;
+    }
     return jsonRes(applyWrite(path, method, body));
   };
 
@@ -143,12 +182,20 @@
       this.url = "demo://ws";
       setTimeout(() => this.dispatchEvent(new Event("open")), 0);
     }
-    send() {}
-    close() { this.readyState = 3; this.dispatchEvent(new Event("close")); }
+    send() {
+      // nothing is at the other end to receive it
+    }
+    close() {
+      this.readyState = 3;
+      this.dispatchEvent(new Event("close"));
+    }
   }
   for (const p of ["onopen", "onmessage", "onerror", "onclose"]) {
     Object.defineProperty(DemoSocket.prototype, p, {
-      set(fn) { this.addEventListener(p.slice(2), fn); },
+      /** @this {EventTarget} @param {EventListener} fn */
+      set(fn) {
+        this.addEventListener(p.slice(2), fn);
+      },
       configurable: true,
     });
   }
@@ -170,11 +217,16 @@
       this.withCredentials = false;
       setTimeout(() => this.dispatchEvent(new Event("open")), 0);
     }
-    close() { this.readyState = 2; }
+    close() {
+      this.readyState = 2;
+    }
   }
   for (const p of ["onopen", "onmessage", "onerror"]) {
     Object.defineProperty(DemoEventSource.prototype, p, {
-      set(fn) { this.addEventListener(p.slice(2), fn); },
+      /** @this {EventTarget} @param {EventListener} fn */
+      set(fn) {
+        this.addEventListener(p.slice(2), fn);
+      },
       configurable: true,
     });
   }
@@ -186,12 +238,22 @@
   // Say plainly what this is.
   function banner() {
     const el = document.createElement("div");
-    el.textContent = "DEMO · no backend — anonymised and blurred; edits are local and vanish on reload";
+    el.textContent =
+      "DEMO · no backend — anonymised and blurred; edits are local and vanish on reload";
     Object.assign(el.style, {
-      position: "fixed", left: "0", right: "0", bottom: "0", zIndex: "2147483647",
-      padding: "6px 12px", textAlign: "center", pointerEvents: "none",
-      font: "500 12px/1.4 system-ui, sans-serif", letterSpacing: ".01em",
-      color: "#0c1417", background: "#4ea1c9", opacity: "0.94",
+      position: "fixed",
+      left: "0",
+      right: "0",
+      bottom: "0",
+      zIndex: "2147483647",
+      padding: "6px 12px",
+      textAlign: "center",
+      pointerEvents: "none",
+      font: "500 12px/1.4 system-ui, sans-serif",
+      letterSpacing: ".01em",
+      color: "#0c1417",
+      background: "#4ea1c9",
+      opacity: "0.94",
     });
     document.body.appendChild(el);
   }

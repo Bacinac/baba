@@ -34,14 +34,16 @@ class LiveState {
 
 export const live = new LiveState();
 
-export type FeedHandlers<T> = {
+export interface FeedHandlers<T> {
   message: (data: T) => void;
   /** the feed came back after a drop: whatever was pushed meanwhile is gone,
    *  so fetch it. A feed whose next message is the whole state needs none. */
   resync?: () => void;
-};
+}
 
-export type Feed = { close: () => void };
+export interface Feed {
+  close: () => void;
+}
 
 export function liveFeed<T>(url: string, on: FeedHandlers<T>): Feed {
   const id = Symbol(url);
@@ -64,7 +66,7 @@ export function liveFeed<T>(url: string, on: FeedHandlers<T>): Feed {
     es.onmessage = (ev) => {
       let data: T;
       try {
-        data = JSON.parse(ev.data) as T;
+        data = JSON.parse(ev.data as string) as T;
       } catch (e) {
         console.error("live feed decode", url, e);
         return;

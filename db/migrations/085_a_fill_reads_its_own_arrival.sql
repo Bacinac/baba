@@ -14,11 +14,11 @@
 -- the footage does not improve on the second look and a nightly re-scan of
 -- the same minute is pure cost.
 ALTER TABLE place_occupancy
-    ADD COLUMN IF NOT EXISTS plate_search_at timestamptz;
+ADD COLUMN IF NOT EXISTS plate_search_at timestamptz;
 
 COMMENT ON COLUMN place_occupancy.plate_search_at IS
-    'When the recording of this arrival was searched for a plate. Set before '
-    'the attempt, so a failed or crashed search is not retried forever.';
+'When the recording of this arrival was searched for a plate. Set before '
+'the attempt, so a failed or crashed search is not retried forever.';
 
 -- The second hole is that an episode is opened ONLY on the empty->present
 -- transition. If the arrival gate refuses at that instant — or the service is
@@ -32,11 +32,17 @@ COMMENT ON COLUMN place_occupancy.plate_search_at IS
 -- moment any view of the place committed to `present` — the fill happened
 -- then, whatever the registry failed to write at the time.
 INSERT INTO place_occupancy (place, evidence, occupied_since)
-SELECT sr.place, 'unknown', min(s.current_state_since)
-FROM scene_regions sr
-JOIN scene_region_status s ON s.region_id = sr.id
-WHERE sr.place IS NOT NULL AND sr.enabled AND s.current_state = 'present'
-  AND NOT EXISTS (SELECT 1 FROM place_occupancy o
-                   WHERE o.place = sr.place AND o.released_at IS NULL)
+SELECT
+    sr.place,
+    'unknown' AS evidence,
+    min(s.current_state_since) AS occupied_since
+FROM scene_regions AS sr
+INNER JOIN scene_region_status AS s ON sr.id = s.region_id
+WHERE
+    sr.place IS NOT NULL AND sr.enabled AND s.current_state = 'present'
+    AND NOT EXISTS (
+        SELECT 1 FROM place_occupancy AS o
+        WHERE o.place = sr.place AND o.released_at IS NULL
+    )
 GROUP BY sr.place
 ON CONFLICT (place) WHERE released_at IS NULL DO NOTHING;

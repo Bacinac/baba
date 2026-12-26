@@ -1,0 +1,23 @@
+# Built or installed, never written by hand.
+web/build/
+web/demo-dist/
+web/.svelte-kit/
+.pytest_cache/
+package-lock.json
+
+# Each submodule is its own repository with its own gate.
+web/src/lib/kit/
+core/src/home_core/
+
+# The kit's own renderer reads these, and it knows *italic*, not the _italic_
+# Prettier writes.
+web/src/lib/help/*.md
+
+# The kit's word checker reads the catalogues one word per line, in the kit's
+# tabs and single quotes.
+web/src/lib/i18n/en.ts
+web/src/lib/i18n/hr.ts
+
+# Copied verbatim: each model's files from its publisher, the licence from its author.
+models/
+LICENSE.md

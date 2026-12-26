@@ -37,8 +37,7 @@ def test_a_declared_third_state_still_wins_when_it_is_nearest():
     """West P4 carries `blinded` for the nights its lens is webbed over, and
     that is a state the operator declared — it must be reachable."""
     protos = [("empty", EMPTY), ("present", PRESENT), ("blinded", STRAY)]
-    label, _, per_state = _classify(
-        STRAY, protos, ["empty", "present", "blinded"])
+    label, _, per_state = _classify(STRAY, protos, ["empty", "present", "blinded"])
     assert label == "blinded"
     assert set(per_state) == {"empty", "present", "blinded"}
 
@@ -133,7 +132,9 @@ def test_steadiness_compares_structure_not_noise():
 
     rng = np.random.default_rng(0)
     scene = rng.integers(40, 200, size=(135, 461, 3), dtype=np.uint8)
-    noisy = np.clip(scene.astype(np.int16) + rng.integers(-6, 7, size=scene.shape), 0, 255).astype(np.uint8)
+    noisy = np.clip(scene.astype(np.int16) + rng.integers(-6, 7, size=scene.shape), 0, 255).astype(
+        np.uint8
+    )
     lit = scene.copy()
     lit[20:110, 60:400] = 250
 
@@ -162,9 +163,7 @@ def test_blinded_prototypes_are_never_judged_against():
     from baba_state_evaluator.__main__ import read_region
 
     protos = [("empty", EMPTY), ("present", PRESENT), ("blinded", STRAY)]
-    label, _, per_state = read_region(
-        30.0, STRAY, protos, ["present", "empty", "blinded"], 0.40
-    )
+    label, _, per_state = read_region(30.0, STRAY, protos, ["present", "empty", "blinded"], 0.40)
     assert "blinded" not in per_state
     assert label != "blinded"
 
@@ -207,14 +206,18 @@ def test_a_capture_that_keeps_nothing_hands_the_vector_back_and_teaches_nothing(
         svc._protos = {}
         svc._stats = SimpleNamespace(incr=lambda *_: None)
         svc._media_root = tmp_path
-        svc._reader_for = lambda _: SimpleNamespace(get_latest=lambda: object())
-        svc._embed_region = AsyncMock(return_value=scene._Frame(
-            np.ones((4, 4, 3), np.uint8), np.array([0.6, 0.8, 0.0]), 30.0))
+        svc._reader_for = lambda _: SimpleNamespace(get_latest=object)
+        svc._embed_region = AsyncMock(
+            return_value=scene._Frame(np.ones((4, 4, 3), np.uint8), np.array([0.6, 0.8, 0.0]), 30.0)
+        )
         svc._insert_prototype = AsyncMock()
         msg = SimpleNamespace(
-            data=json.dumps({"region_id": str(rid), "state_label": "present",
-                             "keep": False}).encode(),
-            reply="test", respond=AsyncMock())
+            data=json.dumps(
+                {"region_id": str(rid), "state_label": "present", "keep": False}
+            ).encode(),
+            reply="test",
+            respond=AsyncMock(),
+        )
         await svc._on_capture_request(msg)
         reply = json.loads(msg.respond.call_args.args[0])
         assert reply["error"] is None

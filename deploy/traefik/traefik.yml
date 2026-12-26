@@ -4,7 +4,7 @@
 # — Let's Encrypt requires it for expiry notices.
 
 api:
-  dashboard: false  # don't expose the Traefik dashboard publicly
+  dashboard: false # don't expose the Traefik dashboard publicly
 
 entryPoints:
   web:
@@ -21,8 +21,8 @@ entryPoints:
 
 providers:
   docker:
-    exposedByDefault: false  # only services with traefik.enable=true are routed
-    network: baba_edge       # the network Traefik shares with web
+    exposedByDefault: false # only services with traefik.enable=true are routed
+    network: baba_edge # the network Traefik shares with web
 
 certificatesResolvers:
   letsencrypt:

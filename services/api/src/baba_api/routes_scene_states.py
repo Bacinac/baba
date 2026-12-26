@@ -133,7 +133,8 @@ def _to_model(row, status_row, proto_rows) -> SceneRegion:
 
 async def _load_one(pool, region_id: UUID) -> SceneRegion | None:
     row = await pool.fetchrow(
-        f"SELECT {_REGION_FIELDS} FROM scene_regions WHERE id = $1", region_id  # noqa: S608
+        f"SELECT {_REGION_FIELDS} FROM scene_regions WHERE id = $1",  # noqa: S608
+        region_id,
     )
     if row is None:
         return None
@@ -152,9 +153,7 @@ async def _load_one(pool, region_id: UUID) -> SceneRegion | None:
 # --- CRUD -------------------------------------------------------------------
 
 
-@scene_states_router.get(
-    "/cameras/{camera_id}/scene-regions", response_model=list[SceneRegion]
-)
+@scene_states_router.get("/cameras/{camera_id}/scene-regions", response_model=list[SceneRegion])
 async def list_scene_regions(camera_id: UUID, request: Request) -> list[SceneRegion]:
     pool = _pool(request)
     rows = await pool.fetch(
@@ -244,10 +243,18 @@ async def get_scene_region(region_id: UUID, request: Request) -> SceneRegion:
 
 # See `reject_nulls` in routes.py — same defect, same shape: a patch key sent
 # as JSON `null` survives `exclude_unset` and reaches `SET <col> = NULL`.
-_REGION_NOT_NULL = frozenset({
-    "color", "enabled", "hysteresis_n", "name", "polygon",
-    "sample_interval_s", "states", "unknown_margin",
-})
+_REGION_NOT_NULL = frozenset(
+    {
+        "color",
+        "enabled",
+        "hysteresis_n",
+        "name",
+        "polygon",
+        "sample_interval_s",
+        "states",
+        "unknown_margin",
+    }
+)
 
 
 @scene_states_router.patch("/scene-regions/{region_id}", response_model=SceneRegion)
@@ -367,7 +374,7 @@ async def _state_request(
         resp = await nc.request(subject, json.dumps(payload).encode(), timeout=reply_timeout_s)
     except nats.errors.NoRespondersError:
         raise HTTPException(503, "state-evaluator service is not running") from None
-    except (TimeoutError, nats.errors.TimeoutError):
+    except TimeoutError, nats.errors.TimeoutError:
         raise HTTPException(504, "state-evaluator did not respond") from None
     try:
         return json.loads(resp.data)
@@ -375,9 +382,7 @@ async def _state_request(
         raise HTTPException(502, f"bad state-evaluator reply: {e}") from None
 
 
-@scene_states_router.post(
-    "/scene-regions/{region_id}/capture", response_model=SceneCaptureOut
-)
+@scene_states_router.post("/scene-regions/{region_id}/capture", response_model=SceneCaptureOut)
 async def capture_prototype(
     region_id: UUID,
     payload: SceneCaptureIn,
@@ -390,9 +395,7 @@ async def capture_prototype(
         raise HTTPException(404, "scene region not found")
     states = list(row["states"] or [])
     if payload.state_label not in states:
-        raise HTTPException(
-            400, f"state_label must be one of the region's states: {states}"
-        )
+        raise HTTPException(400, f"state_label must be one of the region's states: {states}")
     at = payload.at
     if at is not None:
         # A naive value is read as UTC on both sides; the web UI resolves the
@@ -420,9 +423,7 @@ async def capture_prototype(
         # stable slug through to a localised message. (This used to raise 422,
         # which reached the UI as a raw `422: {"detail": …}` string and left
         # the client's error branch dead.)
-        return SceneCaptureOut(
-            prototype_id=None, crop_path=None, error=str(reply["error"])
-        )
+        return SceneCaptureOut(prototype_id=None, crop_path=None, error=str(reply["error"]))
     await write_audit(
         pool,
         user=user,
@@ -444,13 +445,9 @@ async def capture_prototype(
     )
 
 
-@scene_states_router.get(
-    "/scene-regions/{region_id}/evaluate", response_model=SceneEvalOut
-)
+@scene_states_router.get("/scene-regions/{region_id}/evaluate", response_model=SceneEvalOut)
 async def evaluate_region(region_id: UUID, request: Request) -> SceneEvalOut:
-    exists = await _pool(request).fetchval(
-        "SELECT 1 FROM scene_regions WHERE id = $1", region_id
-    )
+    exists = await _pool(request).fetchval("SELECT 1 FROM scene_regions WHERE id = $1", region_id)
     if not exists:
         raise HTTPException(404, "scene region not found")
     reply = await _state_request(request, SUBJECT_STATE_EVAL, {"region_id": str(region_id)})

@@ -15,6 +15,6 @@
 ALTER TABLE cameras ADD COLUMN IF NOT EXISTS stillness_ratio real NOT NULL DEFAULT 0.08;
 ALTER TABLE cameras ADD COLUMN IF NOT EXISTS park_seconds integer NOT NULL DEFAULT 60;
 ALTER TABLE cameras ADD CONSTRAINT cameras_stillness_range
-    CHECK (stillness_ratio >= 0.01 AND stillness_ratio <= 1.0);
+CHECK (stillness_ratio >= 0.01 AND stillness_ratio <= 1.0);
 ALTER TABLE cameras ADD CONSTRAINT cameras_park_seconds_range
-    CHECK (park_seconds >= 5 AND park_seconds <= 3600);
+CHECK (park_seconds >= 5 AND park_seconds <= 3600);

@@ -56,9 +56,7 @@ async def _creds(request: Request, camera_id: UUID):
         raise HTTPException(404, "camera not found")
     creds = creds_for(row["stream_url"])
     if creds is None:
-        raise HTTPException(
-            404, "camera has no reachable address or login in its stream"
-        )
+        raise HTTPException(404, "camera has no reachable address or login in its stream")
     return row["slug"], creds
 
 
@@ -83,7 +81,9 @@ def _light_error(slug: str, exc: Exception, started: float) -> HTTPException:
     reason = _reason(exc)
     log.warning(
         "camera %s: the light did not answer after %.1f s: %s",
-        slug, time.monotonic() - started, reason,
+        slug,
+        time.monotonic() - started,
+        reason,
     )
     return HTTPException(502, f"camera did not answer: {reason}")
 
@@ -117,9 +117,7 @@ async def read_camera_light(camera_id: UUID, request: Request) -> dict:
 
 
 @camera_light_router.post("/cameras/{camera_id}/light")
-async def write_camera_light(
-    camera_id: UUID, body: LightState, request: Request
-) -> dict:
+async def write_camera_light(camera_id: UUID, body: LightState, request: Request) -> dict:
     """Idempotent by construction — the same request twice changes nothing.
     DIDA sends on a state change, and again whenever its automation restarts."""
     slug, creds = await _creds(request, camera_id)

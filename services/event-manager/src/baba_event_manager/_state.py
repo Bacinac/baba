@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from uuid import UUID
+from uuid import UUID, uuid4
 
-import asyncpg
+from baba_core.dsn import PgConn
 
 log = logging.getLogger(__name__)
 
@@ -143,7 +143,7 @@ class TrackState:
     # track without a separate backfill pass. The finalize path INSERTs
     # the `tracks` row using this same UUID rather than minting a fresh
     # one, keeping zone events and the track row referentially aligned.
-    db_track_id: UUID | None = None
+    db_track_id: UUID = field(default_factory=uuid4)
     # The embedder writes against local ids before the visit has a database row.
     previous_ids: set[int] = field(default_factory=set)
 
@@ -188,7 +188,7 @@ class CameraResolver:
         self._map: dict[str, CameraInfo] = {}
         self._lock = asyncio.Lock()
 
-    async def refresh(self, conn: asyncpg.Connection) -> None:
+    async def refresh(self, conn: PgConn) -> None:
         rows = await conn.fetch("SELECT id, slug, name FROM cameras")
         async with self._lock:
             self._map = {

@@ -131,7 +131,7 @@ def _parse_zones_response(text: str) -> list[ZoneSuggestion]:
             try:
                 x = float(pt[0])
                 y = float(pt[1])
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             # Clip to [0,1] rather than reject: the model is often slightly off.
             polygon.append([max(0.0, min(1.0, x)), max(0.0, min(1.0, y))])
@@ -259,9 +259,7 @@ def _refine_polygons(predictor, snapshot_rgb, vlm_polygons):
     return refined, accepted, rejected
 
 
-async def _fetch_snapshot(
-    go2rtc_url: str, slug: str, auth: tuple[str, str] | None = None
-) -> bytes:
+async def _fetch_snapshot(go2rtc_url: str, slug: str, auth: tuple[str, str] | None = None) -> bytes:
     """Pull a JPEG snapshot from go2rtc for `slug`. go2rtc exposes
     /api/frame.jpeg?src=<name> on its API port."""
     url = f"{go2rtc_url.rstrip('/')}/api/frame.jpeg"
@@ -293,7 +291,7 @@ def _downscale_for_vlm(jpeg: bytes) -> bytes:
     try:
         img = Image.open(io.BytesIO(jpeg))
         img.load()
-    except (OSError, Image.DecompressionBombError):
+    except OSError, Image.DecompressionBombError:
         # If Pillow can't read it (shouldn't happen — go2rtc produces clean
         # JPEGs), let the provider deal with the raw bytes.
         return jpeg
@@ -310,7 +308,11 @@ def _downscale_for_vlm(jpeg: bytes) -> bytes:
     return buf.getvalue()
 
 
-@ai_router.post("/ai/suggest-zones/{camera_id}", response_model=SuggestZonesOut, dependencies=[Depends(PROVIDER)])
+@ai_router.post(
+    "/ai/suggest-zones/{camera_id}",
+    response_model=SuggestZonesOut,
+    dependencies=[Depends(PROVIDER)],
+)
 async def suggest_zones(
     camera_id: UUID,
     request: Request,
@@ -676,7 +678,7 @@ async def classify_polygon(
         kind = "generic"
     return ClassifyPolygonOut(
         name=str(data.get("name") or "")[:64],
-        kind=kind,  # type: ignore[arg-type]
+        kind=kind,
         rationale=str(data.get("rationale") or "")[:300],
         model=result.model or model,
         latency_ms=result.latency_ms,
@@ -777,7 +779,7 @@ def _fraction(v) -> float | None:
         if f != f:  # NaN
             return None
         return max(0.0, min(1.0, f))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -787,12 +789,14 @@ def _nonneg_int(v) -> int | None:
         return None
     try:
         return max(0, int(v))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
 @ai_router.post(
-    "/ai/tune-zone-rules/{camera_id}", response_model=TuneZoneRulesOut, dependencies=[Depends(PROVIDER)]
+    "/ai/tune-zone-rules/{camera_id}",
+    response_model=TuneZoneRulesOut,
+    dependencies=[Depends(PROVIDER)],
 )
 async def tune_zone_rules(
     camera_id: UUID,

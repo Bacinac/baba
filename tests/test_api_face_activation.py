@@ -13,7 +13,8 @@ async def select(pool, *, model=None, threshold=None):
         "UPDATE face_recognition_settings SET revision=revision+1, "
         "model_key=COALESCE($1,model_key), match_threshold=COALESCE($2,match_threshold), "
         "api_revision=NULL, embedder_revision=NULL, api_error=NULL, embedder_error=NULL",
-        model, threshold,
+        model,
+        threshold,
     )
     return await read_face_selection(pool)
 
@@ -28,14 +29,16 @@ async def wait_for_ack(pool, revision, *, failed=False):
                 row["api_error"] if failed else row["api_revision"] == revision
             ):
                 return row
-            await asyncio.sleep(.005)
+            await asyncio.sleep(0.005)
 
 
 def run(pg, monkeypatch, body, factory=None):
     monkeypatch.setenv("BABA_FACE_DETECTOR_MODEL", "/models/yunet.onnx")
-    monkeypatch.setattr(activation, "make_face_stack_for_model", factory or (
-        lambda **kw: (object(), kw["detector_key"], kw["model_key"])
-    ))
+    monkeypatch.setattr(
+        activation,
+        "make_face_stack_for_model",
+        factory or (lambda **kw: (object(), kw["detector_key"], kw["model_key"])),
+    )
 
     async def main():
         pool = await asyncpg.create_pool(pg, min_size=1, max_size=4)
@@ -61,23 +64,26 @@ def test_threshold_revision_reuses_loaded_models_and_waits_for_embedder(pg, monk
     async def body(worker, state, pool):
         original = state.face_stack
         await acknowledge_face_selection(pool, "embedder", await read_face_selection(pool))
-        selected = await select(pool, threshold=.25)
+        selected = await select(pool, threshold=0.25)
         await wait_for_ack(pool, selected.revision)
         assert len(loads) == 1 and state.face_stack is original
-        assert await pool.fetchval("SELECT active_revision FROM face_recognition_settings") < selected.revision
+        assert (
+            await pool.fetchval("SELECT active_revision FROM face_recognition_settings")
+            < selected.revision
+        )
         await acknowledge_face_selection(pool, "embedder", selected)
         row = await pool.fetchrow(
             "SELECT active_revision, active_match_threshold FROM face_recognition_settings"
         )
         assert row["active_revision"] == selected.revision
-        assert row["active_match_threshold"] == pytest.approx(.25)
+        assert row["active_match_threshold"] == pytest.approx(0.25)
 
     run(pg, monkeypatch, body, factory)
 
 
 def test_models_arriving_after_startup_activate_without_a_notification(pg, monkeypatch):
     available = threading.Event()
-    monkeypatch.setattr(activation.ApiFaceActivation, "_RETRY_INTERVAL_S", .02)
+    monkeypatch.setattr(activation.ApiFaceActivation, "_RETRY_INTERVAL_S", 0.02)
 
     def factory(**kw):
         return (object() if available.is_set() else None), kw["detector_key"], kw["model_key"]
@@ -90,7 +96,10 @@ def test_models_arriving_after_startup_activate_without_a_notification(pg, monke
         available.set()
         await wait_for_ack(pool, selected.revision)
         assert state.face_stack is not None and state.face_stack_error is None
-        assert await pool.fetchval("SELECT active_revision FROM face_recognition_settings") == selected.revision
+        assert (
+            await pool.fetchval("SELECT active_revision FROM face_recognition_settings")
+            == selected.revision
+        )
 
     run(pg, monkeypatch, body, factory)
 
@@ -122,7 +131,10 @@ def test_notifications_coalesce_and_superseded_loads_cannot_activate(pg, monkeyp
             assert state.face_loaded_pair == (selected.detector_key, "model-c")
             assert await pool.fetchval("SELECT active_revision FROM face_recognition_settings") == 0
             await acknowledge_face_selection(pool, "embedder", selected)
-            assert await pool.fetchval("SELECT active_model_key FROM face_recognition_settings") == "model-c"
+            assert (
+                await pool.fetchval("SELECT active_model_key FROM face_recognition_settings")
+                == "model-c"
+            )
         finally:
             release.set()
 
@@ -147,7 +159,7 @@ def test_stop_retains_native_load_ownership_and_prevents_late_database_writes(pg
             selected = await select(pool, model="model-b")
             assert await asyncio.to_thread(entered.wait, 2)
             stopping = asyncio.create_task(worker.stop())
-            await asyncio.sleep(.01)
+            await asyncio.sleep(0.01)
             assert worker._stopping and not stopping.done()
             worker.request()
             release.set()
@@ -194,7 +206,7 @@ def test_missing_detector_clears_all_loaded_state_and_recovers(pg, monkeypatch):
     async def body(worker, state, pool):
         original = state.face_stack
         monkeypatch.delenv("BABA_FACE_DETECTOR_MODEL")
-        selected = await select(pool, threshold=.25)
+        selected = await select(pool, threshold=0.25)
         row = await wait_for_ack(pool, selected.revision, failed=True)
         assert row["api_error"] == state.face_stack_error == "Face detector is not configured"
         assert state.face_stack is None and state.face_model_key is None

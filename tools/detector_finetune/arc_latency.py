@@ -26,8 +26,9 @@ def main() -> None:
         if shape.is_dynamic:
             sys.exit(f"{path}: dynamic input {shape}; export it at the size it will run")
         x = np.random.rand(*(d.get_length() for d in shape)).astype(np.float32)
-        model = core.compile_model(net, "GPU", {"INFERENCE_PRECISION_HINT": "f16",
-                                                "PERFORMANCE_HINT": "LATENCY"})
+        model = core.compile_model(
+            net, "GPU", {"INFERENCE_PRECISION_HINT": "f16", "PERFORMANCE_HINT": "LATENCY"}
+        )
         compiled[path] = (model.create_infer_request(), x)
     times: dict[str, list[float]] = {p: [] for p in compiled}
     for _ in range(ROUNDS):
@@ -40,8 +41,10 @@ def main() -> None:
                 times[path].append((time.perf_counter() - t) * 1000)
     for path, v in times.items():
         v.sort()
-        print(f"{path.rsplit('/', 1)[-1]:32s} median {statistics.median(v):6.1f} ms"
-              f"  p90 {v[int(len(v) * 0.9)]:6.1f} ms")
+        print(
+            f"{path.rsplit('/', 1)[-1]:32s} median {statistics.median(v):6.1f} ms"
+            f"  p90 {v[int(len(v) * 0.9)]:6.1f} ms"
+        )
 
 
 if __name__ == "__main__":

@@ -32,17 +32,17 @@
 -- ---------------------------------------------------------------- Layer 1
 
 CREATE TABLE IF NOT EXISTS detector_global_rules (
-    class_name      text         PRIMARY KEY,
-    min_confidence  real         NOT NULL DEFAULT 0.25
-                                 CHECK (min_confidence >= 0 AND min_confidence <= 1),
-    enabled         boolean      NOT NULL DEFAULT true,
-    updated_at      timestamptz  NOT NULL DEFAULT now()
+    class_name text PRIMARY KEY,
+    min_confidence real NOT NULL DEFAULT 0.25
+    CHECK (min_confidence >= 0 AND min_confidence <= 1),
+    enabled boolean NOT NULL DEFAULT true,
+    updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 DROP TRIGGER IF EXISTS detector_global_rules_touch ON detector_global_rules;
 CREATE TRIGGER detector_global_rules_touch
-    BEFORE UPDATE ON detector_global_rules
-    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+BEFORE UPDATE ON detector_global_rules
+FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 -- Seed the eight classes that are immediately useful for residential /
 -- light-commercial CCTV.  Any class NOT in this table is treated as
@@ -51,37 +51,39 @@ CREATE TRIGGER detector_global_rules_touch
 -- ON CONFLICT DO NOTHING so re-running the migration is safe and so
 -- operator-tuned thresholds aren't reset on schema upgrades.
 INSERT INTO detector_global_rules (class_name, min_confidence, enabled) VALUES
-    ('person',     0.25, true),
-    ('bicycle',    0.30, true),
-    ('car',        0.30, true),
+    ('person', 0.25, true),
+    ('bicycle', 0.30, true),
+    ('car', 0.30, true),
     ('motorcycle', 0.30, true),
-    ('bus',        0.30, true),
-    ('truck',      0.30, true),
-    ('dog',        0.40, true),
-    ('cat',        0.40, true)
+    ('bus', 0.30, true),
+    ('truck', 0.30, true),
+    ('dog', 0.40, true),
+    ('cat', 0.40, true)
 ON CONFLICT (class_name) DO NOTHING;
 
 -- ---------------------------------------------------------------- Layer 2
 
 CREATE TABLE IF NOT EXISTS camera_detection_rules (
-    camera_id       uuid         NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
-    class_name      text         NOT NULL,
+    camera_id uuid NOT NULL REFERENCES cameras (id) ON DELETE CASCADE,
+    class_name text NOT NULL,
     -- Both NULL = inherit global wholesale.  Either set to a concrete
     -- value overrides the corresponding global field for this camera.
-    min_confidence  real         CHECK (min_confidence IS NULL
-                                        OR (min_confidence >= 0 AND min_confidence <= 1)),
-    enabled         boolean,
-    updated_at      timestamptz  NOT NULL DEFAULT now(),
+    min_confidence real CHECK (
+        min_confidence IS null
+        OR (min_confidence >= 0 AND min_confidence <= 1)
+    ),
+    enabled boolean,
+    updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (camera_id, class_name)
 );
 
 CREATE INDEX IF NOT EXISTS camera_detection_rules_camera_idx
-    ON camera_detection_rules(camera_id);
+ON camera_detection_rules (camera_id);
 
 DROP TRIGGER IF EXISTS camera_detection_rules_touch ON camera_detection_rules;
 CREATE TRIGGER camera_detection_rules_touch
-    BEFORE UPDATE ON camera_detection_rules
-    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+BEFORE UPDATE ON camera_detection_rules
+FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 -- ---------------------------------------------------------------- NOTIFY
 
@@ -114,13 +116,13 @@ $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS detector_global_rules_notify ON detector_global_rules;
 CREATE TRIGGER detector_global_rules_notify
-    AFTER INSERT OR UPDATE OR DELETE ON detector_global_rules
-    FOR EACH ROW EXECUTE FUNCTION detection_rules_notify();
+AFTER INSERT OR UPDATE OR DELETE ON detector_global_rules
+FOR EACH ROW EXECUTE FUNCTION detection_rules_notify();
 
 DROP TRIGGER IF EXISTS camera_detection_rules_notify ON camera_detection_rules;
 CREATE TRIGGER camera_detection_rules_notify
-    AFTER INSERT OR UPDATE OR DELETE ON camera_detection_rules
-    FOR EACH ROW EXECUTE FUNCTION detection_rules_notify();
+AFTER INSERT OR UPDATE OR DELETE ON camera_detection_rules
+FOR EACH ROW EXECUTE FUNCTION detection_rules_notify();
 
 -- ---------------------------------------------------------------- Layer 3
 
@@ -130,4 +132,4 @@ CREATE TRIGGER camera_detection_rules_notify
 -- a join.  The existing zones_notify trigger already fires on UPDATE
 -- so an edit to `rules` propagates to event-manager for free.
 ALTER TABLE zones
-    ADD COLUMN IF NOT EXISTS rules jsonb NOT NULL DEFAULT '{}'::jsonb;
+ADD COLUMN IF NOT EXISTS rules jsonb NOT NULL DEFAULT '{}'::jsonb;

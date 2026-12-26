@@ -39,7 +39,8 @@ base-cpu = ["baba-backend-onnxruntime[cpu]"]
 base-nvidia = ["baba-backend-onnxruntime[gpu]"]
 base-intel = ["baba-backend-onnxruntime[cpu]", "baba-backend-openvino"]
 test = ["pytest>=8.4", "httpx2>=2.13"]
-lint = ["ruff>=0.14"]
+lint = ["ruff>=0.14", "sqlfluff>=4.6", "yamllint>=1.38"]
+typecheck = ["basedpyright>=1.40"]
 
 [tool.ruff]
 line-length = 100
@@ -52,18 +53,71 @@ target-version = "py314"
 # an f-string carries `# noqa: S608`, placed by someone who checked that
 # nothing interpolated can come from a request, so a new one gets that check
 # too. C901: see [tool.ruff.lint.mccabe].
-select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "BLE", "ASYNC", "S608", "C901"]
+# S: bandit's whole family, of which S608 was the first here. The rest name
+# a defect class each: PERF and FURB a slower or older idiom, PL the pylint
+# errors and warnings, RET a return path that says nothing, DTZ a naive
+# datetime, and the small families a single trap apiece.
+select = [
+    "E",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "SIM",
+    "RUF",
+    "BLE",
+    "ASYNC",
+    "S",
+    "C901",
+    "PERF",
+    "FURB",
+    "PIE",
+    "PLE",
+    "PLW",
+    "C4",
+    "RET",
+    "DTZ",
+    "LOG",
+    "G",
+    "ISC",
+    "EXE",
+    "T10",
+    "YTT",
+    "FLY",
+    "INT",
+    "SLOT",
+    "RSE",
+    "PYI",
+    "ICN",
+    "A",
+    "PGH",
+]
 # RUF001/002/003 flag Croatian diacritics (č ć š ž đ) in strings, docstrings
 # and comments as "ambiguous unicode". Our comments and UI copy are
 # intentionally Croatian, so these are false positives, not issues.
-# E501: line wrapping is HAND-owned here, and deliberately so — `ruff format`
-# is not run over this tree and running it would make several files worse
-# (it explodes the 13-line COCO_CLASSES table into 80 one-name lines, and
-# flattens the aligned constant/palette tables that are readable precisely
-# because they are aligned). What E501 would still flag on top of that is
-# unsplittable string/SQL/URL literals, so it is noise either way.
-# `ruff check` IS the gate and must stay clean.
-ignore = ["E501", "RUF001", "RUF002", "RUF003"]
+# E501: `ruff format` owns line wrapping; what it leaves over the limit is an
+# unsplittable string, SQL or URL literal. A packed table that reads only as
+# laid out (COCO_CLASSES, the 91→80 column map, the BT.709 matrix) sits
+# between `# fmt: off` and `# fmt: on`.
+# S101: `assert` here states an invariant for the reader and the type checker;
+# no image runs Python with -O, which is what would strip it.
+# S603, S607: they fire on every subprocess call. Each command line here is
+# built from our own constants and configuration, and the executables (ffmpeg,
+# nvidia-smi, intel_gpu_top) resolve on the image's own PATH.
+ignore = ["E501", "RUF001", "RUF002", "RUF003", "S101", "S603", "S607"]
+
+[tool.ruff.lint.per-file-ignores]
+# Fixture credentials and paths inside a throwaway test container.
+"tests/**" = ["S105", "S106", "S108"]
+# random picks which frames to sample and label, never a secret.
+"tools/detector_finetune/**" = ["S311"]
+# home-core is its own repository. It is read here under the rules that were
+# on when it was last raised; what the newer families name is fixed there.
+"core/src/home_core/**" = ["S105", "S108", "PERF401", "PLW0108", "DTZ001", "ICN001"]
+
+[tool.ruff.format]
+# home-core is its own repository: its layout is its own gate's to keep.
+exclude = ["core/src/home_core/**"]
 
 [tool.ruff.lint.mccabe]
 # A ceiling, not a target: a function that grows past it is split, and the
@@ -85,3 +139,80 @@ extend-immutable-calls = [
     "fastapi.Query",
     "fastapi.Security",
 ]
+
+[tool.basedpyright]
+include = ["core", "backends", "services", "tools", "demo", "tests"]
+# home-core is its own repository; it is still read wherever our code imports it.
+exclude = ["core/src/home_core", "**/__pycache__"]
+pythonVersion = "3.14"
+# The standard set and, listed below it, each strict rule whose finding is a
+# defect by itself. The strict rules left off:
+#   reportUnknown*, reportMissingParameterType, reportMissingTypeArgument,
+#   reportMissingTypeStubs    they hold only once every parameter is annotated
+#                             and every library read publishes types, and
+#                             asyncpg and onnxruntime publish none.
+#   reportUnusedImport        reads as unused an import made to probe for a
+#                             library, to register routes or to re-export.
+#   reportUnusedFunction      reads as unused a _private function that its
+#                             sibling modules import.
+#   reportPrivateUsage        a test reaches the _private function it tests.
+#   reportIncompleteStub      the TensorRT stubs declare what the backend calls
+#                             and nothing more, on purpose.
+typeCheckingMode = "standard"
+strictListInference = true
+strictDictionaryInference = true
+strictSetInference = true
+reportUnnecessaryComparison = "error"
+reportUnnecessaryIsInstance = "error"
+reportUnnecessaryCast = "error"
+reportUnnecessaryContains = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportDeprecated = "error"
+reportMatchNotExhaustive = "error"
+reportConstantRedefinition = "error"
+reportUntypedFunctionDecorator = "error"
+reportUntypedClassDecorator = "error"
+reportUntypedBaseClass = "error"
+reportUntypedNamedTuple = "error"
+reportTypeCommentUsage = "error"
+stubPath = "backends/tensorrt/typings"
+extraPaths = [
+    "core/src",
+    "backends/onnxruntime/src",
+    "backends/openvino/src",
+    "backends/tensorrt/src",
+    "backends/decoder-software/src",
+    "backends/decoder-ffmpeg-nvdec/src",
+    "backends/decoder-intel/src",
+    "services/api/src",
+    "services/detector/src",
+    "services/doorbell/src",
+    "services/embedder/src",
+    "services/event-manager/src",
+    "services/hwstats/src",
+    "services/ingestor/src",
+    "services/recorder/src",
+    "services/state-evaluator/src",
+    "services/tracker/src",
+    # tests reach the scripts in tools/ by a sys.path entry
+    "tools",
+]
+
+# A test hands a stand-in (a SimpleNamespace, a fake class, None) where the code
+# declares the real type, and swaps a method for a stub: the first two rules
+# would report every test double. An attribute or item read from a None raises
+# and fails the test, which is the check the Optional rules stand for.
+[[tool.basedpyright.executionEnvironments]]
+root = "tests"
+reportArgumentType = false
+reportAttributeAccessIssue = false
+reportFunctionMemberAccess = false
+reportOptionalMemberAccess = false
+reportOptionalSubscript = false
+reportOptionalOperand = false
+reportOptionalCall = false
+reportOptionalIterable = false
+reportOptionalContextManager = false
+
+[[tool.basedpyright.executionEnvironments]]
+root = "."

@@ -245,8 +245,7 @@ class _Chunk:
         self.cut = False
 
     def full(self) -> bool:
-        if self.frames and (self.decoded >= _CHUNK_DECODES
-                            or self.frames >= _CHUNK_FRAMES):
+        if self.frames and (self.decoded >= _CHUNK_DECODES or self.frames >= _CHUNK_FRAMES):
             self.cut = True
         return self.cut
 
@@ -332,7 +331,10 @@ class PlateReader:
             ORDER BY min(e.at) DESC
             LIMIT 2
             """,
-            _SETTLE, _PASS_LOOKBACK, _PASS_READ_BEFORE, _PASS_READ_AFTER,
+            _SETTLE,
+            _PASS_LOOKBACK,
+            _PASS_READ_BEFORE,
+            _PASS_READ_AFTER,
         )
         for row in rows:
             # Marked before the attempt, as the fill sweep is: a scan that
@@ -341,7 +343,8 @@ class PlateReader:
             await self._pool.execute(
                 "INSERT INTO plate_zone_pass_reads (camera_id, minute) "
                 "VALUES ($1, $2) ON CONFLICT DO NOTHING",
-                row["camera_id"], row["minute"],
+                row["camera_id"],
+                row["minute"],
             )
             try:
                 await self._read_pass(row)
@@ -351,9 +354,9 @@ class PlateReader:
     async def _read_pass(self, pass_: Any) -> None:
         """Read the window a car took to cross the zone, plus its approach."""
         zones = await self._pool.fetch(
-            "SELECT name, polygon FROM zones WHERE camera_id = $1 "
-            "AND kind = $2 AND enabled = true",
-            pass_["camera_id"], _ALPR_ZONE_KIND,
+            "SELECT name, polygon FROM zones WHERE camera_id = $1 AND kind = $2 AND enabled = true",
+            pass_["camera_id"],
+            _ALPR_ZONE_KIND,
         )
         boxes = _zone_boxes(zones)
         if not boxes:
@@ -363,7 +366,14 @@ class PlateReader:
         frames = int((hi - lo).total_seconds() * 4)
         targets = even_times(lo, hi, frames)
         readings = await self._scan_window(
-            pass_, lo, hi, targets, [], boxes, frames, sequential=True,
+            pass_,
+            lo,
+            hi,
+            targets,
+            [],
+            boxes,
+            frames,
+            sequential=True,
         )
         # No track here either, so the plate's own travel is the whole test.
         readings, standing = drop_standing(readings)
@@ -371,7 +381,11 @@ class PlateReader:
             log.warning(
                 "%s: discarding %d readings of %r — that plate moved %.0f px "
                 "across the window, so it was standing in the zone, not "
-                "driving through it", pass_["slug"], n, text, moved,
+                "driving through it",
+                pass_["slug"],
+                n,
+                text,
+                moved,
             )
         text_score = self._consensus(readings, pass_["slug"])
         if text_score is None:
@@ -384,11 +398,18 @@ class PlateReader:
             readings, f"pass-{pass_['slug']}-{int(pass_['first_at'].timestamp())}"
         )
         await self._record_read(
-            pass_["camera_id"], None, text, score, crop_rel, readings, gid,
+            pass_["camera_id"],
+            None,
+            text,
+            score,
+            crop_rel,
+            readings,
+            gid,
         )
         log.warning(
             "%s: read %r off the recording of a pass through the plate zone",
-            pass_["slug"], text,
+            pass_["slug"],
+            text,
         )
 
     async def _sweep_fills(self) -> None:
@@ -446,8 +467,13 @@ class PlateReader:
             ORDER BY o.occupied_since DESC
             LIMIT 2
             """,
-            _SETTLE, _FILL_LOOKBACK, _FILL_READ_BEFORE, _FILL_READ_AFTER,
-            _FLAP_WINDOW, list(VEHICLE_CLASS_IDS), PLACE_CLAIM_WINDOW,
+            _SETTLE,
+            _FILL_LOOKBACK,
+            _FILL_READ_BEFORE,
+            _FILL_READ_AFTER,
+            _FLAP_WINDOW,
+            list(VEHICLE_CLASS_IDS),
+            PLACE_CLAIM_WINDOW,
         )
         for row in rows:
             # Marked before the attempt, not after: a read that finds nothing
@@ -495,7 +521,8 @@ class PlateReader:
             ORDER BY o.occupied_since
             LIMIT 2
             """,
-            _RESIDENT_SETTLE, _RESIDENT_RETRY,
+            _RESIDENT_SETTLE,
+            _RESIDENT_RETRY,
         )
         for row in rows:
             # Marked before the attempt, as the approach search is: a scan that
@@ -537,8 +564,7 @@ class PlateReader:
             episode["place"],
         )
         if not cams:
-            log.info("place %s has no camera watching it — nothing to read",
-                     episode["place"])
+            log.info("place %s has no camera watching it — nothing to read", episode["place"])
             return
         # Ends where the fill sweep starts, not at now: the segment covering
         # this minute is still being written and has no row to find it by.
@@ -552,18 +578,31 @@ class PlateReader:
             box = _grown(mine, cam["stream_width"], cam["stream_height"])
             targets = even_times(lo, hi, _RESIDENT_FRAMES)
             readings = await self._scan_window(
-                cam, lo, hi, targets, [], [box], _RESIDENT_FRAMES,
+                cam,
+                lo,
+                hi,
+                targets,
+                [],
+                [box],
+                _RESIDENT_FRAMES,
                 sequential=True,
             )
             readings, elsewhere = bind_to_place(
-                readings, episode["place"],
-                {p: _pixels(r, cam["stream_width"], cam["stream_height"])
-                 for p, r in regions.items()},
+                readings,
+                episode["place"],
+                {
+                    p: _pixels(r, cam["stream_width"], cam["stream_height"])
+                    for p, r in regions.items()
+                },
             )
             for text, nearest, widths in elsewhere:
                 log.info(
                     "%s: %r sits %.1f widths from %s, not from %s — not this car",
-                    cam["slug"], text, widths, nearest, episode["place"],
+                    cam["slug"],
+                    text,
+                    widths,
+                    nearest,
+                    episode["place"],
                 )
             text_score = self._consensus(readings, cam["slug"])
             if text_score is None:
@@ -574,12 +613,19 @@ class PlateReader:
                 continue
             crop_rel = self._save_crop(readings, f"resident-{episode['id']}")
             named = await self._name_resident(
-                episode, cam["camera_id"], text, score, crop_rel, readings, gid,
+                episode,
+                cam["camera_id"],
+                text,
+                score,
+                crop_rel,
+                readings,
+                gid,
             )
             if named:
                 log.warning(
                     "place %s: named %r off the car standing in it",
-                    episode["place"], text,
+                    episode["place"],
+                    text,
                 )
                 return
 
@@ -621,7 +667,12 @@ class PlateReader:
                         VALUES ($1, NULL, $2, $3, $4, $5, $6, $7)
                         RETURNING id
                         """,
-                        camera_id, read_at, text, score, len(readings), gid,
+                        camera_id,
+                        read_at,
+                        text,
+                        score,
+                        len(readings),
+                        gid,
                         crop_rel,
                     )
                     # One car is in one bay. Reading it here settles every
@@ -629,7 +680,9 @@ class PlateReader:
                     # is how a name put down by the time join gets corrected
                     # by a car that can be seen standing somewhere else.
                     demoted = await demote_rival_places(
-                        conn, gid, keeping=episode["id"],
+                        conn,
+                        gid,
+                        keeping=episode["id"],
                     )
                     done = await conn.execute(
                         """
@@ -637,7 +690,9 @@ class PlateReader:
                         SET global_id = $2, plate_read_id = $3, evidence = 'plate'
                         WHERE id = $1 AND released_at IS NULL AND global_id IS NULL
                         """,
-                        episode["id"], gid, read_id,
+                        episode["id"],
+                        gid,
+                        read_id,
                     )
                     if not done.endswith(" 1"):
                         # Take the read row down with the naming. Left behind
@@ -646,13 +701,14 @@ class PlateReader:
                         # the registry's join to hand to whoever parks next.
                         raise _NotOurs
             except _NotOurs:
-                log.info("place %s was named while its car was being read",
-                         episode["place"])
+                log.info("place %s was named while its car was being read", episode["place"])
                 return False
         for d in demoted:
             log.warning(
-                "place %s gives up %s — that car is standing in %s and was "
-                "read there", d["place"], text, episode["place"],
+                "place %s gives up %s — that car is standing in %s and was read there",
+                d["place"],
+                text,
+                episode["place"],
             )
         return True
 
@@ -668,11 +724,11 @@ class PlateReader:
               AND EXISTS (SELECT 1 FROM zones z
                           WHERE z.camera_id = c.id AND z.kind = $2 AND z.enabled)
             """,
-            episode["place"], _ALPR_ZONE_KIND,
+            episode["place"],
+            _ALPR_ZONE_KIND,
         )
         if not cams:
-            log.info("place %s has no camera with a plate zone — nothing to read",
-                     episode["place"])
+            log.info("place %s has no camera with a plate zone — nothing to read", episode["place"])
             return
         lo = episode["occupied_since"] - _FILL_READ_BEFORE
         # A long manoeuvre can put the actual approach before the usual
@@ -686,14 +742,22 @@ class PlateReader:
             zones = await self._pool.fetch(
                 "SELECT name, polygon FROM zones WHERE camera_id = $1 "
                 "AND kind = $2 AND enabled = true",
-                cam["camera_id"], _ALPR_ZONE_KIND,
+                cam["camera_id"],
+                _ALPR_ZONE_KIND,
             )
             boxes = _zone_boxes(zones)
             if not boxes:
                 continue
             targets = even_times(lo, hi, frames)
             readings = await self._scan_window(
-                cam, lo, hi, targets, [], boxes, frames, sequential=True,
+                cam,
+                lo,
+                hi,
+                targets,
+                [],
+                boxes,
+                frames,
+                sequential=True,
             )
             # No car box to judge against here, so the plate's own travel is
             # the whole test — and it has to be, because a zone is a fixed
@@ -703,7 +767,11 @@ class PlateReader:
                 log.warning(
                     "%s: discarding %d readings of %r — that plate moved %.0f px "
                     "across the window, so it was standing in the zone, not "
-                    "driving through it", cam["slug"], n, text, moved,
+                    "driving through it",
+                    cam["slug"],
+                    n,
+                    text,
+                    moved,
                 )
             text_score = self._consensus(readings, cam["slug"])
             if text_score is None:
@@ -714,11 +782,18 @@ class PlateReader:
                 continue
             crop_rel = self._save_crop(readings, f"fill-{episode['id']}")
             await self._record_read(
-                cam["camera_id"], None, text, score, crop_rel, readings, gid,
+                cam["camera_id"],
+                None,
+                text,
+                score,
+                crop_rel,
+                readings,
+                gid,
             )
             log.warning(
                 "place %s: read %r off the recording of its own arrival",
-                episode["place"], text,
+                episode["place"],
+                text,
             )
             return  # one camera's answer is the answer
 
@@ -765,8 +840,7 @@ class PlateReader:
             except Exception:
                 log.exception("plate read failed for track %s", r["id"])
                 await self._pool.execute(
-                    "UPDATE tracks SET plate_text = NULL WHERE id = $1 "
-                    "AND plate_text = ''",
+                    "UPDATE tracks SET plate_text = NULL WHERE id = $1 AND plate_text = ''",
                     r["id"],
                 )
 
@@ -864,13 +938,10 @@ class PlateReader:
             spans.append((open_at, min(member["ended_at"], open_at + _MAX_SPAN)))
         return spans
 
-    async def _read_member(
-        self, member: Any, budget: int, may_conclude: bool = True
-    ) -> None:
+    async def _read_member(self, member: Any, budget: int, may_conclude: bool = True) -> None:
         """Read one camera's view of the arrival and let it speak for itself."""
         zones = await self._pool.fetch(
-            "SELECT name, polygon FROM zones WHERE camera_id = $1 AND kind = $2 "
-            "AND enabled = true",
+            "SELECT name, polygon FROM zones WHERE camera_id = $1 AND kind = $2 AND enabled = true",
             member["camera_id"],
             _ALPR_ZONE_KIND,
         )
@@ -946,8 +1017,13 @@ class PlateReader:
         else:
             targets = focus_times(samples, budget)
         readings = await self._scan_window(
-            member, member["started_at"], member["ended_at"], targets,
-            samples, boxes, budget,
+            member,
+            member["started_at"],
+            member["ended_at"],
+            targets,
+            samples,
+            boxes,
+            budget,
         )
 
         readings, discarded = drop_fixtures(readings)
@@ -955,7 +1031,11 @@ class PlateReader:
             log.warning(
                 "%s: discarding %d readings of %r — the car travelled %.0f px "
                 "while that plate moved %.0f, so it is not on this car",
-                member["slug"], n, text, travelled, moved,
+                member["slug"],
+                n,
+                text,
+                travelled,
+                moved,
             )
         text_score = self._consensus(readings, member["slug"])
         if text_score is None:
@@ -975,7 +1055,13 @@ class PlateReader:
             return
         crop_rel = self._save_crop(readings, str(member["id"]))
         await self._record_read(
-            member["camera_id"], member["id"], text, score, crop_rel, readings, gid,
+            member["camera_id"],
+            member["id"],
+            text,
+            score,
+            crop_rel,
+            readings,
+            gid,
         )
         await self._mark_done(member["id"], text, score, crop_rel)
 
@@ -1000,7 +1086,9 @@ class PlateReader:
               AND {covers_until_sql("r.started_at", "r.ended_at")} > $2
             ORDER BY r.started_at
             """,  # noqa: S608
-            cam["camera_id"], lo, hi,
+            cam["camera_id"],
+            lo,
+            hi,
         )
         readings: list[PlateSighting] = []
         for seg in segments:
@@ -1023,9 +1111,7 @@ class PlateReader:
                 readings.extend(found)
         return readings
 
-    def _consensus(
-        self, readings: list[PlateSighting], slug: str
-    ) -> tuple[str, float, int] | None:
+    def _consensus(self, readings: list[PlateSighting], slug: str) -> tuple[str, float, int] | None:
         vote = PlateVote()
         for r in readings:
             vote.add(r.text)
@@ -1035,10 +1121,13 @@ class PlateReader:
         score = float(np.mean([r.confidence for r in readings]))
         seen = vote.seen(text)
         log.info(
-            "%s: plate consensus %r over %d readings (agreement %s, ocr %.2f, "
-            "read as such %d)",
-            slug, text, len(vote),
-            " ".join(f"{a:.0%}" for a in agreement), score, seen,
+            "%s: plate consensus %r over %d readings (agreement %s, ocr %.2f, read as such %d)",
+            slug,
+            text,
+            len(vote),
+            " ".join(f"{a:.0%}" for a in agreement),
+            score,
+            seen,
         )
         return text, score, seen
 
@@ -1048,7 +1137,10 @@ class PlateReader:
             return False
         log.warning(
             "%s: %r matched no enrolled plate and %d frames read it as such — "
-            "the vote assembled it, so it names nothing", slug, text, seen,
+            "the vote assembled it, so it names nothing",
+            slug,
+            text,
+            seen,
         )
         return True
 
@@ -1094,8 +1186,14 @@ class PlateReader:
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             ON CONFLICT (track_id) WHERE track_id IS NOT NULL DO NOTHING
             """,
-            camera_id, track_id, read_at, text, score,
-            len(readings), gid, crop_rel,
+            camera_id,
+            track_id,
+            read_at,
+            text,
+            score,
+            len(readings),
+            gid,
+            crop_rel,
         )
         # A reconcile hiccup must not fail the read path: the read row is
         # already durable, the 30-second sweep will join it, and failing here
@@ -1154,8 +1252,9 @@ class PlateReader:
             used = 0
             chunk = _Chunk(fps)
             last = seg_started_at
-            for at, frame in self._frames(cap, seg_started_at, targets, fps,
-                                          budget, sequential, chunk):
+            for at, frame in self._frames(
+                cap, seg_started_at, targets, fps, budget, sequential, chunk
+            ):
                 used += 1
                 last = at
                 # Where the car is right now, in the segment's own pixels —
@@ -1281,14 +1380,12 @@ class PlateReader:
             "UPDATE tracks SET plate_text = $2, plate_score = $3, plate_crop_path = $4 "
             "WHERE id = $1",
             track_id,
-            text if text else "",
+            text or "",
             score,
             crop,
         )
 
-    async def _match_identity(
-        self, track_id: UUID | None, reading: str
-    ) -> UUID | None:
+    async def _match_identity(self, track_id: UUID | None, reading: str) -> UUID | None:
         """Which enrolled plate this reading is, if any.
 
         Stamps the track when there is one, so the visit renders under its
@@ -1313,8 +1410,7 @@ class PlateReader:
             return None
         if track_id is not None:
             await self._pool.execute(
-                "UPDATE tracks SET global_id = $2, identity_source = 'plate' "
-                "WHERE id = $1",
+                "UPDATE tracks SET global_id = $2, identity_source = 'plate' WHERE id = $1",
                 track_id,
                 UUID(hit.key),
             )
@@ -1403,7 +1499,6 @@ def polygon_bounds(polygons: list[Any]) -> tuple[float, float, float, float] | N
     if not xs or not ys:
         return None
     return (max(0.0, min(xs)), max(0.0, min(ys)), min(1.0, max(xs)), min(1.0, max(ys)))
-
 
 
 def _native_scale(width: float, height: float, cap: int | None) -> float:

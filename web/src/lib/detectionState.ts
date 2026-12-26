@@ -19,9 +19,7 @@
 import { t } from "#lib/i18n/index.js";
 import type { Zone } from "#lib/api/index.js";
 
-export type DeadEnd =
-  | { kind: "phantom"; births: number; spanH: number }
-  | { kind: "ignored" };
+export type DeadEnd = { kind: "phantom"; births: number; spanH: number } | { kind: "ignored" };
 
 // Deliberately not a class hue: a dead-end box must not read as "a dimmer
 // truck". Dashed and dimmed, so it stays findable without competing with live
@@ -36,20 +34,19 @@ export function pointInPolygonNorm(x: number, y: number, poly: [number, number][
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const [xi, yi] = poly[i];
     const [xj, yj] = poly[j];
-    const intersect =
-      (yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-9) + xi;
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-9) + xi;
     if (intersect) inside = !inside;
   }
   return inside;
 }
 
-type Det = {
+interface Det {
   x1: number;
   y1: number;
   x2: number;
   y2: number;
   phantom?: { births: number; span_h: number };
-};
+}
 
 /** Why this detection stops here, or null if it reaches the tracker. */
 export function deadEnd(
@@ -64,8 +61,7 @@ export function deadEnd(
   const footX = (det.x1 + det.x2) / 2 / (frameWidth || 1);
   const footY = det.y2 / (frameHeight || 1);
   const ignored = zones.some(
-    (z) =>
-      z.kind === "ignore" && z.enabled !== false && pointInPolygonNorm(footX, footY, z.polygon),
+    (z) => z.kind === "ignore" && z.enabled && pointInPolygonNorm(footX, footY, z.polygon),
   );
   return ignored ? { kind: "ignored" } : null;
 }

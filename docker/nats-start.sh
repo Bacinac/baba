@@ -30,11 +30,14 @@ for var in "NATS_USER=${NATS_USER:-}" "NATS_PASSWORD=${NATS_PASSWORD:-}" \
         exit 1
     fi
 done
-bcrypt() { printf '%s' "$1" | htpasswd -niBC 11 _ | cut -d: -f2-; }
-NATS_PASSWORD_BCRYPT="\"$(bcrypt "$NATS_PASSWORD")\""
-BABA_PEER_NATS_PASSWORD_BCRYPT="\"$(bcrypt "$BABA_PEER_NATS_PASSWORD")\""
+# Prints the hash already quoted, the form the header explains.
+bcrypt() {
+    hash=$(printf '%s' "$1" | htpasswd -niBC 11 _ | cut -d: -f2-) && printf '"%s"' "$hash"
+}
+NATS_PASSWORD_BCRYPT=$(bcrypt "$NATS_PASSWORD")
+BABA_PEER_NATS_PASSWORD_BCRYPT=$(bcrypt "$BABA_PEER_NATS_PASSWORD")
 export NATS_PASSWORD_BCRYPT BABA_PEER_NATS_PASSWORD_BCRYPT
 unset NATS_PASSWORD BABA_PEER_NATS_PASSWORD
 echo 'include "nats-auth.conf"' >> "$conf"
 
-exec nats-server -c "$conf"
+exec nats-server -c "$conf" "$@"

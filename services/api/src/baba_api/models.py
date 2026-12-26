@@ -81,14 +81,14 @@ class CameraIn(BaseModel):
     slug: str = Field(..., min_length=1, max_length=64, pattern=_SLUG_PATTERN)
     name: str = Field(..., min_length=1, max_length=128)
     stream_url: str = Field(..., min_length=1)
-    substream_url: str | None = Field(None, min_length=1)
+    substream_url: str | None = Field(default=None, min_length=1)
     analysis_stream: AnalysisStream = "main"
     enabled: bool = True
-    target_fps: int = Field(5, ge=1, le=30)
+    target_fps: int = Field(default=5, ge=1, le=30)
     # Adaptive detection rate: frame rate while the scene is quiet (only
     # parked/no objects). The ingestor snaps back to target_fps on the first
     # fresh detection. None = adaptive off, constant target_fps.
-    idle_fps: int | None = Field(None, ge=1, le=30)
+    idle_fps: int | None = Field(default=None, ge=1, le=30)
     # Tracking tuning (Settings → Cameras → Praćenje) — all four are LAYERED
     # since migration 053: None inherits the global `tracking_defaults` row
     # (Settings → Detection); a value is a per-camera override. stillness =
@@ -96,19 +96,19 @@ class CameraIn(BaseModel):
     # park = stillness time before the parked promotion; lost = how long a
     # track coasts without a matching detection; reid = how long a dead
     # track stays appearance-resurrectable with the SAME id.
-    stillness_ratio: float | None = Field(None, ge=0.01, le=1.0)
-    park_seconds: int | None = Field(None, ge=5, le=3600)
-    lost_seconds: int | None = Field(None, ge=1, le=300)
-    reid_lost_seconds: int | None = Field(None, ge=0, le=900)
+    stillness_ratio: float | None = Field(default=None, ge=0.01, le=1.0)
+    park_seconds: int | None = Field(default=None, ge=5, le=3600)
+    lost_seconds: int | None = Field(default=None, ge=1, le=300)
+    reid_lost_seconds: int | None = Field(default=None, ge=0, le=900)
     # Two-threshold MAINTAIN floor (per-camera, NOT layered — no global
     # fallback). None on create → DB default 0.30.
-    maintain_conf: float | None = Field(None, ge=0.0, le=1.0)
-    downscale_max_edge: int = Field(1280, description=_MAX_EDGE_DESC)
+    maintain_conf: float | None = Field(default=None, ge=0.0, le=1.0)
+    downscale_max_edge: int = Field(default=1280, description=_MAX_EDGE_DESC)
     recording_enabled: bool = True
     # None = let the server auto-assign the next unused palette colour so every
     # camera is visually distinct in the storage bar / legends. An explicit
     # value is honoured as-is.
-    color: str | None = Field(None, pattern=_COLOR_PATTERN)
+    color: str | None = Field(default=None, pattern=_COLOR_PATTERN)
 
     _v_max_edge = field_validator("downscale_max_edge")(_check_max_edge)
 
@@ -128,27 +128,27 @@ class CameraPatch(BaseModel):
     paths, NATS subjects, and shm rings, so a dedicated endpoint
     handles that with a coordinated filesystem rename."""
 
-    name: str | None = Field(None, min_length=1, max_length=128)
-    stream_url: str | None = Field(None, min_length=1)
-    substream_url: str | None = Field(None, min_length=1)
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    stream_url: str | None = Field(default=None, min_length=1)
+    substream_url: str | None = Field(default=None, min_length=1)
     analysis_stream: AnalysisStream | None = None
     enabled: bool | None = None
-    target_fps: int | None = Field(None, ge=1, le=30)
+    target_fps: int | None = Field(default=None, ge=1, le=30)
     # Explicit null clears idle_fps (adaptive off); cross-field consistency
     # against the effective target_fps is enforced in the PATCH route where
     # the current row is known.
-    idle_fps: int | None = Field(None, ge=1, le=30)
+    idle_fps: int | None = Field(default=None, ge=1, le=30)
     # Explicit null on any of the four tracking fields clears the per-camera
     # override → the camera inherits the global tracking_defaults again.
-    stillness_ratio: float | None = Field(None, ge=0.01, le=1.0)
-    park_seconds: int | None = Field(None, ge=5, le=3600)
-    lost_seconds: int | None = Field(None, ge=1, le=300)
-    reid_lost_seconds: int | None = Field(None, ge=0, le=900)
+    stillness_ratio: float | None = Field(default=None, ge=0.01, le=1.0)
+    park_seconds: int | None = Field(default=None, ge=5, le=3600)
+    lost_seconds: int | None = Field(default=None, ge=1, le=300)
+    reid_lost_seconds: int | None = Field(default=None, ge=0, le=900)
     # None = leave unchanged (per-camera, always set — never clears to a global).
-    maintain_conf: float | None = Field(None, ge=0.0, le=1.0)
-    downscale_max_edge: int | None = Field(None, description=_MAX_EDGE_DESC)
+    maintain_conf: float | None = Field(default=None, ge=0.0, le=1.0)
+    downscale_max_edge: int | None = Field(default=None, description=_MAX_EDGE_DESC)
     recording_enabled: bool | None = None
-    color: str | None = Field(None, pattern=_COLOR_PATTERN)
+    color: str | None = Field(default=None, pattern=_COLOR_PATTERN)
 
     _v_max_edge = field_validator("downscale_max_edge")(_check_max_edge)
 
@@ -248,10 +248,10 @@ class ZoneClassRulePayload(BaseModel):
     hand-editing Postgres and the only way to lose it is touching the zone in
     the UI."""
 
-    min_confidence: float | None = Field(None, ge=0.0, le=1.0)
-    min_area_pct: float | None = Field(None, ge=0.0, le=1.0)
-    min_dwell_ms: int | None = Field(None, ge=0)
-    cooldown_s: int | None = Field(None, ge=0)
+    min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    min_area_pct: float | None = Field(default=None, ge=0.0, le=1.0)
+    min_dwell_ms: int | None = Field(default=None, ge=0)
+    cooldown_s: int | None = Field(default=None, ge=0)
     motion_gate: Literal["moving_only"] | None = None
 
 
@@ -266,18 +266,18 @@ class ZoneRules(BaseModel):
 
 class ZoneIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
-    kind: ZoneKind = Field("generic", min_length=1, max_length=32)
+    kind: ZoneKind = Field(default="generic", min_length=1, max_length=32)
     polygon: list[list[float]] = Field(..., min_length=3, max_length=64)
-    color: str = Field("#f59e0b", pattern=r"^#[0-9a-fA-F]{6}$")
+    color: str = Field(default="#f59e0b", pattern=r"^#[0-9a-fA-F]{6}$")
     enabled: bool = True
     rules: ZoneRules = Field(default_factory=ZoneRules)
 
 
 class ZonePatch(BaseModel):
-    name: str | None = Field(None, min_length=1, max_length=64)
-    kind: ZoneKind | None = Field(None, min_length=1, max_length=32)
-    polygon: list[list[float]] | None = Field(None, min_length=3, max_length=64)
-    color: str | None = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    kind: ZoneKind | None = Field(default=None, min_length=1, max_length=32)
+    polygon: list[list[float]] | None = Field(default=None, min_length=3, max_length=64)
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     enabled: bool | None = None
     rules: ZoneRules | None = None
 
@@ -383,7 +383,7 @@ class TuneZoneRulesOut(BaseModel):
 class SegmentAtPointIn(BaseModel):
     positive: list[list[float]] = Field(..., min_length=1, max_length=64)  # normalized [0,1]
     negative: list[list[float]] = Field(default_factory=list, max_length=64)
-    prev_polygon: list[list[float]] | None = Field(None, max_length=2048)
+    prev_polygon: list[list[float]] | None = Field(default=None, max_length=2048)
 
     @field_validator("positive", "negative", "prev_polygon")
     @classmethod
@@ -432,28 +432,28 @@ class SceneRegionIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
     # The physical thing observed, when more than one camera can see it. Two
     # regions sharing a place are views of one spot.
-    place: str | None = Field(None, max_length=64)
+    place: str | None = Field(default=None, max_length=64)
     polygon: list[list[float]] = Field(..., min_length=3, max_length=64)
     # Ordered state labels, e.g. ["open", "closed"]. Evaluation needs >= 2
     # labelled states with prototypes before it classifies; an empty list is
     # allowed at create time so the operator can add states in the editor.
     states: list[str] = Field(default_factory=list, max_length=16)
-    sample_interval_s: int = Field(8, ge=1, le=3600)
-    hysteresis_n: int = Field(3, ge=1, le=20)
-    unknown_margin: float = Field(0.40, ge=0.0, le=2.0)
-    color: str = Field("#22d3ee", pattern=_COLOR_PATTERN)
+    sample_interval_s: int = Field(default=8, ge=1, le=3600)
+    hysteresis_n: int = Field(default=3, ge=1, le=20)
+    unknown_margin: float = Field(default=0.40, ge=0.0, le=2.0)
+    color: str = Field(default="#22d3ee", pattern=_COLOR_PATTERN)
     enabled: bool = True
 
 
 class SceneRegionPatch(BaseModel):
-    name: str | None = Field(None, min_length=1, max_length=64)
-    place: str | None = Field(None, max_length=64)
-    polygon: list[list[float]] | None = Field(None, min_length=3, max_length=64)
-    states: list[str] | None = Field(None, max_length=16)
-    sample_interval_s: int | None = Field(None, ge=1, le=3600)
-    hysteresis_n: int | None = Field(None, ge=1, le=20)
-    unknown_margin: float | None = Field(None, ge=0.0, le=2.0)
-    color: str | None = Field(None, pattern=_COLOR_PATTERN)
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    place: str | None = Field(default=None, max_length=64)
+    polygon: list[list[float]] | None = Field(default=None, min_length=3, max_length=64)
+    states: list[str] | None = Field(default=None, max_length=16)
+    sample_interval_s: int | None = Field(default=None, ge=1, le=3600)
+    hysteresis_n: int | None = Field(default=None, ge=1, le=20)
+    unknown_margin: float | None = Field(default=None, ge=0.0, le=2.0)
+    color: str | None = Field(default=None, pattern=_COLOR_PATTERN)
     enabled: bool | None = None
 
 
@@ -526,10 +526,10 @@ class SceneEvalOut(BaseModel):
 class IncidentChange(BaseModel):
     target: str = Field(..., pattern=r"^(camera_rule|camera)$")
     # camera_rule → which class the threshold applies to.
-    class_name: str | None = Field(None, min_length=1, max_length=64)
+    class_name: str | None = Field(default=None, min_length=1, max_length=64)
     field: str = Field(..., min_length=1, max_length=32)
     value: float
-    reason: str = Field("", max_length=500)
+    reason: str = Field(default="", max_length=500)
 
 
 class IncidentOut(BaseModel):

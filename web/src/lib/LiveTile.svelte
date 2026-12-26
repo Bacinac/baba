@@ -124,15 +124,11 @@
     </div>
   {/if}
   {#if neverLoaded}
-    <div
-      class="absolute inset-0 grid place-items-center text-s text-baba-text-faint"
-    >
+    <div class="absolute inset-0 grid place-items-center text-s text-baba-text-faint">
       {t("live_tile_connecting")}
     </div>
   {:else if noFrames}
-    <div
-      class="absolute inset-0 grid place-items-center px-2 text-center text-s text-rose-200"
-    >
+    <div class="absolute inset-0 grid place-items-center px-2 text-center text-s text-rose-200">
       {t("live_tile_no_frames")}
     </div>
   {:else if stale}

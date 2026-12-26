@@ -31,6 +31,7 @@ if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
         echo "apt-sources: no CA bundle at /etc/ssl/certs/ca-certificates.crt — copy one in first" >&2
         exit 1
     fi
+    # shellcheck source=/dev/null  # the image's own file, absent where this is linted
     . /etc/os-release
     pick=""
     for m in $MIRRORS; do
@@ -52,9 +53,8 @@ if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
 fi
 
 # deb.debian.org is a CDN and has stayed fast throughout; it only wants the scheme.
-for f in /etc/apt/sources.list.d/debian.sources; do
-    [ -f "$f" ] || continue
-    sed -i 's#^\(URIs: *\)http://#\1https://#' "$f"
-done
+if [ -f /etc/apt/sources.list.d/debian.sources ]; then
+    sed -i 's#^\(URIs: *\)http://#\1https://#' /etc/apt/sources.list.d/debian.sources
+fi
 
 printf 'APT::Update::Error-Mode "any";\n' > /etc/apt/apt.conf.d/99-fail-loud

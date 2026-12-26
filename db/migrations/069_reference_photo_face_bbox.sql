@@ -10,8 +10,8 @@
 -- resize of the JPEG and needs no image dimensions to render.
 -- NULL = no face, or enrolled before this column existed.
 ALTER TABLE identity_reference_photos
-    ADD COLUMN IF NOT EXISTS face_bbox real[];
+ADD COLUMN IF NOT EXISTS face_bbox real[];
 
 COMMENT ON COLUMN identity_reference_photos.face_bbox IS
-    'Detected face box as [x1,y1,x2,y2] normalised to 0..1 of the stored '
-    'photo. NULL = no face, or enrolled before the column existed.';
+'Detected face box as [x1,y1,x2,y2] normalised to 0..1 of the stored '
+'photo. NULL = no face, or enrolled before the column existed.';

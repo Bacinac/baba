@@ -195,7 +195,7 @@ def frontality_residual(kps: np.ndarray) -> float | None:
     if src.shape != (5, 2):
         return None
     M, _inliers = cv2.estimateAffinePartial2D(src, _ARCFACE_TEMPLATE, method=cv2.LMEDS)
-    if M is None:
+    if M is None:  # pyright: ignore[reportUnnecessaryComparison] — OpenCV returns None here, which its stubs leave out
         return None
     fitted = (M[:, :2] @ src.T).T + M[:, 2]
     iod = float(np.linalg.norm(_ARCFACE_TEMPLATE[1] - _ARCFACE_TEMPLATE[0]))
@@ -301,7 +301,7 @@ class YuNetDetector:
         prev_level = cv2.utils.logging.getLogLevel()
         cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
         try:
-            self._detector = cv2.FaceDetectorYN_create(
+            self._detector = cv2.FaceDetectorYN.create(
                 str(model_path),
                 "",  # config (unused for ONNX)
                 (224, 224),  # placeholder size; setInputSize() per call
@@ -324,7 +324,7 @@ class YuNetDetector:
         # the underlying priors depend on it. Cheap call; no allocations.
         self._detector.setInputSize((w, h))
         _retval, faces = self._detector.detect(bgr)
-        if faces is None or len(faces) == 0:
+        if faces is None or len(faces) == 0:  # pyright: ignore[reportUnnecessaryComparison] — OpenCV returns None here, which its stubs leave out
             return None
         # `faces` shape: (N, 15) — [x, y, w, h, 5*landmark_xy, score].
         # Pick the largest face above MIN_FACE_SIDE_PX.
@@ -602,19 +602,18 @@ def align_face(image_rgb: np.ndarray, landmarks: np.ndarray) -> np.ndarray:
         _ARCFACE_TEMPLATE,
         method=cv2.LMEDS,
     )
-    if M is None:
+    if M is None:  # pyright: ignore[reportUnnecessaryComparison] — OpenCV returns None here, which its stubs leave out
         # Estimation failed (degenerate landmarks); fall back to a
         # plain centre-crop resize so the embedder still gets *something*.
         return cv2.resize(
             image_rgb, (FACE_INPUT_SIZE, FACE_INPUT_SIZE), interpolation=cv2.INTER_AREA
         )
-    warped = cv2.warpAffine(
+    return cv2.warpAffine(
         image_rgb,
         M,
         (FACE_INPUT_SIZE, FACE_INPUT_SIZE),
         borderValue=(0, 0, 0),
     )
-    return warped
 
 
 class ArcFaceStyleEmbedder:
@@ -732,7 +731,7 @@ def _make_detector(
     # an explicit yunet_path — use it for backwards compatibility with
     # BABA_FACE_DETECTOR_MODEL env var.
     if spec.kind == "yunet":
-        path = yunet_path if yunet_path else resolve_detector_path(spec, models_dir)
+        path = yunet_path or resolve_detector_path(spec, models_dir)
     else:
         path = resolve_detector_path(spec, models_dir)
 
@@ -754,7 +753,7 @@ def _make_detector(
             DEFAULT_FACE_DETECTOR,
         )
         spec = FACE_DETECTORS[DEFAULT_FACE_DETECTOR]
-        path = yunet_path if yunet_path else resolve_detector_path(spec, models_dir)
+        path = yunet_path or resolve_detector_path(spec, models_dir)
         if not path.exists():
             return None, spec.key
 

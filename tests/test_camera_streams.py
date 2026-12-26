@@ -37,7 +37,9 @@ async def _camera(conn, slug: str, *, sub: str | None = None, analysis: str = "m
         INSERT INTO cameras (name, slug, stream_url, substream_url, analysis_stream)
         VALUES ($1, $1, 'rtsp://cam/main', $2, $3) RETURNING id::text
         """,
-        slug, sub, analysis,
+        slug,
+        sub,
+        analysis,
     )
 
 
@@ -48,7 +50,11 @@ def test_the_ingestor_reads_the_stream_the_camera_is_analysed_on(pg):
             await _camera(conn, "door", sub="rtsp://cam/sub")
             await _camera(conn, "patio")
             specs = {s.slug: s.stream_url for s in await _load_cameras(conn, BASE)}
-        assert specs == {"west": f"{BASE}/west_sub", "door": f"{BASE}/door", "patio": f"{BASE}/patio"}
+        assert specs == {
+            "west": f"{BASE}/west_sub",
+            "door": f"{BASE}/door",
+            "patio": f"{BASE}/patio",
+        }
 
     _run(pg, body)
 
@@ -60,7 +66,9 @@ def test_no_substream_nothing_to_analyse_on_it(pg):
                 await _camera(conn, "west", analysis="sub")
             cam = await _camera(conn, "door", sub="rtsp://cam/sub", analysis="sub")
             with pytest.raises(asyncpg.CheckViolationError):
-                await conn.execute("UPDATE cameras SET substream_url = NULL WHERE id = $1::uuid", cam)
+                await conn.execute(
+                    "UPDATE cameras SET substream_url = NULL WHERE id = $1::uuid", cam
+                )
 
     _run(pg, body)
 
@@ -70,18 +78,27 @@ def test_the_recorder_writes_down_a_smaller_stream_instead_of_refusing_it(pg):
         async with pool.acquire() as conn:
             cam = await _camera(conn, "west")
             await conn.execute(
-                "UPDATE cameras SET stream_width = 4096, stream_height = 1152 WHERE id = $1::uuid", cam
+                "UPDATE cameras SET stream_width = 4096, stream_height = 1152 WHERE id = $1::uuid",
+                cam,
             )
         recorder = CameraRecorder(
             CameraSpec(id=cam, slug="west", stream_url=f"{BASE}/west"),
-            RecorderConfig(dsn="", media_path=Path("/nonexistent"), segment_seconds=60,
-                           rtsp_timeout_us=1, poll_seconds=1, retention_check_seconds=1,
-                           go2rtc_rtsp_base=BASE),
+            RecorderConfig(
+                dsn="",
+                media_path=Path("/nonexistent"),
+                segment_seconds=60,
+                rtsp_timeout_us=1,
+                poll_seconds=1,
+                retention_check_seconds=1,
+                go2rtc_rtsp_base=BASE,
+            ),
             pool=pool,
         )
         recorder._probed_size = (1536, 432)
         await recorder._note_size()
-        row = await pool.fetchrow("SELECT stream_width, stream_height FROM cameras WHERE id = $1::uuid", cam)
+        row = await pool.fetchrow(
+            "SELECT stream_width, stream_height FROM cameras WHERE id = $1::uuid", cam
+        )
         assert (row["stream_width"], row["stream_height"]) == (1536, 432)
 
     _run(pg, body)

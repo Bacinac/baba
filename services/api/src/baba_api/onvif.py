@@ -21,6 +21,7 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Self
 
 import httpx
 
@@ -45,7 +46,8 @@ def _ws_security_header(username: str, password: str) -> str:
     nonce_b64 = base64.b64encode(nonce_raw).decode()
     created = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     digest = base64.b64encode(
-        hashlib.sha1(nonce_raw + created.encode() + password.encode()).digest()
+        # WS-Security's UsernameToken digest is SHA-1 by definition.
+        hashlib.sha1(nonce_raw + created.encode() + password.encode()).digest()  # noqa: S324
     ).decode()
     return (
         "<s:Header>"
@@ -82,7 +84,6 @@ def _find(xml: str, name: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
-
 class OnvifClient:
     """Async ONVIF client. Probes the common service endpoints and remembers
     the first that answers. Use as: `async with OnvifClient(ip, user, pass) as c: ...`"""
@@ -108,7 +109,7 @@ class OnvifClient:
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(timeout_s))
         self._device_url: str | None = None  # discovered
 
-    async def __aenter__(self) -> OnvifClient:
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, *_exc) -> None:

@@ -16,7 +16,7 @@ CREATE INDEX IF NOT EXISTS events_at_idx ON events (at DESC);
 -- `WHERE captured_at > now()-6min` every 300 s (288×/day) and the hourly age
 -- purge runs `WHERE captured_at < now()-30d` — both seq-scanned the 31 GB table.
 CREATE INDEX IF NOT EXISTS track_embedding_samples_captured_at_idx
-    ON track_embedding_samples (captured_at);
+ON track_embedding_samples (captured_at);
 
 -- tracks: /sightings without a camera filter sorts by started_at; the re-ID
 -- window queries (finalize face-kNN, body-cluster, resweep) all filter on
@@ -28,7 +28,7 @@ CREATE INDEX IF NOT EXISTS tracks_ended_at_idx ON tracks (ended_at DESC);
 -- index, so every DELETE FROM events (hourly sweep, tombstones, static
 -- suppression, identity delete) triggered a per-row referential seq-scan here.
 CREATE INDEX IF NOT EXISTS notification_deliveries_event_id_idx
-    ON notification_deliveries (event_id) WHERE event_id IS NOT NULL;
+ON notification_deliveries (event_id) WHERE event_id IS NOT NULL;
 
 -- admin_audit CHECK constraints were pinned to the original four resource_types
 -- and three ops and never widened. Every newer audit write (scene_region,

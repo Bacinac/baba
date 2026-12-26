@@ -26,6 +26,7 @@ from uuid import UUID
 
 import asyncpg
 from baba_core.detection_gate import GateRules
+from baba_core.dsn import PgConn
 from baba_core.pg_listen import ResilientListener
 from baba_core.rule_resolve import ClassRule, resolve
 from baba_core.task_owner import TaskOwner
@@ -124,9 +125,7 @@ class DetectionRules:
         it out on its own and showed a fabricated 0.25 for classes this drops.
         """
         cam_id = self._uuid_by_slug.get(camera_slug)
-        override = (
-            self._per_camera.get(cam_id, {}).get(class_name) if cam_id is not None else None
-        )
+        override = self._per_camera.get(cam_id, {}).get(class_name) if cam_id is not None else None
         gl = self._global.get(class_name)
         eff = resolve(
             ClassRule(gl.enabled, gl.min_confidence, gl.min_box_pct, gl.max_box_pct)
@@ -196,8 +195,8 @@ class DetectionRules:
             await self._refresh_cameras(conn)
             await self._refresh_rules(conn)
 
-    async def _refresh_cameras(self, conn: asyncpg.Connection | None = None) -> None:
-        async def _do(c: asyncpg.Connection) -> None:
+    async def _refresh_cameras(self, conn: PgConn | None = None) -> None:
+        async def _do(c: PgConn) -> None:
             try:
                 rows = await c.fetch("SELECT id, slug, maintain_conf FROM cameras")
             except asyncpg.UndefinedColumnError:
@@ -218,7 +217,7 @@ class DetectionRules:
             async with self._pool.acquire() as c:
                 await _do(c)
 
-    async def _refresh_rules(self, conn: asyncpg.Connection) -> None:
+    async def _refresh_rules(self, conn: PgConn) -> None:
         # Tolerate cold-start ordering: detector may come up before the
         # API has applied migration 034.  Treat missing tables as
         # "no rules yet" and rely on NOTIFY to wake us once API
@@ -256,12 +255,8 @@ class DetectionRules:
                 min_confidence=(
                     float(r["min_confidence"]) if r["min_confidence"] is not None else None
                 ),
-                min_box_pct=(
-                    float(r["min_box_pct"]) if r["min_box_pct"] is not None else None
-                ),
-                max_box_pct=(
-                    float(r["max_box_pct"]) if r["max_box_pct"] is not None else None
-                ),
+                min_box_pct=(float(r["min_box_pct"]) if r["min_box_pct"] is not None else None),
+                max_box_pct=(float(r["max_box_pct"]) if r["max_box_pct"] is not None else None),
             )
         self._per_camera = per_cam
         # Per-camera class remap (optional table — tolerate a cold start

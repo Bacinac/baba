@@ -1,4 +1,6 @@
+# shellcheck shell=bash
 # The images BABA publishes; sourced by deploy/publish.sh and deploy/release.sh.
+# shellcheck disable=SC2034  # every name here is read by the script that sources this file
 IMAGE_BASE="${BABA_IMAGE_BASE:-ghcr.io/bacinac/baba}"
 ALL_VARIANTS=(intel nvidia cpu)
 

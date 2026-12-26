@@ -25,6 +25,7 @@ import signal
 import subprocess
 import sys
 import time
+from typing import Protocol
 
 import msgspec
 from baba_core import StatsCollector, drain_quietly, setup_logging
@@ -60,7 +61,7 @@ def _host_mem_total_bytes() -> float:
             for line in f:
                 if line.startswith("MemTotal:"):
                     return float(line.split()[1]) * 1024.0
-    except (OSError, ValueError, IndexError):
+    except OSError, ValueError, IndexError:
         pass
     return 0.0
 
@@ -78,7 +79,7 @@ def _proc_meminfo_used_total_bytes() -> tuple[float, float]:
                     total = float(line.split()[1]) * 1024.0
                 elif line.startswith("MemAvailable:"):
                     avail = float(line.split()[1]) * 1024.0
-    except (OSError, ValueError, IndexError):
+    except OSError, ValueError, IndexError:
         pass
     used = max(0.0, total - avail) if total else 0.0
     return used, total
@@ -94,11 +95,11 @@ def _cgroup_cores() -> float:
             quota, period = f.read().split()
         if quota != "max":
             return max(1.0, int(quota) / int(period))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         pass
     try:
         return float(len(os.sched_getaffinity(0)))
-    except (AttributeError, OSError):
+    except AttributeError, OSError:
         return float(os.cpu_count() or 1)
 
 
@@ -108,12 +109,18 @@ def _cgroup_cpu_usec() -> int | None:
             for line in f:
                 if line.startswith("usage_usec"):
                     return int(line.split()[1])
-    except (OSError, ValueError, IndexError):
+    except OSError, ValueError, IndexError:
         pass
     return None
 
 
-def collect_cpu_ram(stats: StatsCollector, prev: dict[str, float]) -> None:
+class _Gauges(Protocol):
+    """What a collector writes to: the stats collector, or the tap in front of it."""
+
+    def set_gauge(self, name: str, value: float) -> None: ...
+
+
+def collect_cpu_ram(stats: _Gauges, prev: dict[str, float]) -> None:
     import time
 
     # --- RAM ---
@@ -144,11 +151,10 @@ def collect_cpu_ram(stats: StatsCollector, prev: dict[str, float]) -> None:
             # cgroup-v2 root: no per-cgroup memory files → report host-wide.
             used, host_total = _proc_meminfo_used_total_bytes()
             total = float(env_limit) * 1048576.0 if env_limit else host_total
-        if used is not None:
-            stats.set_gauge("ram_used_mb", used / 1048576.0)
-            if total and total > 0:
-                stats.set_gauge("ram_total_mb", total / 1048576.0)
-                stats.set_gauge("ram_pct", 100.0 * used / total)
+        stats.set_gauge("ram_used_mb", used / 1048576.0)
+        if total and total > 0:
+            stats.set_gauge("ram_total_mb", total / 1048576.0)
+            stats.set_gauge("ram_pct", 100.0 * used / total)
     except (OSError, ValueError) as e:
         log.debug("memory read failed: %s", e)
 
@@ -223,11 +229,11 @@ def _nv_num(fields: list[str], i: int) -> float | None:
     drop that single gauge, never the whole read."""
     try:
         return float(fields[i])
-    except (IndexError, ValueError):
+    except IndexError, ValueError:
         return None
 
 
-def collect_gpu_nvidia(stats: StatsCollector) -> bool:
+def collect_gpu_nvidia(stats: _Gauges) -> bool:
     try:
         out = subprocess.run(
             [
@@ -238,6 +244,7 @@ def collect_gpu_nvidia(stats: StatsCollector) -> bool:
             capture_output=True,
             text=True,
             timeout=4,
+            check=False,
         )
         if out.returncode != 0 or not out.stdout.strip():
             return False
@@ -333,7 +340,7 @@ def _parse_intel_gpu_top(raw: str) -> dict | None:
     return samples[-1] if samples else None
 
 
-def collect_gpu_intel(stats: StatsCollector) -> bool:
+def collect_gpu_intel(stats: _Gauges) -> bool:
     try:
         # intel_gpu_top runs forever, so bound it with coreutils `timeout`
         # (SIGTERM after 2s) and capture what it printed. subprocess.run's own
@@ -344,6 +351,7 @@ def collect_gpu_intel(stats: StatsCollector) -> bool:
             capture_output=True,
             text=True,
             timeout=6,
+            check=False,
         )
         sample = _parse_intel_gpu_top(out.stdout)
         if not sample:

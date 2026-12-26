@@ -6,13 +6,14 @@ import time
 
 import asyncpg
 import msgspec
-import nats
 from baba_core import DECODERS, RING_PIXEL_FORMAT, StatsCollector, VideoDecoder
+from baba_core.dsn import PgConn
 from baba_core.nats_conn import connect as nats_connect
 from baba_core.nats_conn import drain_quietly
 from baba_core.pg_listen import ResilientListener
 from baba_core.task_owner import TaskOwner
 from baba_core.wire import SUBJECT_TELEMETRY_TEMPLATE, ActivityMessage
+from nats.aio.client import Client as NATS
 
 from baba_ingestor.config import CameraSpec, SupervisorConfig
 from baba_ingestor.worker import CameraWorker
@@ -20,7 +21,7 @@ from baba_ingestor.worker import CameraWorker
 log = logging.getLogger(__name__)
 
 
-async def _load_cameras(conn: asyncpg.Connection, go2rtc_rtsp_base: str) -> list[CameraSpec]:
+async def _load_cameras(conn: PgConn, go2rtc_rtsp_base: str) -> list[CameraSpec]:
     rows = await conn.fetch(
         """
         SELECT id::text AS id, slug, target_fps, idle_fps, downscale_max_edge, analysis_stream
@@ -64,7 +65,7 @@ class IngestorSupervisor:
         # One shared NATS subscription for the tracker's per-camera activity
         # verdicts (baba.activity.*) — routed to the matching worker, which
         # uses them to switch between target_fps and idle_fps.
-        self._activity_nc: nats.NATS | None = None
+        self._activity_nc: NATS | None = None
         self._activity_decoder = msgspec.msgpack.Decoder(ActivityMessage)
 
     async def start(self) -> None:
@@ -179,7 +180,7 @@ class IngestorSupervisor:
 
     async def _reconcile(self) -> None:
         async with self._reconcile_lock:
-            assert self._pool is not None
+            assert self._pool is not None and self._decoder_cls is not None
             async with self._pool.acquire() as conn:
                 desired = await _load_cameras(conn, self._config.go2rtc_rtsp_base)
             desired_by_slug = {c.slug: c for c in desired}

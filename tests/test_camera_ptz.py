@@ -22,12 +22,30 @@ CAM = UUID(int=18)
 CREDS = creds_for("rtsp://admin:secret@192.168.10.18:554/Preview_01_main")
 
 # abilityChn[0] as the devices answered it on 11.12., cut to what is read.
-SOUTH = {"ptzCtrl": {"ver": 2}, "ptzDirection": {"ver": 1}, "ptzPreset": {"ver": 1},
-         "ptzType": {"ver": 5}, "supportZoom": {"ver": 1}, "aiTrack": {"ver": 1}}
-BACKYARD = {"ptzCtrl": {"ver": 1}, "ptzDirection": {"ver": 1}, "ptzPreset": {"ver": 1},
-            "ptzType": {"ver": 3}, "supportZoom": {"ver": 0}, "aiTrack": {"ver": 1}}
-SHED = {"ptzCtrl": {"ver": 0}, "ptzDirection": {"ver": 0}, "ptzPreset": {"ver": 0},
-        "ptzType": {"ver": 0}, "supportZoom": {"ver": 0}, "aiTrack": {"ver": 0}}
+SOUTH = {
+    "ptzCtrl": {"ver": 2},
+    "ptzDirection": {"ver": 1},
+    "ptzPreset": {"ver": 1},
+    "ptzType": {"ver": 5},
+    "supportZoom": {"ver": 1},
+    "aiTrack": {"ver": 1},
+}
+BACKYARD = {
+    "ptzCtrl": {"ver": 1},
+    "ptzDirection": {"ver": 1},
+    "ptzPreset": {"ver": 1},
+    "ptzType": {"ver": 3},
+    "supportZoom": {"ver": 0},
+    "aiTrack": {"ver": 1},
+}
+SHED = {
+    "ptzCtrl": {"ver": 0},
+    "ptzDirection": {"ver": 0},
+    "ptzPreset": {"ver": 0},
+    "ptzType": {"ver": 0},
+    "supportZoom": {"ver": 0},
+    "aiTrack": {"ver": 0},
+}
 
 
 class Pool:
@@ -38,8 +56,12 @@ class Pool:
         self.log = []
 
     async def fetchrow(self, _sql, *_args):
-        return {"slug": "south", "stream_url": "rtsp://admin:secret@192.168.10.18:554/x",
-                "ptz_home_preset": self.home, "ptz_away_since": self.away}
+        return {
+            "slug": "south",
+            "stream_url": "rtsp://admin:secret@192.168.10.18:554/x",
+            "ptz_home_preset": self.home,
+            "ptz_away_since": self.away,
+        }
 
     async def fetch(self, _sql, *_args):
         return [{"id": CAM, "ptz_away_since": self.away}] if self.home is not None else []
@@ -70,9 +92,9 @@ class Device:
 
     ability_ = PtzAbility(pan_tilt=True, zoom=True, presets=True, tracking=True)
     slots: ClassVar[dict] = {0: "Parking", 1: "Door"}
-    refuse = None           # the next order raises this
+    refuse = None  # the next order raises this
     guard_refused = False
-    checking = 0            # self-check polls left
+    checking = 0  # self-check polls left
     log: ClassVar[list] = []
 
     def __init__(self, _creds):

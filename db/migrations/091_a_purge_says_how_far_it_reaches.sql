@@ -16,14 +16,14 @@ ALTER TABLE recording_settings ADD COLUMN IF NOT EXISTS purge_scope text;
 
 ALTER TABLE recording_settings DROP CONSTRAINT IF EXISTS recording_settings_purge_scope_check;
 ALTER TABLE recording_settings ADD CONSTRAINT recording_settings_purge_scope_check
-    CHECK (purge_scope IS NULL OR purge_scope IN ('recordings', 'record'));
+CHECK (purge_scope IS NULL OR purge_scope IN ('recordings', 'record'));
 
 -- A purge requested before this migration is a video purge, which is all the
 -- endpoint could ask for.
 UPDATE recording_settings SET purge_scope = 'recordings'
- WHERE purge_requested_at IS NOT NULL AND purge_scope IS NULL;
+WHERE purge_requested_at IS NOT NULL AND purge_scope IS NULL;
 
 COMMENT ON COLUMN recording_settings.purge_scope IS
-    'How far the pending purge reaches: ''recordings'' for the video and its '
-    'index, ''record'' for everything BABA has observed. NULL when none is '
-    'pending, set and cleared with purge_requested_at.';
+'How far the pending purge reaches: ''recordings'' for the video and its '
+'index, ''record'' for everything BABA has observed. NULL when none is '
+'pending, set and cleared with purge_requested_at.';

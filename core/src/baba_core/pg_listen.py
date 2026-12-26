@@ -25,8 +25,12 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 from home_core.tasks import spawn
+
+if TYPE_CHECKING:
+    import asyncpg
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +61,7 @@ class ResilientListener:
         self._reconnect_min_s = reconnect_min_s
         self._reconnect_max_s = reconnect_max_s
         self._name = name
-        self._conn = None  # asyncpg.Connection | None
+        self._conn: asyncpg.Connection | None = None
         self._task: asyncio.Task | None = None
         self._stopping = False
         self._dead = asyncio.Event()  # set when the conn is known-dead → wake supervisor
@@ -107,10 +111,11 @@ class ResilientListener:
     async def _connect(self) -> None:
         import asyncpg  # lazy: keep core importable without asyncpg installed
 
-        self._conn = await asyncpg.connect(self._dsn)
-        self._conn.add_termination_listener(self._on_termination)
+        conn = await asyncpg.connect(self._dsn)
+        self._conn = conn
+        conn.add_termination_listener(self._on_termination)
         for ch in self._channels:
-            await self._conn.add_listener(ch, self._dispatch)
+            await conn.add_listener(ch, self._dispatch)
         self._dead.clear()
         log.info("[%s] LISTEN connected (%s)", self._name, ",".join(self._channels))
 
@@ -136,7 +141,11 @@ class ResilientListener:
             except Exception as e:
                 await self._close_conn()
                 log.warning(
-                    "[%s] reconnect failed: %s; retry in %.1fs", self._name, e, backoff, exc_info=True
+                    "[%s] reconnect failed: %s; retry in %.1fs",
+                    self._name,
+                    e,
+                    backoff,
+                    exc_info=True,
                 )
                 await asyncio.sleep(backoff)
                 backoff = min(self._reconnect_max_s, backoff * 2)
@@ -152,6 +161,8 @@ class ResilientListener:
                     await asyncio.wait_for(self._dead.wait(), timeout=self._heartbeat_s)
                 except TimeoutError:
                     try:
+                        if self._conn is None:
+                            raise ConnectionError("no connection")
                         await self._conn.fetchval("SELECT 1")
                         continue
                     except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError) as e:

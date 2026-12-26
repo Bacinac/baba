@@ -31,7 +31,6 @@ log = logging.getLogger(__name__)
 recordings_router = APIRouter()
 
 
-
 @recordings_router.get("/recordings/coverage")
 async def recording_coverage(
     request: Request,
@@ -176,8 +175,15 @@ async def _communicate(proc, *, stdin: bytes | None = None) -> tuple[bytes, byte
 
 async def _ffprobe_csv(path: Path, *entries: str) -> str | None:
     proc = await asyncio.create_subprocess_exec(
-        "ffprobe", "-v", "error", "-select_streams", "v",
-        *entries, "-of", "csv=p=0", str(path),
+        "ffprobe",
+        "-v",
+        "error",
+        "-select_streams",
+        "v",
+        *entries,
+        "-of",
+        "csv=p=0",
+        str(path),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
@@ -203,16 +209,14 @@ async def _salvage_broken_segment(row, src: Path, cache_dir: Path) -> Path | Non
     span = (ended - started).total_seconds()
     if span <= 0:
         return None
-    probed = await _ffprobe_csv(
-        src, "-show_entries", "stream=codec_name:format=duration"
-    )
+    probed = await _ffprobe_csv(src, "-show_entries", "stream=codec_name:format=duration")
     if not probed:
         return None
     lines = probed.splitlines()
     codec = lines[0].strip().rstrip(",")
     try:
         declared = float(lines[-1])
-    except (ValueError, IndexError):
+    except ValueError, IndexError:
         declared = 0.0
     if declared >= span * _BROKEN_TIMELINE_RATIO:
         return None  # honest timeline — not our case
@@ -222,9 +226,7 @@ async def _salvage_broken_segment(row, src: Path, cache_dir: Path) -> Path | Non
     out = cache_dir / f"salvaged_{src.parent.name}_{src.name}"
     if out.is_file():
         return out
-    counted = await _ffprobe_csv(
-        src, "-count_packets", "-show_entries", "stream=nb_read_packets"
-    )
+    counted = await _ffprobe_csv(src, "-count_packets", "-show_entries", "stream=nb_read_packets")
     try:
         n_frames = int((counted or "").strip().rstrip(","))
     except ValueError:
@@ -236,8 +238,19 @@ async def _salvage_broken_segment(row, src: Path, cache_dir: Path) -> Path | Non
     tmp = out.with_suffix(".tmp.mp4")
     try:
         p1 = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", str(src), "-c", "copy", "-an", "-f", raw_fmt, str(raw),
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            str(src),
+            "-c",
+            "copy",
+            "-an",
+            "-f",
+            raw_fmt,
+            str(raw),
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )
@@ -246,9 +259,24 @@ async def _salvage_broken_segment(row, src: Path, cache_dir: Path) -> Path | Non
         if p1.returncode != 0:
             return None
         p2 = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-fflags", "+genpts", "-r", f"{fps:.4f}", "-f", raw_fmt,
-            "-i", str(raw), "-c", "copy", "-movflags", "+faststart", str(tmp),
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-fflags",
+            "+genpts",
+            "-r",
+            f"{fps:.4f}",
+            "-f",
+            raw_fmt,
+            "-i",
+            str(raw),
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(tmp),
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )
@@ -267,8 +295,15 @@ async def _has_video(path: Path) -> bool:
     """Whether the file contains at least one video stream with real duration.
     The guard the clip chain's success test rests on — see its comment."""
     proc = await asyncio.create_subprocess_exec(
-        "ffprobe", "-v", "error", "-select_streams", "v",
-        "-show_entries", "stream=codec_type:format=duration", "-of", "csv=p=0",
+        "ffprobe",
+        "-v",
+        "error",
+        "-select_streams",
+        "v",
+        "-show_entries",
+        "stream=codec_type:format=duration",
+        "-of",
+        "csv=p=0",
         str(path),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
@@ -279,7 +314,7 @@ async def _has_video(path: Path) -> bool:
         return False
     try:
         dur = float(out.decode().strip().splitlines()[-1])
-    except (ValueError, IndexError):
+    except ValueError, IndexError:
         return False
     return dur > 0.0
 
@@ -321,7 +356,6 @@ def _serve_with_range(full: Path, range_header: str | None) -> StreamingResponse
             "Content-Length": str(end - start + 1),
         },
     )
-
 
 
 # --- on-demand activity clips ---------------------------------------------
@@ -636,8 +670,7 @@ class _ClipCut:
             # incident rather than quietly costing every clip a CPU
             # transcode.
             log.error(
-                "clip extract FAILED cam=%s start=%.1f dur=%.1f nseg=%d "
-                "variant=%s reencode=%s: %s",
+                "clip extract FAILED cam=%s start=%.1f dur=%.1f nseg=%d variant=%s reencode=%s: %s",
                 camera_id,
                 self.global_in,
                 self.dur,

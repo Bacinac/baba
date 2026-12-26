@@ -31,14 +31,21 @@ function offenders(pattern, home) {
 }
 
 test("nothing formats a number or a date by hand", () => {
-  const raw = /\.toFixed\(|\.toLocale(?:Date|Time)?String\(|Intl\.(?:DateTimeFormat|NumberFormat)\(/;
-  assert.deepEqual(offenders(raw, new Set(["lib/kit/i18n.svelte.ts", "lib/datetime.svelte.ts"])), []);
+  const raw =
+    /\.toFixed\(|\.toLocale(?:Date|Time)?String\(|Intl\.(?:DateTimeFormat|NumberFormat)\(/;
+  assert.deepEqual(
+    offenders(raw, new Set(["lib/kit/i18n.svelte.ts", "lib/datetime.svelte.ts"])),
+    [],
+  );
 });
 
 test("every api call goes through the api client", () => {
   // mse.ts holds a live media stream open for as long as the tile shows it;
   // a request deadline would cut it.
-  assert.deepEqual(offenders(/\bfetch\(/, new Set(["lib/api/index.ts", "lib/kit/http.ts", "lib/mse.ts"])), []);
+  assert.deepEqual(
+    offenders(/\bfetch\(/, new Set(["lib/api/index.ts", "lib/kit/http.ts", "lib/mse.ts"])),
+    [],
+  );
 });
 
 test("every live stream goes through the live feed", () => {
@@ -53,7 +60,7 @@ test("every live stream goes through the live feed", () => {
 function openingTags(text, name) {
   const out = [];
   const start = new RegExp(`<${name}\\b`, "g");
-  for (let m; (m = start.exec(text)); ) {
+  for (let m; (m = start.exec(text));) {
     let i = m.index + name.length + 1;
     let quote = null;
     let depth = 0;
@@ -79,7 +86,9 @@ function handDrawn(names, looksLike) {
       const text = readFileSync(join(SRC, f), "utf8");
       return names.flatMap((name) =>
         openingTags(text, name)
-          .filter(({ attrs }) => looksLike(attrs, (/\bclass="([^"]*)"/.exec(attrs)?.[1] ?? "").split(/\s+/)))
+          .filter(({ attrs }) =>
+            looksLike(attrs, (/\bclass="([^"]*)"/.exec(attrs)?.[1] ?? "").split(/\s+/)),
+          )
           .map(({ at }) => `${f}:${text.slice(0, at).split("\n").length}`),
       );
     });
@@ -88,18 +97,26 @@ function handDrawn(names, looksLike) {
 const has = (words, re) => words.some((w) => re.test(w));
 
 test("a button is the kit's Button", () => {
-  const dressed = (_, w) => has(w, /^rounded/) && has(w, /^px-/) && has(w, /^py-/) && has(w, /^(border|bg-)/);
+  const dressed = (_, w) =>
+    has(w, /^rounded/) && has(w, /^px-/) && has(w, /^py-/) && has(w, /^(border|bg-)/);
   assert.deepEqual(handDrawn(["button"], dressed), []);
 });
 
 test("a panel is the kit's Card", () => {
   const panel = (_, w) =>
-    has(w, /^rounded/) && w.includes("border") && w.includes("border-baba-border") && w.includes("bg-baba-panel") && has(w, /^p-[3-9]$/);
+    has(w, /^rounded/) &&
+    w.includes("border") &&
+    w.includes("border-baba-border") &&
+    w.includes("bg-baba-panel") &&
+    has(w, /^p-[3-9]$/);
   assert.deepEqual(handDrawn(["div", "section"], panel), []);
 });
 
 test("a window is the kit's Dialog", () => {
-  assert.deepEqual(handDrawn(["div", "section"], (attrs) => /\brole="dialog"/.test(attrs)), []);
+  assert.deepEqual(
+    handDrawn(["div", "section"], (attrs) => /\brole="dialog"/.test(attrs)),
+    [],
+  );
 });
 
 test("a tag is the kit's Tag", () => {

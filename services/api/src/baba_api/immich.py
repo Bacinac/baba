@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Self
 
 import httpx
 
@@ -151,7 +151,7 @@ class ImmichClient:
             follow_redirects=True,
         )
 
-    async def __aenter__(self) -> ImmichClient:
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, *_exc: object) -> None:
@@ -286,7 +286,7 @@ class ImmichClient:
                         image_height=int(f["imageHeight"]),
                     )
                 )
-            except (KeyError, TypeError, ValueError):
+            except KeyError, TypeError, ValueError:
                 # A face row missing its geometry is unusable but shouldn't sink
                 # the whole import — skip it and keep going.
                 log.warning("immich: unusable face row on asset %s", asset_id)

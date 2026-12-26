@@ -14,39 +14,39 @@
 -- in plaintext columns so the listing UI doesn't need decrypt access.
 
 CREATE TABLE IF NOT EXISTS notification_channels (
-    id                uuid         PRIMARY KEY DEFAULT gen_random_uuid(),
-    name              text         NOT NULL,
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name text NOT NULL,
     -- 'webhook', 'slack', 'telegram', 'smtp'. New kinds add a CHECK
     -- entry + a backend adapter; the column type stays text so adding
     -- one is a single-migration affair.
-    kind              text         NOT NULL CHECK (kind IN (
+    kind text NOT NULL CHECK (kind IN (
         'webhook', 'slack', 'telegram', 'smtp'
     )),
-    enabled           boolean      NOT NULL DEFAULT true,
+    enabled boolean NOT NULL DEFAULT true,
     -- Encrypted config bag. Decrypted by the api at send time; never
     -- returned to the UI in raw form. Shape per kind:
     --   webhook:  {url, headers?, method?}
     --   slack:    {url}                          (incoming-webhook url)
     --   telegram: {bot_token, chat_id}
     --   smtp:     {host, port, username, password, from, to, use_tls}
-    config_encrypted  bytea        NOT NULL,
+    config_encrypted bytea NOT NULL,
     -- Presentation-only preview (e.g. "smtp ops@example.com" or "slack
     -- #alerts"). Operator-supplied at create time; never derived from
     -- decrypted config so a leak of this column is harmless.
-    target_preview    text,
-    last_used_at      timestamptz,
-    last_error        text,
-    created_at        timestamptz  NOT NULL DEFAULT now(),
-    updated_at        timestamptz  NOT NULL DEFAULT now()
+    target_preview text,
+    last_used_at timestamptz,
+    last_error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS notification_channels_kind_idx
-    ON notification_channels (kind);
+ON notification_channels (kind);
 
 CREATE INDEX IF NOT EXISTS notification_channels_enabled_idx
-    ON notification_channels (enabled) WHERE enabled;
+ON notification_channels (enabled) WHERE enabled;
 
 DROP TRIGGER IF EXISTS notification_channels_touch ON notification_channels;
 CREATE TRIGGER notification_channels_touch
-    BEFORE UPDATE ON notification_channels
-    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+BEFORE UPDATE ON notification_channels
+FOR EACH ROW EXECUTE FUNCTION touch_updated_at();

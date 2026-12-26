@@ -65,8 +65,9 @@ class FFmpegNvdecNV12Decoder(FFmpegSubprocessDecoder):
                 capture_output=True,
                 text=True,
                 timeout=5,
+                check=False,
             )
-        except (OSError, subprocess.SubprocessError):
+        except OSError, subprocess.SubprocessError:
             return False
         return result.returncode == 0 and "h264_cuvid" in result.stdout
 

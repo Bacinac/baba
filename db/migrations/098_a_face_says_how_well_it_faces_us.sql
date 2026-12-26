@@ -14,6 +14,6 @@
 ALTER TABLE track_embedding_samples ADD COLUMN face_frontality real;
 
 COMMENT ON COLUMN track_embedding_samples.face_frontality IS
-    'Landmark residual against the ArcFace template, in inter-ocular units. '
-    'Lower is more face-on; above baba_core.face.FRONTALITY_MAX the crop is '
-    'almost certainly not a face. Ranks candidates, never rejects them.';
+'Landmark residual against the ArcFace template, in inter-ocular units. '
+'Lower is more face-on; above baba_core.face.FRONTALITY_MAX the crop is '
+'almost certainly not a face. Ranks candidates, never rejects them.';

@@ -39,6 +39,7 @@ stands open for twenty). The date is spelled out because the month used to be a
 literal in this file, which quietly aimed every harvest at August from the
 moment September started.
 """
+
 import argparse
 import asyncio
 import json
@@ -48,6 +49,7 @@ from zoneinfo import ZoneInfo
 
 import asyncpg
 import nats
+import nats.errors
 import numpy as np
 from baba_core.pgvector import parse_vector
 from baba_core.wire import SUBJECT_STATE_CAPTURE
@@ -78,8 +80,12 @@ def labelled(pairs: list[str]) -> list[tuple[str, datetime]]:
 
 
 async def capture(nc, rid, label: str, at: datetime, keep: bool) -> dict:
-    req = {"region_id": str(rid), "state_label": label,
-           "at": at.astimezone(UTC).isoformat(), "keep": keep}
+    req = {
+        "region_id": str(rid),
+        "state_label": label,
+        "at": at.astimezone(UTC).isoformat(),
+        "keep": keep,
+    }
     try:
         resp = await nc.request(SUBJECT_STATE_CAPTURE, json.dumps(req).encode(), timeout=90)
         return json.loads(resp.data)
@@ -103,7 +109,9 @@ async def teach(nc, slug, region_name, rid, teach_at) -> None:
 async def holdout(nc, pool, region, teach_at, hold_at) -> None:
     rows = await pool.fetch(
         "SELECT state_label, embedding::text AS e FROM scene_region_prototypes"
-        " WHERE region_id = $1 AND embedding IS NOT NULL", region["id"])
+        " WHERE region_id = $1 AND embedding IS NOT NULL",
+        region["id"],
+    )
     before = [(r["state_label"], parse_vector(r["e"])) for r in rows]
     taught = []
     for label, at in teach_at:
@@ -115,8 +123,7 @@ async def holdout(nc, pool, region, teach_at, hold_at) -> None:
     after = before + taught
     states = list(region["states"])
     margin = float(region["unknown_margin"])
-    print(f"{len(before)} references now, {len(taught)} candidates; "
-          f"unknown_margin={margin:.2f}")
+    print(f"{len(before)} references now, {len(taught)} candidates; unknown_margin={margin:.2f}")
     right = {"before": 0, "after": 0}
     n = 0
     for label, at in hold_at:
@@ -136,22 +143,32 @@ async def holdout(nc, pool, region, teach_at, hold_at) -> None:
 
 
 async def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("camera")
     ap.add_argument("region")
     ap.add_argument("--teach", action="append", required=True, metavar="LABEL=MOMENTS")
-    ap.add_argument("--holdout", action="append", metavar="LABEL=MOMENTS",
-                    help="measure on these moments and write nothing")
+    ap.add_argument(
+        "--holdout",
+        action="append",
+        metavar="LABEL=MOMENTS",
+        help="measure on these moments and write nothing",
+    )
     args = ap.parse_args()
 
     pool = await asyncpg.create_pool(
-        host=os.environ["POSTGRES_HOST"], user=os.environ["POSTGRES_USER"],
-        password=os.environ["POSTGRES_PASSWORD"], database=os.environ["POSTGRES_DB"],
-        min_size=1, max_size=2)
+        host=os.environ["POSTGRES_HOST"],
+        user=os.environ["POSTGRES_USER"],
+        password=os.environ["POSTGRES_PASSWORD"],
+        database=os.environ["POSTGRES_DB"],
+        min_size=1,
+        max_size=2,
+    )
     region = await pool.fetchrow(
         "SELECT sr.id, sr.states, sr.unknown_margin FROM scene_regions sr"
         " JOIN cameras c ON c.id = sr.camera_id WHERE c.slug = $1 AND sr.name = $2",
-        args.camera, args.region)
+        args.camera,
+        args.region,
+    )
     assert region, f"no region {args.camera}/{args.region}"
     teach_at = labelled(args.teach)
     nc = await nats.connect(os.environ.get("BABA_NATS_URL", "nats://nats:4222"), name="harvest")

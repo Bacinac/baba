@@ -16,7 +16,7 @@ only thing that deploys to them:
 
 Adding an instance is a line in `hosts.conf` — never another script. That is
 the point: the steps a deploy must get right (build the variant's base image
-*before* the services, keep the storage tiers owned by uid 1000, wait on
+_before_ the services, keep the storage tiers owned by uid 1000, wait on
 container health instead of on `up` returning, prune afterwards) live in one
 place, so no instance can drift from the others. Per-host quirks are declared
 as flags in the inventory, not as forked copies of the procedure.

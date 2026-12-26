@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import "../app.css";
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { goto, beforeNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import { Dialogs, Frame, Toasts, i18n, theme, type Section } from "#lib/kit/index.js";
@@ -11,7 +12,7 @@
   import { version } from "#lib/version.svelte.js";
   import { help } from "#lib/help.js";
 
-  let { children } = $props();
+  let { children }: { children: Snippet } = $props();
 
   onMount(async () => {
     // A failed dynamic import proves the bundle is stale, whatever /version says.
@@ -41,32 +42,35 @@
   $effect(() => {
     const path = page.url.pathname;
     if (auth.user === null && !path.startsWith("/login")) {
-      goto("/login", { replace: true });
+      void goto(resolve("/login"), { replace: true });
     }
   });
 
-  type NavItem = { href: string; key: MessageKey };
+  interface NavItem {
+    href: string;
+    key: MessageKey;
+  }
   const monitoring: NavItem[] = [
-    { href: "/",           key: "nav_dashboard" },
-    { href: "/live",       key: "nav_live" },
-    { href: "/activity",   key: "nav_sightings" },
-    { href: "/search",     key: "nav_search" },
+    { href: "/", key: "nav_dashboard" },
+    { href: "/live", key: "nav_live" },
+    { href: "/activity", key: "nav_sightings" },
+    { href: "/search", key: "nav_search" },
   ];
   const archive: NavItem[] = [
     { href: "/identities", key: "nav_identities" },
-    { href: "/analytics",  key: "nav_analytics" },
+    { href: "/analytics", key: "nav_analytics" },
   ];
   const settingsSubnav: NavItem[] = [
-    { href: "/settings/cameras",       key: "settings_cameras" },
-    { href: "/settings/detection",     key: "settings_detection" },
-    { href: "/settings/ai",            key: "settings_ai" },
+    { href: "/settings/cameras", key: "settings_cameras" },
+    { href: "/settings/detection", key: "settings_detection" },
+    { href: "/settings/ai", key: "settings_ai" },
     { href: "/settings/face-recognition", key: "settings_face_recognition" },
     { href: "/settings/notifications", key: "settings_notifications" },
-    { href: "/settings/storage",       key: "settings_storage" },
-    { href: "/settings/users",         key: "settings_users" },
-    { href: "/settings/audit",         key: "settings_audit" },
-    { href: "/settings/system",        key: "settings_system" },
-    { href: "/settings/preferences",   key: "settings_preferences" },
+    { href: "/settings/storage", key: "settings_storage" },
+    { href: "/settings/users", key: "settings_users" },
+    { href: "/settings/audit", key: "settings_audit" },
+    { href: "/settings/system", key: "settings_system" },
+    { href: "/settings/preferences", key: "settings_preferences" },
   ];
   // The phone's bottom bar: the three pages watched most, each with its mark.
   const icons: Record<string, string> = {
@@ -76,7 +80,11 @@
   };
   const tabs = ["/", "/live", "/activity"];
 
-  const toSection = (i: NavItem): Section => ({ href: i.href, label: t(i.key), icon: icons[i.href] });
+  const toSection = (i: NavItem): Section => ({
+    href: i.href,
+    label: t(i.key),
+    icon: icons[i.href],
+  });
   const sections = $derived<Section[][]>([
     monitoring.map(toSection),
     archive.map(toSection),
@@ -88,7 +96,7 @@
 
   async function logout() {
     await auth.logout();
-    goto("/login", { replace: true });
+    void goto(resolve("/login"), { replace: true });
   }
 </script>
 

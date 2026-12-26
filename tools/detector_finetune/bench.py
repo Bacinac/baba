@@ -22,6 +22,7 @@ import os
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 from PIL import Image
@@ -49,7 +50,7 @@ class Model:
             shape = net.inputs[0].get_partial_shape()
             self.h, self.w = shape[2].get_length(), shape[3].get_length()
             compiled = core.compile_model(net, device, {"INFERENCE_PRECISION_HINT": "f16"})
-            self.run_raw = lambda x: [v for v in compiled(x).values()]
+            self.run_raw = lambda x: list(compiled(x).values())
         else:
             import onnxruntime as ort
 
@@ -58,10 +59,10 @@ class Model:
             sess = ort.InferenceSession(path, so, providers=["CPUExecutionProvider"])
             inp = sess.get_inputs()[0]
             self.h, self.w = inp.shape[2], inp.shape[3]
-            self.run_raw = lambda x: sess.run(None, {inp.name: x})
+            self.run_raw = lambda x: cast("list[np.ndarray]", sess.run(None, {inp.name: x}))
 
     def boxes(self, img: Image.Image) -> list[list]:
-        a = np.asarray(img.resize((self.w, self.h), Image.BILINEAR), np.float32) / 255.0
+        a = np.asarray(img.resize((self.w, self.h), Image.Resampling.BILINEAR), np.float32) / 255.0
         outs = self.run_raw(((a - MEAN) / STD).transpose(2, 0, 1)[None].astype(np.float32))
         dets = next(v for v in outs if v.shape[-1] == 4)[0]
         logits = next(v for v in outs if v.shape[-1] != 4)[0]
@@ -71,8 +72,16 @@ class Model:
         for (cx, cy, bw, bh), c, s in zip(dets, cls, sc, strict=True):
             g = GROUP.get(int(c))
             if g and s >= 0.25:
-                out.append([g, float(s), float(cx - bw / 2), float(cy - bh / 2),
-                            float(cx + bw / 2), float(cy + bh / 2)])
+                out.append(
+                    [
+                        g,
+                        float(s),
+                        float(cx - bw / 2),
+                        float(cy - bh / 2),
+                        float(cx + bw / 2),
+                        float(cy + bh / 2),
+                    ]
+                )
         return out
 
 
@@ -87,7 +96,7 @@ def iou(a, b) -> float:
 def live_frame(img: Image.Image, cam: str) -> Image.Image:
     w, h = img.size
     s = LIVE_MAX_EDGE.get(cam, DEFAULT_MAX_EDGE) / max(w, h)
-    return img.resize((round(w * s) // 2 * 2, round(h * s) // 2 * 2), Image.BILINEAR)
+    return img.resize((round(w * s) // 2 * 2, round(h * s) // 2 * 2), Image.Resampling.BILINEAR)
 
 
 def score(gt: list, pred: list, threshold: float) -> tuple[int, int, int]:
@@ -118,8 +127,11 @@ def cmd_ref(frames: Path, ref_path: Path) -> None:
     for f in sorted(frames.glob("*.jpg")):
         img = Image.open(f).convert("RGB")
         w, h = img.size
-        ref[f.name] = [[GROUP[c], s, x1 / w, y1 / h, x2 / w, y2 / h]
-                       for c, s, x1, y1, x2, y2 in teacher.boxes(img) if c in GROUP]
+        ref[f.name] = [
+            [GROUP[int(c)], s, x1 / w, y1 / h, x2 / w, y2 / h]
+            for c, s, x1, y1, x2, y2 in teacher.boxes(img)
+            if c in GROUP
+        ]
     ref_path.write_text(json.dumps(ref))
     print("reference boxes", sum(len(v) for v in ref.values()))
 
@@ -139,13 +151,17 @@ def cmd_cmp(frames: Path, ref_path: Path, spec: dict, preds_path: Path) -> None:
         for name, pred in per_frame.items():
             cam = name.split("__")[0]
             for g in ("person", "vehicle"):
-                for i, v in enumerate(score(by_group(ref[name], g), by_group(pred, g), THRESHOLD[g])):
+                for i, v in enumerate(
+                    score(by_group(ref[name], g), by_group(pred, g), THRESHOLD[g])
+                ):
                     st[(cam, g)][i] += v
                     st[("ALL", g)][i] += v
         print(f"== {label}")
         for (cam, g), (tp, fp, fn) in sorted(st.items()):
-            print(f"  {cam:9s} {g:8s} TP {tp:3d} FP {fp:3d} FN {fn:3d}"
-                  f"  P {tp / max(tp + fp, 1):.2f} R {tp / max(tp + fn, 1):.2f}")
+            print(
+                f"  {cam:9s} {g:8s} TP {tp:3d} FP {fp:3d} FN {fn:3d}"
+                f"  P {tp / max(tp + fp, 1):.2f} R {tp / max(tp + fn, 1):.2f}"
+            )
 
 
 def cmd_sweep(ref_path: Path, preds_path: Path) -> None:

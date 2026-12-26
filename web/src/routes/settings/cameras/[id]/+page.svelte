@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
+  import { dependsOn } from "#lib/depends.js";
   import { goto } from "$app/navigation";
   import { dialog, Button, Tabs, Card, Tag, SaveButton } from "#lib/kit/index.js";
   import { page } from "$app/state";
@@ -6,12 +8,13 @@
   import { api, type Camera, type CameraPatch, type TrackingDefaults } from "#lib/api/index.js";
   import { t, type MessageKey } from "#lib/i18n/index.js";
   import StreamUrlField from "#lib/StreamUrlField.svelte";
+  import type { CameraStreams } from "#lib/streamPresets.js";
   import LiveStream from "#lib/LiveStream.svelte";
   import CameraDetectionRulesCard from "#lib/CameraDetectionRulesCard.svelte";
   import ZoneEditor from "#lib/ZoneEditor.svelte";
   import SceneStates from "#lib/SceneStates.svelte";
 
-  let id = $derived(page.params.id as string);
+  let id = $derived(page.params.id ?? "");
 
   // Tabs: "camera" = connection/plumbing (RTSP, fps, recording);
   // "zones" = what/where we watch (detection rules + zone editor).
@@ -30,7 +33,8 @@
     const url = new URL(page.url.href);
     if (t === "camera") url.searchParams.delete("tab");
     else url.searchParams.set("tab", t);
-    goto(url, { replace: true, reset: false });
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- this is the current page's own URL, already resolved
+    void goto(url, { replace: true, reset: false });
   }
 
   let cam = $state<Camera | null>(null);
@@ -45,7 +49,9 @@
   const blank = (v: unknown) => (v === "" || v === undefined ? null : v);
   const dirty = $derived.by(() => {
     const c = cam;
-    return c !== null && Object.entries(edit).some(([k, v]) => blank(v) !== blank(c[k as keyof Camera]));
+    return (
+      c !== null && Object.entries(edit).some(([k, v]) => blank(v) !== blank(c[k as keyof Camera]))
+    );
   });
   let saving = $state(false);
   let saveError = $state<string | null>(null);
@@ -64,7 +70,7 @@
   let cameraBusy = $derived(saving || renameSaving || stillnessSaving);
 
   function mutationTarget() {
-    if (disposed || loading || !cam || cam.id !== id || cameraBusy) return null;
+    if (disposed || loading || cam?.id !== id || cameraBusy) return null;
     const targetId = cam.id;
     const seq = loadSeq;
     return {
@@ -175,7 +181,7 @@
     try {
       await api.deleteCamera(target.id);
       if (!target.current()) return;
-      goto("/settings/cameras", { replace: true });
+      void goto(resolve("/settings/cameras"), { replace: true });
     } catch (err) {
       if (!target.current()) return;
       await dialog.alert({
@@ -193,7 +199,7 @@
   // All four knobs are LAYERED: a null camera value inherits the global
   // tracking defaults (Settings → Detection); moving a slider writes a
   // per-camera override; ↺ clears it back to inherit.
-  const LIGHT_KEYS: Record<string, MessageKey> = {
+  const LIGHT_KEYS: Partial<Record<string, MessageKey>> = {
     ir: "light_ir",
     dark: "light_dark",
     dim: "light_dim",
@@ -209,29 +215,51 @@
     key: TrackingField;
     label: MessageKey;
     hint: MessageKey;
-    min: number; max: number; step: number;
+    min: number;
+    max: number;
+    step: number;
     fmt: (v: number) => string;
     parse: (s: string) => number;
   }[] = [
     {
-      key: "stillness_ratio", label: "camera_stillness_ratio", hint: "camera_stillness_ratio_hint",
-      min: 0.05, max: 0.3, step: 0.01,
-      fmt: (v) => `${Math.round(v * 100)}%`, parse: (s) => parseFloat(s),
+      key: "stillness_ratio",
+      label: "camera_stillness_ratio",
+      hint: "camera_stillness_ratio_hint",
+      min: 0.05,
+      max: 0.3,
+      step: 0.01,
+      fmt: (v) => `${Math.round(v * 100)}%`,
+      parse: (s) => parseFloat(s),
     },
     {
-      key: "park_seconds", label: "camera_park_seconds", hint: "camera_park_seconds_hint",
-      min: 15, max: 300, step: 5,
-      fmt: (v) => `${v}s`, parse: (s) => parseInt(s, 10),
+      key: "park_seconds",
+      label: "camera_park_seconds",
+      hint: "camera_park_seconds_hint",
+      min: 15,
+      max: 300,
+      step: 5,
+      fmt: (v) => `${v}s`,
+      parse: (s) => parseInt(s, 10),
     },
     {
-      key: "lost_seconds", label: "camera_lost_seconds", hint: "camera_lost_seconds_hint",
-      min: 5, max: 120, step: 5,
-      fmt: (v) => `${v}s`, parse: (s) => parseInt(s, 10),
+      key: "lost_seconds",
+      label: "camera_lost_seconds",
+      hint: "camera_lost_seconds_hint",
+      min: 5,
+      max: 120,
+      step: 5,
+      fmt: (v) => `${v}s`,
+      parse: (s) => parseInt(s, 10),
     },
     {
-      key: "reid_lost_seconds", label: "camera_reid_lost_seconds", hint: "camera_reid_lost_seconds_hint",
-      min: 0, max: 300, step: 10,
-      fmt: (v) => `${v}s`, parse: (s) => parseInt(s, 10),
+      key: "reid_lost_seconds",
+      label: "camera_reid_lost_seconds",
+      hint: "camera_reid_lost_seconds_hint",
+      min: 0,
+      max: 300,
+      step: 10,
+      fmt: (v) => `${v}s`,
+      parse: (s) => parseInt(s, 10),
     },
   ];
   let trackingGlobals = $state<TrackingDefaults | null>(null);
@@ -291,12 +319,21 @@
   // $effect already runs once on mount, so a separate onMount(load) would just
   // double-fetch. Monotonic guard so a rapid id change settles newest-wins.
   let loadSeq = 0;
-  $effect(() => { void id; void load(); });
-  onDestroy(() => { disposed = true; loadSeq++; });
+  $effect(() => {
+    dependsOn(id);
+    void load();
+  });
+  onDestroy(() => {
+    disposed = true;
+    loadSeq++;
+  });
 </script>
 
 <div class="mb-4">
-  <a href="/settings/cameras" class="tap text-s text-baba-text-faint hover:text-baba-text-muted">
+  <a
+    href={resolve("/settings/cameras")}
+    class="tap text-s text-baba-text-faint hover:text-baba-text-muted"
+  >
     {t("camera_back_to_list")}
   </a>
 </div>
@@ -344,194 +381,238 @@
         { key: "states", label: t("scene_states_tab") },
       ]}
       active={activeTab}
-      onpick={(k) => setTab(k as typeof activeTab)}
+      onpick={(k) => {
+        setTab(k as typeof activeTab);
+      }}
     />
   </div>
 
   {#if activeTab === "camera"}
-  <form class="space-y-8 max-w-3xl" onsubmit={save}>
-    <!-- Basics -->
-    <section class="space-y-3">
-      <h3 class="text-m font-semibold uppercase tracking-wide text-baba-text-muted">
-        {t("camera_section_basic")}
-      </h3>
-      <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <label class="block">
-          <span class="block text-s text-baba-text-muted">{t("add_camera_name")}</span>
-          <input
-            bind:value={edit.name}
-            required
-            class="w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
-          />
-        </label>
-        <label class="flex items-center gap-2 self-end pb-1.5 text-m text-baba-text-muted">
-          <input type="checkbox" bind:checked={edit.enabled} class="accent-baba-accent" />
-          {t("camera_enabled")}
-        </label>
-        <label class="block">
-          <span class="block text-s text-baba-text-muted">{t("camera_color")}</span>
-          <div class="mt-1 flex items-center gap-2">
+    <form class="space-y-8 max-w-3xl" onsubmit={save}>
+      <!-- Basics -->
+      <section class="space-y-3">
+        <h3 class="text-m font-semibold uppercase tracking-wide text-baba-text-muted">
+          {t("camera_section_basic")}
+        </h3>
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <label class="block">
+            <span class="block text-s text-baba-text-muted">{t("add_camera_name")}</span>
             <input
-              type="color"
-              value={edit.color ?? "#f59e0b"}
-              oninput={(e) => (edit.color = (e.currentTarget as HTMLInputElement).value)}
-              class="h-8 w-12 cursor-pointer rounded border border-baba-border bg-baba-panel-2 p-0.5"
+              bind:value={edit.name}
+              required
+              class="w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
             />
-            <span class="font-mono text-s uppercase text-baba-text-faint">{edit.color ?? cam.color}</span>
-          </div>
-          <p class="mt-1 text-xs text-baba-text-faint">{t("camera_color_hint")}</p>
-        </label>
-      </div>
-    </section>
-
-    <!-- Identifier -->
-    <section class="space-y-3">
-      <h3 class="text-m font-semibold uppercase tracking-wide text-baba-text-muted">
-        {t("camera_section_identity")}
-      </h3>
-      <div>
-        <span class="block text-s text-baba-text-muted">{t("camera_slug")}</span>
-        {#if !renaming}
-          <div class="mt-1 flex items-center gap-2">
-            <code class="rounded border border-baba-border bg-baba-panel-2 px-2 py-1 text-m">{cam.slug}</code>
-            <Button size="small" disabled={cameraBusy} onclick={() => {
-                if (!cam) return;
-                renameDraft = cam.slug;
-                renameError = null;
-                renaming = true;
-              }}>{t("camera_slug_rename")}</Button>
-          </div>
-          <p class="mt-1 text-xs text-baba-text-faint">{t("camera_slug_hint")}</p>
-        {:else}
-          <div
-            class="mt-1 rounded border border-amber-500/30 bg-amber-500/5 p-3"
-            role="group"
-            aria-labelledby="rename-title"
-          >
-            <p id="rename-title" class="text-m font-medium text-amber-300">
-              {t("camera_slug_rename_title")}
-            </p>
-            <p class="mt-1 text-s text-baba-text-muted">
-              {t("camera_slug_rename_warning")}
-            </p>
-            <div class="mt-3 flex items-center gap-2">
+          </label>
+          <label class="flex items-center gap-2 self-end pb-1.5 text-m text-baba-text-muted">
+            <input type="checkbox" bind:checked={edit.enabled} class="accent-baba-accent" />
+            {t("camera_enabled")}
+          </label>
+          <label class="block">
+            <span class="block text-s text-baba-text-muted">{t("camera_color")}</span>
+            <div class="mt-1 flex items-center gap-2">
               <input
-                type="text"
-                bind:value={renameDraft}
-                required
-                minlength="1"
-                maxlength="64"
-                pattern="^[a-z0-9][a-z0-9_-]*$"
-                autocomplete="off"
-                spellcheck="false"
-                disabled={cameraBusy}
-                onkeydown={(e) => {
-                  if (e.key === "Enter") { e.preventDefault(); renameSlug(); }
-                }}
-                class="flex-1 rounded border border-baba-border bg-baba-panel-2 px-2 py-1 text-m font-mono"
-                placeholder={cam.slug}
+                type="color"
+                value={edit.color ?? "#f59e0b"}
+                oninput={(e) => (edit.color = e.currentTarget.value)}
+                class="h-8 w-12 cursor-pointer rounded border border-baba-border bg-baba-panel-2 p-0.5"
               />
-              <SaveButton size="small" dirty={!!renameDraft.trim() && renameDraft.trim() !== cam.slug} saving={renameSaving} blocked={saving || stillnessSaving} label={t("camera_slug_rename_confirm")} onclick={() => renameSlug()} />
-              <Button size="small" onclick={() => { renaming = false; renameError = null; }} disabled={renameSaving}>{t("discover_cancel")}</Button>
+              <span class="font-mono text-s uppercase text-baba-text-faint">
+                {edit.color ?? cam.color}
+              </span>
             </div>
-            <p class="mt-2 text-xs text-baba-text-faint">{t("camera_slug_pattern_hint")}</p>
-            {#if renameError}
-              <p class="mt-2 text-s text-red-400">{renameError}</p>
-            {/if}
-          </div>
+            <p class="mt-1 text-xs text-baba-text-faint">{t("camera_color_hint")}</p>
+          </label>
+        </div>
+      </section>
+
+      <!-- Identifier -->
+      <section class="space-y-3">
+        <h3 class="text-m font-semibold uppercase tracking-wide text-baba-text-muted">
+          {t("camera_section_identity")}
+        </h3>
+        <div>
+          <span class="block text-s text-baba-text-muted">{t("camera_slug")}</span>
+          {#if !renaming}
+            <div class="mt-1 flex items-center gap-2">
+              <code class="rounded border border-baba-border bg-baba-panel-2 px-2 py-1 text-m">
+                {cam.slug}
+              </code>
+              <Button
+                size="small"
+                disabled={cameraBusy}
+                onclick={() => {
+                  if (!cam) return;
+                  renameDraft = cam.slug;
+                  renameError = null;
+                  renaming = true;
+                }}
+              >
+                {t("camera_slug_rename")}
+              </Button>
+            </div>
+            <p class="mt-1 text-xs text-baba-text-faint">{t("camera_slug_hint")}</p>
+          {:else}
+            <div
+              class="mt-1 rounded border border-amber-500/30 bg-amber-500/5 p-3"
+              role="group"
+              aria-labelledby="rename-title"
+            >
+              <p id="rename-title" class="text-m font-medium text-amber-300">
+                {t("camera_slug_rename_title")}
+              </p>
+              <p class="mt-1 text-s text-baba-text-muted">
+                {t("camera_slug_rename_warning")}
+              </p>
+              <div class="mt-3 flex items-center gap-2">
+                <input
+                  type="text"
+                  bind:value={renameDraft}
+                  required
+                  minlength="1"
+                  maxlength="64"
+                  pattern="^[a-z0-9][a-z0-9_-]*$"
+                  autocomplete="off"
+                  spellcheck="false"
+                  disabled={cameraBusy}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void renameSlug();
+                    }
+                  }}
+                  class="flex-1 rounded border border-baba-border bg-baba-panel-2 px-2 py-1 text-m font-mono"
+                  placeholder={cam.slug}
+                />
+                <SaveButton
+                  size="small"
+                  dirty={!!renameDraft.trim() && renameDraft.trim() !== cam.slug}
+                  saving={renameSaving}
+                  blocked={saving || stillnessSaving}
+                  label={t("camera_slug_rename_confirm")}
+                  onclick={() => renameSlug()}
+                />
+                <Button
+                  size="small"
+                  onclick={() => {
+                    renaming = false;
+                    renameError = null;
+                  }}
+                  disabled={renameSaving}
+                >
+                  {t("discover_cancel")}
+                </Button>
+              </div>
+              <p class="mt-2 text-xs text-baba-text-faint">{t("camera_slug_pattern_hint")}</p>
+              {#if renameError}
+                <p class="mt-2 text-s text-red-400">{renameError}</p>
+              {/if}
+            </div>
+          {/if}
+        </div>
+      </section>
+
+      <!-- Stream source -->
+      <section class="space-y-3">
+        <h3 class="text-m font-semibold uppercase tracking-wide text-baba-text-muted">
+          {t("camera_section_stream")}
+        </h3>
+        <StreamUrlField
+          streamUrl={edit.stream_url ?? ""}
+          substreamUrl={edit.substream_url ?? null}
+          analysisStream={edit.analysis_stream ?? "main"}
+          onChange={(v: CameraStreams) => {
+            Object.assign(edit, v);
+          }}
+          disabled={saving}
+        />
+      </section>
+
+      <!-- Pipeline -->
+      <section class="space-y-3">
+        <h3 class="text-m font-semibold uppercase tracking-wide text-baba-text-muted">
+          {t("camera_section_pipeline")}
+        </h3>
+        <div class="grid grid-cols-2 gap-3 md:grid-cols-3">
+          <label class="block">
+            <span class="block text-s text-baba-text-muted">{t("add_camera_target_fps")}</span>
+            <input
+              type="number"
+              min="1"
+              max="30"
+              bind:value={edit.target_fps}
+              class="w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
+            />
+          </label>
+          <label class="block">
+            <span class="block text-s text-baba-text-muted">{t("camera_idle_fps")}</span>
+            <input
+              type="number"
+              min="1"
+              max={(edit.target_fps ?? 30) - 1}
+              value={edit.idle_fps ?? ""}
+              oninput={(e) => {
+                const v = e.currentTarget.value;
+                edit.idle_fps = v === "" ? null : Number(v);
+              }}
+              class="w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
+              placeholder="—"
+            />
+            <p class="mt-1 text-xs text-baba-text-faint">{t("camera_idle_fps_hint")}</p>
+          </label>
+          <label class="block">
+            <span class="block text-s text-baba-text-muted">{t("add_camera_max_edge")}</span>
+            <input
+              type="number"
+              min="0"
+              bind:value={edit.downscale_max_edge}
+              class="w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
+            />
+            <p class="mt-1 text-xs text-baba-text-faint">{t("camera_max_edge_hint")}</p>
+          </label>
+        </div>
+      </section>
+
+      <!-- Recording -->
+      <section class="space-y-3">
+        <h3 class="text-m font-semibold uppercase tracking-wide text-baba-text-muted">
+          {t("camera_section_recording")}
+        </h3>
+        <div class="flex flex-wrap items-end gap-6">
+          <label class="flex items-center gap-2 pb-1.5 text-m text-baba-text-muted">
+            <input
+              type="checkbox"
+              bind:checked={edit.recording_enabled}
+              class="accent-baba-accent"
+            />
+            {t("camera_recording_enabled")}
+          </label>
+        </div>
+      </section>
+
+      {#if saveError}
+        <p class="text-m text-red-400">{saveError}</p>
+      {/if}
+
+      <div class="flex items-center gap-3">
+        <SaveButton type="submit" {dirty} {saving} blocked={renameSaving || stillnessSaving} />
+        {#if savedAt}
+          <span class="text-s text-emerald-400">✓ {t("camera_saved")}</span>
         {/if}
       </div>
-    </section>
+    </form>
 
-    <!-- Stream source -->
-    <section class="space-y-3">
-      <h3 class="text-m font-semibold uppercase tracking-wide text-baba-text-muted">
-        {t("camera_section_stream")}
+    <!-- Danger zone -->
+    <section class="mt-12 max-w-3xl rounded-lg border border-red-500/30 bg-red-500/5 p-4">
+      <h3 class="text-m font-semibold uppercase tracking-wide text-red-400">
+        {t("camera_section_danger")}
       </h3>
-      <StreamUrlField
-        streamUrl={edit.stream_url as string}
-        substreamUrl={edit.substream_url ?? null}
-        analysisStream={edit.analysis_stream ?? "main"}
-        onChange={(v) => Object.assign(edit, v)}
-        disabled={saving}
-      />
-    </section>
-
-    <!-- Pipeline -->
-    <section class="space-y-3">
-      <h3 class="text-m font-semibold uppercase tracking-wide text-baba-text-muted">
-        {t("camera_section_pipeline")}
-      </h3>
-      <div class="grid grid-cols-2 gap-3 md:grid-cols-3">
-        <label class="block">
-          <span class="block text-s text-baba-text-muted">{t("add_camera_target_fps")}</span>
-          <input
-            type="number" min="1" max="30"
-            bind:value={edit.target_fps}
-            class="w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
-          />
-        </label>
-        <label class="block">
-          <span class="block text-s text-baba-text-muted">{t("camera_idle_fps")}</span>
-          <input
-            type="number" min="1" max={(edit.target_fps ?? 30) - 1}
-            value={edit.idle_fps ?? ""}
-            oninput={(e) => {
-              const v = (e.currentTarget as HTMLInputElement).value;
-              edit.idle_fps = v === "" ? null : Number(v);
-            }}
-            class="w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
-            placeholder="—"
-          />
-          <p class="mt-1 text-xs text-baba-text-faint">{t("camera_idle_fps_hint")}</p>
-        </label>
-        <label class="block">
-          <span class="block text-s text-baba-text-muted">{t("add_camera_max_edge")}</span>
-          <input
-            type="number" min="0"
-            bind:value={edit.downscale_max_edge}
-            class="w-full rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
-          />
-          <p class="mt-1 text-xs text-baba-text-faint">{t("camera_max_edge_hint")}</p>
-        </label>
+      <p class="mt-1 text-s text-baba-text-faint">
+        {t("camera_danger_cascade")}
+      </p>
+      <div class="mt-3">
+        <Button tone="danger" onclick={remove} disabled={cameraBusy}>{t("camera_delete")}</Button>
       </div>
     </section>
-
-    <!-- Recording -->
-    <section class="space-y-3">
-      <h3 class="text-m font-semibold uppercase tracking-wide text-baba-text-muted">
-        {t("camera_section_recording")}
-      </h3>
-      <div class="flex flex-wrap items-end gap-6">
-        <label class="flex items-center gap-2 pb-1.5 text-m text-baba-text-muted">
-          <input type="checkbox" bind:checked={edit.recording_enabled} class="accent-baba-accent" />
-          {t("camera_recording_enabled")}
-        </label>
-      </div>
-    </section>
-
-    {#if saveError}
-      <p class="text-m text-red-400">{saveError}</p>
-    {/if}
-
-    <div class="flex items-center gap-3">
-      <SaveButton type="submit" {dirty} {saving} blocked={renameSaving || stillnessSaving} />
-      {#if savedAt}
-        <span class="text-s text-emerald-400">✓ {t("camera_saved")}</span>
-      {/if}
-    </div>
-  </form>
-
-  <!-- Danger zone -->
-  <section class="mt-12 max-w-3xl rounded-lg border border-red-500/30 bg-red-500/5 p-4">
-    <h3 class="text-m font-semibold uppercase tracking-wide text-red-400">
-      {t("camera_section_danger")}
-    </h3>
-    <p class="mt-1 text-s text-baba-text-faint">
-      {t("camera_danger_cascade")}
-    </p>
-    <div class="mt-3"><Button tone="danger" onclick={remove} disabled={cameraBusy}>{t("camera_delete")}</Button></div>
-  </section>
   {/if}
 
   {#if activeTab === "zones"}
@@ -565,8 +646,15 @@
                     <Tag tone="busy">
                       {t("tracking_override_camera")}
                     </Tag>
-                    <Button size="small" onclick={() => saveTracking({ [r.key]: null })} disabled={cameraBusy}
-                      title={t("tracking_revert_to_global")} label={t("tracking_revert_to_global")}>↺</Button>
+                    <Button
+                      size="small"
+                      onclick={() => saveTracking({ [r.key]: null })}
+                      disabled={cameraBusy}
+                      title={t("tracking_revert_to_global")}
+                      label={t("tracking_revert_to_global")}
+                    >
+                      ↺
+                    </Button>
                   {:else}
                     <Tag tone="quiet">
                       {t("tracking_inherit_global")}
@@ -575,11 +663,19 @@
                 </span>
                 <div class="mt-1 flex items-center gap-3">
                   <input
-                    type="range" min={r.min} max={r.max} step={r.step}
+                    type="range"
+                    min={r.min}
+                    max={r.max}
+                    step={r.step}
                     value={trackingEffective(r.key)}
                     disabled={cameraBusy}
-                    oninput={(e) => (trackingDrag = { ...trackingDrag, [r.key]: r.parse((e.target as HTMLInputElement).value) })}
-                    onchange={(e) => saveTracking({ [r.key]: r.parse((e.target as HTMLInputElement).value) })}
+                    oninput={(e) =>
+                      (trackingDrag = {
+                        ...trackingDrag,
+                        [r.key]: r.parse((e.target as HTMLInputElement).value),
+                      })}
+                    onchange={(e) =>
+                      saveTracking({ [r.key]: r.parse((e.target as HTMLInputElement).value) })}
                     class="w-full accent-sky-500"
                   />
                   <span class="w-12 text-right font-mono text-s text-baba-text-faint">
@@ -598,7 +694,10 @@
               <span class="text-s text-baba-text-muted">{t("camera_maintain_conf")}</span>
               <div class="mt-1 flex items-center gap-3">
                 <input
-                  type="range" min={0.05} max={0.55} step={0.01}
+                  type="range"
+                  min={0.05}
+                  max={0.55}
+                  step={0.01}
                   value={maintainDrag ?? cam.maintain_conf}
                   disabled={cameraBusy}
                   oninput={(e) => (maintainDrag = parseFloat((e.target as HTMLInputElement).value))}

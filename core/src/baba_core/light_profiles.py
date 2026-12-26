@@ -88,12 +88,8 @@ async def snapshot_live(conn, camera_id) -> dict[str, Any]:
                     float(r["min_confidence"]) if r["min_confidence"] is not None else None
                 ),
                 "enabled": r["enabled"],
-                "min_box_pct": (
-                    float(r["min_box_pct"]) if r["min_box_pct"] is not None else None
-                ),
-                "max_box_pct": (
-                    float(r["max_box_pct"]) if r["max_box_pct"] is not None else None
-                ),
+                "min_box_pct": (float(r["min_box_pct"]) if r["min_box_pct"] is not None else None),
+                "max_box_pct": (float(r["max_box_pct"]) if r["max_box_pct"] is not None else None),
             }
             for r in rows
         },

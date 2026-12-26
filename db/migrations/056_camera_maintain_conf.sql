@@ -19,4 +19,4 @@
 -- detector reads it directly, and there is NO global-env fallback path. The
 -- old global BABA_DETECTOR_MAINTAIN_CONF is retired.
 ALTER TABLE cameras ADD COLUMN IF NOT EXISTS maintain_conf real NOT NULL DEFAULT 0.30
-    CHECK (maintain_conf >= 0.0 AND maintain_conf <= 1.0);
+CHECK (maintain_conf >= 0.0 AND maintain_conf <= 1.0);

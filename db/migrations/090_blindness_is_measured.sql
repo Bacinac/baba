@@ -18,4 +18,5 @@
 -- The states array keeps `blinded` — it is still what the region commits, and
 -- still what the operator declared it may say. Only the teaching is dropped.
 -- The crop files go with the next scene-crop sweep in the state-evaluator.
-DELETE FROM scene_region_prototypes WHERE state_label = 'blinded';
+DELETE FROM scene_region_prototypes
+WHERE state_label = 'blinded';

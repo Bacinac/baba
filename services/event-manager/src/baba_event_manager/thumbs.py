@@ -33,7 +33,10 @@ log = logging.getLogger(__name__)
 
 class ThumbnailCapture:
     def __init__(
-        self, media_path: Path, go2rtc_url: str, max_width: int,
+        self,
+        media_path: Path,
+        go2rtc_url: str,
+        max_width: int,
         go2rtc_auth: tuple[str, str],
     ) -> None:
         self._media_root = media_path
@@ -144,12 +147,12 @@ class ThumbnailCapture:
             return None
 
     def _encode_and_save(self, raw: bytes, target_name: str) -> str:
-        with Image.open(io.BytesIO(raw)) as im:
-            im = im.convert("RGB")
+        with Image.open(io.BytesIO(raw)) as opened:
+            im = opened.convert("RGB")
             w, h = im.size
             if w > self._max_w:
                 new_h = max(1, round(h * self._max_w / w))
-                im = im.resize((self._max_w, new_h), Image.LANCZOS)
+                im = im.resize((self._max_w, new_h), Image.Resampling.LANCZOS)
             out_path = self._dir / f"{target_name}.jpg"
             im.save(out_path, "JPEG", quality=82, optimize=True)
         return MediaLayout.rel(THUMBNAILS, f"{target_name}.jpg")

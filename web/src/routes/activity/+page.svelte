@@ -1,8 +1,16 @@
 <script lang="ts">
+  import { dependsOn } from "#lib/depends.js";
   import { byLabel } from "#lib/order.js";
   import { onMount } from "svelte";
-  import { api, cameraClipUrl, thumbnailUrl, eventsFeed,
-    type BabaEvent, type Camera, type Recording, type Sighting,
+  import {
+    api,
+    cameraClipUrl,
+    thumbnailUrl,
+    eventsFeed,
+    type BabaEvent,
+    type Camera,
+    type Recording,
+    type Sighting,
     type SuppressedTrack,
     type Feed,
   } from "#lib/api/index.js";
@@ -75,8 +83,8 @@
   // across midnight caps the date picker at yesterday.
   const todayYmd = (): string => ymd(new Date());
   function shiftDay(delta: number): void {
-    const base = customDate ? new Date(customDate + "T00:00:00") : new Date();
-    base.setDate(base.getDate() + delta);
+    const from = customDate ? new Date(customDate + "T00:00:00") : new Date();
+    const base = new Date(from.getFullYear(), from.getMonth(), from.getDate() + delta);
     if (base.getTime() <= Date.now()) customDate = ymd(base);
   }
   function pickPreset(p: typeof rangePreset): void {
@@ -101,6 +109,7 @@
     const base = classGroup
       ? sightings.filter((s) => (CLASS_GROUPS[classGroup] ?? []).includes(s.class_name))
       : sightings;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a scratch set that lives for this one computation; nothing reads it afterwards
     const seen = new Set<string>();
     return base.filter((s) => !seen.has(s.id) && (seen.add(s.id), true));
   });
@@ -111,8 +120,16 @@
   // the Timeline expects; clicking a marker plays it like a feed row. Follows
   // the class filter since it derives from `shown`.
   const CLASS_IDS: Record<string, number> = {
-    person: 0, bicycle: 1, car: 2, motorcycle: 3, bus: 5, train: 6, truck: 7,
-    bird: 14, cat: 15, dog: 16,
+    person: 0,
+    bicycle: 1,
+    car: 2,
+    motorcycle: 3,
+    bus: 5,
+    train: 6,
+    truck: 7,
+    bird: 14,
+    cat: 15,
+    dog: 16,
   };
   let timelineEvents = $derived<BabaEvent[]>(
     shown.map((s) => ({
@@ -137,25 +154,23 @@
 
   // Map a range preset to an absolute [start, end] ms window. `all` returns
   // null → caller derives the window from the fetched data.
+  function localMidnight(dayOffset: number): number {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset).getTime();
+  }
   function presetWindow(p: typeof rangePreset): { start: number; end: number } | null {
     const now = Date.now();
     if (p === "hour") return { start: now - 3_600_000, end: now };
     if (p === "7d") return { start: now - 7 * 86_400_000, end: now };
-    if (p === "today") {
-      const t = new Date(); t.setHours(0, 0, 0, 0);
-      return { start: t.getTime(), end: now };
-    }
-    if (p === "yesterday") {
-      const t = new Date(); t.setHours(0, 0, 0, 0);
-      return { start: t.getTime() - 86_400_000, end: t.getTime() };
-    }
+    if (p === "today") return { start: localMidnight(0), end: now };
+    if (p === "yesterday") return { start: localMidnight(-1), end: localMidnight(0) };
     return null; // all
   }
 
   // A specific day → that whole calendar day (clamped to now). Else the preset.
   function dayWindow(d: string): { start: number; end: number } {
     const start = new Date(d + "T00:00:00");
-    const end = new Date(start); end.setDate(end.getDate() + 1);
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
     return { start: start.getTime(), end: Math.min(end.getTime(), Date.now()) };
   }
 
@@ -238,10 +253,8 @@
   }
 
   $effect(() => {
-    void cameraFilter;
-    void rangePreset;
-    void customDate;
-    load();
+    dependsOn(cameraFilter, rangePreset, customDate);
+    void load();
   });
 
   // Live refresh. The feed was one-shot: new activity only showed on a manual
@@ -259,29 +272,39 @@
   function scheduleLiveRefresh(): void {
     if (!isLiveWindow()) return;
     if (liveTimer) clearTimeout(liveTimer);
-    liveTimer = setTimeout(() => { liveTimer = null; load(true); }, 1500);
+    liveTimer = setTimeout(() => {
+      liveTimer = null;
+      void load(true);
+    }, 1500);
   }
 
   onMount(() => {
     let cancelled = false;
+    // Read through a call: the compiler otherwise carries "not cancelled"
+    // across every await, though the teardown below flips it meanwhile.
+    const gone = () => cancelled;
     void (async () => {
       try {
         const result = await api.listCameras();
-        if (!cancelled) cameras = result;
-      } catch (e) { if (!cancelled) console.error(e); }
-      if (cancelled) return;
+        if (!gone()) cameras = result;
+      } catch (e) {
+        if (!gone()) console.error(e);
+      }
+      if (gone()) return;
       // The events SSE fires on EVERY event insert (zone enter/exit, parked, …).
       // A sighting only appears/extends on `track_finalized`, so gate on that —
       // otherwise every zone crossing would trigger a full refetch. Respect the
       // camera filter too (the NOTIFY payload carries camera_id).
       feed = eventsFeed({
         message: (p) => {
-          if (cancelled) return;
+          if (gone()) return;
           if (p.kind !== "track_finalized") return;
           if (cameraFilter && p.camera_id !== cameraFilter) return;
           scheduleLiveRefresh();
         },
-        resync: () => { if (!cancelled) scheduleLiveRefresh(); },
+        resync: () => {
+          if (!gone()) scheduleLiveRefresh();
+        },
       });
     })();
 
@@ -366,8 +389,8 @@
   // fudge to hide in code.
   const leadMs = $derived(playback.clipPrerollS * 1000);
   const tailMs = $derived(playback.clipPostrollS * 1000);
-  const CLIP_MIN_MS = 8000;    // floor so a 1 s blip still yields a real clip
-  const CLIP_LEN_MS = 60_000;  // fallback window when no end is known
+  const CLIP_MIN_MS = 8000; // floor so a 1 s blip still yields a real clip
+  const CLIP_LEN_MS = 60_000; // fallback window when no end is known
 
   const clipSrc = $derived(
     active && clipStartMs !== null && clipEndMs !== null && clipEndMs > clipStartMs
@@ -411,8 +434,13 @@
     // windows (120 s lossless copy, 45 s re-encoded), so a 20-minute visit
     // comes back short and seeking past its real end would land in nothing.
     const loadedEndMs = clipPlayEndMs ?? clipEndMs;
-    if (videoEl && clipStartMs !== null && loadedEndMs !== null
-        && absMs >= clipStartMs && absMs < loadedEndMs) {
+    if (
+      videoEl &&
+      clipStartMs !== null &&
+      loadedEndMs !== null &&
+      absMs >= clipStartMs &&
+      absMs < loadedEndMs
+    ) {
       const t = (absMs - clipStartMs) / 1000;
       videoEl.currentTime = isFinite(videoEl.duration)
         ? Math.min(t, Math.max(0, videoEl.duration - 0.05))
@@ -426,8 +454,11 @@
       const s = new Date(r.started_at).getTime();
       const e = r.ended_at ? new Date(r.ended_at).getTime() : Date.now();
       if (absMs < s || absMs >= e) continue;
-      if (active && r.camera.id === active.camera.id) { pick = r; break; }
-      if (!pick) pick = r;
+      if (r.camera.id === active?.camera.id) {
+        pick = r;
+        break;
+      }
+      pick ??= r;
     }
     if (pick) setClip(pick, absMs);
   }
@@ -441,7 +472,10 @@
       if (r.camera.id !== ev.camera.id) continue;
       const s = new Date(r.started_at).getTime();
       const e = r.ended_at ? new Date(r.ended_at).getTime() : Date.now();
-      if (t >= s && t < e) { setClip(r, t); return; }
+      if (t >= s && t < e) {
+        setClip(r, t);
+        return;
+      }
     }
   }
 
@@ -490,12 +524,22 @@
     playheadMs = clipStartMs + videoEl.currentTime * 1000;
   }
   function tickPlayhead(): void {
-    if (!videoEl || videoEl.paused || videoEl.ended) { rafId = null; return; }
+    if (!videoEl || videoEl.paused || videoEl.ended) {
+      rafId = null;
+      return;
+    }
     updatePlayhead();
     rafId = requestAnimationFrame(tickPlayhead);
   }
-  function startTicking(): void { if (rafId === null) rafId = requestAnimationFrame(tickPlayhead); }
-  function stopTicking(): void { if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; } }
+  function startTicking(): void {
+    rafId ??= requestAnimationFrame(tickPlayhead);
+  }
+  function stopTicking(): void {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
 
   function onLoadedMetadata(): void {
     if (!videoEl) return;
@@ -510,15 +554,27 @@
     }
     updatePlayhead();
     if (playback.autoplay) {
-      videoEl.play().catch(() => { /* autoplay can be blocked */ });
+      videoEl.play().catch(() => {
+        /* autoplay can be blocked */
+      });
     }
   }
-  function onPlay(): void { startTicking(); }
-  function onPause(): void { stopTicking(); updatePlayhead(); }
-  function onSeeked(): void { updatePlayhead(); }
+  function onPlay(): void {
+    startTicking();
+  }
+  function onPause(): void {
+    stopTicking();
+    updatePlayhead();
+  }
+  function onSeeked(): void {
+    updatePlayhead();
+  }
 
   // Clip window change recreates the <video> (#key) → cancel in-flight rAF.
-  $effect(() => { clipStartMs; return stopTicking; });
+  $effect(() => {
+    dependsOn(clipStartMs);
+    return stopTicking;
+  });
 
   // At clip end, roll into the next window on the same camera — but ONLY when
   // the operator is scrubbing the timeline, where "keep going" is the whole
@@ -531,10 +587,16 @@
   // duration the card promises, so the visit is now cut as ONE file (the
   // server caps allow 20 min) and simply ends when it ends.
   function onEnded(): void {
-    if (clipIsVisit) { playheadMs = null; return; }
+    if (clipIsVisit) {
+      playheadMs = null;
+      return;
+    }
     const nextStart = clipPlayEndMs ?? clipEndMs;
     if (nextStart === null || !active) return;
-    if (nextStart >= Date.now() - CLIP_MIN_MS) { playheadMs = null; return; }
+    if (nextStart >= Date.now() - CLIP_MIN_MS) {
+      playheadMs = null;
+      return;
+    }
     clipStartMs = nextStart;
     clipEndMs = Math.max(Math.min(nextStart + CLIP_LEN_MS, Date.now()), nextStart + CLIP_MIN_MS);
     clipPlayEndMs = null;
@@ -554,42 +616,75 @@
     {/each}
   </select>
   <Picks
-    picks={[["", "identities_filter_all"], ["person", "identities_filter_person"], ["vehicle", "identities_filter_vehicle"], ["pet", "identities_filter_pet"]].map(([key, word]) => ({ key, label: t(word as never) }))}
+    picks={[
+      ["", "identities_filter_all"],
+      ["person", "identities_filter_person"],
+      ["vehicle", "identities_filter_vehicle"],
+      ["pet", "identities_filter_pet"],
+    ].map(([key, word]) => ({ key, label: t(word as never) }))}
     chosen={[classGroup]}
     onpick={(k) => (classGroup = k as typeof classGroup)}
   />
   <Picks
-    picks={(["hour", "today", "yesterday", "7d", "all"] as const).map((key) => ({ key, label: t(`events_range_${key}`) }))}
+    picks={(["hour", "today", "yesterday", "7d", "all"] as const).map((key) => ({
+      key,
+      label: t(`events_range_${key}`),
+    }))}
     chosen={customDate ? [] : [rangePreset]}
-    onpick={(k) => pickPreset(k as typeof rangePreset)}
+    onpick={(k) => {
+      pickPreset(k as typeof rangePreset);
+    }}
   />
 
   <!-- Pick a specific day to browse older footage; scrub the timeline for the
        exact time. Overrides the range presets when set. -->
   <div class="flex items-center gap-1">
-    <Button size="small" square label={t("activity_prev_day")} onclick={() => shiftDay(-1)}>‹</Button>
+    <Button
+      size="small"
+      square
+      label={t("activity_prev_day")}
+      onclick={() => {
+        shiftDay(-1);
+      }}
+    >
+      ‹
+    </Button>
     <input
       type="date"
       max={todayYmd()}
       bind:value={customDate}
-      class="w-[9rem] px-2 py-1 text-s dark:[color-scheme:dark] {customDate ? 'border-baba-accent' : ''}"
+      class="w-[9rem] px-2 py-1 text-s dark:[color-scheme:dark] {customDate
+        ? 'border-baba-accent'
+        : ''}"
     />
     <Button
       size="small"
       square
       label={t("activity_next_day")}
-      onclick={() => shiftDay(1)}
+      onclick={() => {
+        shiftDay(1);
+      }}
       disabled={!customDate || customDate >= todayYmd()}
-    >›</Button>
+    >
+      ›
+    </Button>
   </div>
 
   <label class="flex items-center gap-2 text-s text-baba-text-muted">
-    <Toggle size="small" checked={showSuppressed} onclick={() => { showSuppressed = !showSuppressed; load(); }} />
+    <Toggle
+      size="small"
+      checked={showSuppressed}
+      onclick={() => {
+        showSuppressed = !showSuppressed;
+        void load();
+      }}
+    />
     {t("sightings_show_suppressed")}
   </label>
 
   <span class="ml-auto text-s text-baba-text-faint">
-    {formatNumber(shown.length)} {t("sightings_count_suffix")}
+    {formatNumber(shown.length)}
+    {t("sightings_count_suffix")}
   </span>
   <Hint text={t("hint_activity_visits")} article="activity-and-visits" />
 </div>
@@ -610,7 +705,11 @@
   />
 {/if}
 
-<svelte:window onkeydown={(e) => { if (e.key === "Escape" && active) closePlayer(); }} />
+<svelte:window
+  onkeydown={(e: KeyboardEvent) => {
+    if (e.key === "Escape" && active) closePlayer();
+  }}
+/>
 
 <!-- Inline player — only takes space once something is playing. Sticky so it
      stays in view while scrolling a long feed (no jump-to-top on play).
@@ -626,7 +725,9 @@
       title={t("activity_player_close")}
       aria-label={t("activity_player_close")}
       class="absolute right-2 top-2 z-10 grid h-8 w-8 place-items-center rounded-full bg-black/70 text-xl leading-none text-white hover:bg-black/90"
-    >×</button>
+    >
+      ×
+    </button>
     {#key clipStartMs}
       <!-- svelte-ignore a11y_media_has_caption -->
       <video
@@ -649,107 +750,150 @@
 
 <!-- Feed -->
 <div class="mt-6">
-{#if loading}
-  <p class="text-baba-text-faint">{t("cameras_loading")}</p>
-{:else if error}
-  <p class="text-red-400">{error}</p>
-{:else if shown.length === 0}
-  <p class="rounded border border-baba-border bg-baba-panel p-4 text-m text-baba-text-faint">
-    {t("sightings_empty")}
-  </p>
-{:else}
-  {#if truncated}
-    <p
-      class="mb-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-s text-amber-200"
-    >
-      {t("sightings_truncated")}
+  {#if loading}
+    <p class="text-baba-text-faint">{t("cameras_loading")}</p>
+  {:else if error}
+    <p class="text-red-400">{error}</p>
+  {:else if shown.length === 0}
+    <p class="rounded border border-baba-border bg-baba-panel p-4 text-m text-baba-text-faint">
+      {t("sightings_empty")}
     </p>
-  {/if}
-  <ul class="space-y-2">
-    {#each shown as s (s.id)}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <li
-        class="flex items-stretch gap-3 rounded-lg border border-baba-border bg-baba-panel p-3 transition-colors {s.recording ? 'cursor-pointer hover:border-baba-accent/60 hover:bg-baba-panel-2' : 'opacity-70'}"
-        role={s.recording ? 'button' : undefined}
-        tabindex={s.recording ? 0 : -1}
-        aria-disabled={s.recording ? undefined : 'true'}
-        onclick={() => playSighting(s)}
-        onkeydown={(e) => {
-          if (s.recording && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); playSighting(s); }
-        }}
+  {:else}
+    {#if truncated}
+      <p
+        class="mb-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-s text-amber-200"
       >
-        <div class="relative h-20 w-32 shrink-0 overflow-hidden rounded bg-black">
-          {#if s.thumbnail_path}
-            <!-- Scene thumbnail with the detection box already baked in (see
+        {t("sightings_truncated")}
+      </p>
+    {/if}
+    <ul class="space-y-2">
+      {#each shown as s (s.id)}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <li
+          class="flex items-stretch gap-3 rounded-lg border border-baba-border bg-baba-panel p-3 transition-colors {s.recording
+            ? 'cursor-pointer hover:border-baba-accent/60 hover:bg-baba-panel-2'
+            : 'opacity-70'}"
+          role={s.recording ? "button" : undefined}
+          tabindex={s.recording ? 0 : -1}
+          aria-disabled={s.recording ? undefined : "true"}
+          onclick={() => {
+            playSighting(s);
+          }}
+          onkeydown={(e) => {
+            if (s.recording && (e.key === "Enter" || e.key === " ")) {
+              e.preventDefault();
+              playSighting(s);
+            }
+          }}
+        >
+          <div class="relative h-20 w-32 shrink-0 overflow-hidden rounded bg-black">
+            {#if s.thumbnail_path}
+              <!-- Scene thumbnail with the detection box already baked in (see
                  event-manager SnapshotBaker) — replaces the old play button; the
                  whole row is clickable and plays anyway. Shows WHAT was detected
                  at a glance, e.g. a "dog" that's actually the robot mower. -->
-            <img src={thumbnailUrl(s.thumbnail_path)} alt="" class="h-full w-full object-cover" loading="lazy" />
-          {:else if s.crop_path}
-            <img src={thumbnailUrl(s.crop_path)} alt="" class="h-full w-full object-cover" loading="lazy" />
-          {:else}
-            <div class="grid h-full w-full place-items-center text-s text-baba-text-faint">—</div>
-          {/if}
-          {#if s.plate_text}
-            <!-- A plate is not appearance, so it is not the amber "guessed from
+              <img
+                src={thumbnailUrl(s.thumbnail_path)}
+                alt=""
+                class="h-full w-full object-cover"
+                loading="lazy"
+              />
+            {:else if s.crop_path}
+              <img
+                src={thumbnailUrl(s.crop_path)}
+                alt=""
+                class="h-full w-full object-cover"
+                loading="lazy"
+              />
+            {:else}
+              <div class="grid h-full w-full place-items-center text-s text-baba-text-faint">—</div>
+            {/if}
+            {#if s.plate_text}
+              <!-- A plate is not appearance, so it is not the amber "guessed from
                  body" badge and not the face one either. It shows what was read,
                  because that is checkable by eye against the car. -->
-            <span class="absolute right-1 top-1 font-mono [--tag-font:var(--fs-2xs)]"><Tag tone="busy" onpicture>{formatPlate(s.plate_text)}</Tag></span>
-          {:else if s.face_verified}
-            <span class="absolute right-1 top-1 [--tag-font:var(--fs-2xs)]"><Tag tone="ok" onpicture>✓ {t("identities_sighting_face")}</Tag></span>
-          {:else if s.identity}
-            <span class="absolute right-1 top-1 [--tag-font:var(--fs-2xs)]"><Tag tone="warn" onpicture>✓ {t("identities_sighting_no_face")}</Tag></span>
-          {/if}
-        </div>
-
-        <div class="flex min-w-0 flex-1 flex-col justify-between">
-          <div class="flex items-baseline gap-2">
-            <span
-              class="text-m font-semibold"
-              class:text-emerald-400={s.identity && s.face_verified}
-              class:text-amber-300={s.identity && !s.face_verified}
-            >
-              {#if s.identity}{s.identity.name}{:else}<span class="text-baba-text-muted">{s.class_name}</span>{/if}
-            </span>
-            <span class="text-s text-baba-text-faint">{t("sightings_on")} {s.camera.name}</span>
-            <span class="ml-auto text-s text-baba-text-faint">
-              <!-- Same date · start – end (dur) notation for every row; an
-                   arrival/departure just carries a small kind badge before it. -->
-              {#if s.kind === "left_with_vehicle"}<span class="text-baba-accent">🚗 {t("activity_left_with_vehicle")}{#if s.vehicle_name} — {s.vehicle_name}{/if}</span> · {/if}
-              <!-- The person who drove off in it, folded onto the car's own row
-                   rather than repeated as a second blank one beside it. -->
-              {#if s.left_with}<span class="text-baba-accent">🚗 {t("activity_left_with_vehicle")} — {s.left_with}</span> · {/if}
-              {#if s.kind === "arrival"}<span class="text-baba-accent">⬇️ {t("activity_arrived")}</span> · {/if}
-              {#if s.kind === "departure"}<span class="text-baba-accent">🅿 {t("activity_parked_for")} {fmtClock(s.visit_duration_s)}</span>
-                <span class="text-baba-accent">⬆️ {t("activity_departed")}</span> · {/if}
-              {dt.day(s.started_at)} · {dt.hms(s.started_at)} – {dt.hms(s.ended_at)}
-              <span class="text-baba-text-muted">({formatDuration(s.duration_s)})</span>
-            </span>
-          </div>
-
-          <div class="mt-1 flex flex-wrap items-center gap-1">
-            {#if s.zones.length === 0}
-              <span class="text-s text-baba-text-faint">{t("sightings_no_zones")}</span>
-            {:else}
-              {#each s.zones as z (z.zone_id)}
-                <Tag tone="quiet">
-                  {z.zone_name ?? "?"}
-                  {#if z.dwell_s > 0}
-                    <span class="text-baba-text-faint">· {formatDuration(z.dwell_s)}</span>
-                  {/if}
-                </Tag>
-              {/each}
+              <span class="absolute right-1 top-1 font-mono [--tag-font:var(--fs-2xs)]">
+                <Tag tone="busy" onpicture>{formatPlate(s.plate_text)}</Tag>
+              </span>
+            {:else if s.face_verified}
+              <span class="absolute right-1 top-1 [--tag-font:var(--fs-2xs)]">
+                <Tag tone="ok" onpicture>✓ {t("identities_sighting_face")}</Tag>
+              </span>
+            {:else if s.identity}
+              <span class="absolute right-1 top-1 [--tag-font:var(--fs-2xs)]">
+                <Tag tone="warn" onpicture>✓ {t("identities_sighting_no_face")}</Tag>
+              </span>
             {/if}
-            <span class="ml-auto text-2xs text-baba-text-faint">
-              {s.track_count} {t("sightings_tracks")} · {s.observations} {t("sightings_observations")}
-              {#if !s.recording}· <span class="text-baba-text-muted">{t("events_no_recording")}</span>{/if}
-            </span>
           </div>
-        </div>
-      </li>
-    {/each}
-  </ul>
-{/if}
+
+          <div class="flex min-w-0 flex-1 flex-col justify-between">
+            <div class="flex items-baseline gap-2">
+              <span
+                class="text-m font-semibold"
+                class:text-emerald-400={s.identity && s.face_verified}
+                class:text-amber-300={s.identity && !s.face_verified}
+              >
+                {#if s.identity}{s.identity.name}{:else}<span class="text-baba-text-muted">
+                    {s.class_name}
+                  </span>{/if}
+              </span>
+              <span class="text-s text-baba-text-faint">{t("sightings_on")} {s.camera.name}</span>
+              <span class="ml-auto text-s text-baba-text-faint">
+                <!-- Same date · start – end (dur) notation for every row; an
+                   arrival/departure just carries a small kind badge before it. -->
+                {#if s.kind === "left_with_vehicle"}<span class="text-baba-accent">
+                    🚗 {t("activity_left_with_vehicle")}{#if s.vehicle_name}
+                      — {s.vehicle_name}{/if}
+                  </span> ·
+                {/if}
+                <!-- The person who drove off in it, folded onto the car's own row
+                   rather than repeated as a second blank one beside it. -->
+                {#if s.left_with}<span class="text-baba-accent">
+                    🚗 {t("activity_left_with_vehicle")} — {s.left_with}
+                  </span> ·
+                {/if}
+                {#if s.kind === "arrival"}<span class="text-baba-accent">
+                    ⬇️ {t("activity_arrived")}
+                  </span> ·
+                {/if}
+                {#if s.kind === "departure"}<span class="text-baba-accent">
+                    🅿 {t("activity_parked_for")}
+                    {fmtClock(s.visit_duration_s)}
+                  </span>
+                  <span class="text-baba-accent">⬆️ {t("activity_departed")}</span> ·
+                {/if}
+                {dt.day(s.started_at)} · {dt.hms(s.started_at)} – {dt.hms(s.ended_at)}
+                <span class="text-baba-text-muted">({formatDuration(s.duration_s)})</span>
+              </span>
+            </div>
+
+            <div class="mt-1 flex flex-wrap items-center gap-1">
+              {#if s.zones.length === 0}
+                <span class="text-s text-baba-text-faint">{t("sightings_no_zones")}</span>
+              {:else}
+                {#each s.zones as z (z.zone_id)}
+                  <Tag tone="quiet">
+                    {z.zone_name ?? "?"}
+                    {#if z.dwell_s > 0}
+                      <span class="text-baba-text-faint">· {formatDuration(z.dwell_s)}</span>
+                    {/if}
+                  </Tag>
+                {/each}
+              {/if}
+              <span class="ml-auto text-2xs text-baba-text-faint">
+                {s.track_count}
+                {t("sightings_tracks")} · {s.observations}
+                {t("sightings_observations")}
+                {#if !s.recording}· <span class="text-baba-text-muted">
+                    {t("events_no_recording")}
+                  </span>{/if}
+              </span>
+            </div>
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
 </div>
 
 <!-- What the filters kept out of the feed. A zone dwell or the static
@@ -767,7 +911,9 @@
     {:else}
       <ul class="space-y-1">
         {#each suppressed as track (track.id)}
-          <li class="flex flex-wrap items-baseline gap-2 rounded border border-baba-border bg-baba-panel px-3 py-2 text-s">
+          <li
+            class="flex flex-wrap items-baseline gap-2 rounded border border-baba-border bg-baba-panel px-3 py-2 text-s"
+          >
             <span class="font-semibold text-baba-text-muted">{track.class_name}</span>
             <span class="text-baba-text-faint">{t("sightings_on")} {track.camera.name}</span>
             <Tag tone="quiet">
@@ -775,7 +921,10 @@
             </Tag>
             <span class="ml-auto text-baba-text-faint">
               {dt.day(track.started_at)} · {dt.hms(track.started_at)} – {dt.hms(track.ended_at)}
-              <span class="text-baba-text-muted">({track.observations} {t("sightings_observations")})</span>
+              <span class="text-baba-text-muted">
+                ({track.observations}
+                {t("sightings_observations")})
+              </span>
             </span>
           </li>
         {/each}

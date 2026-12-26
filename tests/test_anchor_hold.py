@@ -59,8 +59,16 @@ def _arm(hold, tid, ts):
     import numpy as np
     from baba_core.wire import TrackWire
 
-    wire = TrackWire(track_id=tid, x1=400, y1=400, x2=460, y2=560,
-                     class_id=PERSON, class_name="person", confidence=0.8)
+    wire = TrackWire(
+        track_id=tid,
+        x1=400,
+        y1=400,
+        x2=460,
+        y2=560,
+        class_id=PERSON,
+        class_name="person",
+        confidence=0.8,
+    )
     asyncio.run(hold.note("patio", wire, np.array([1.0, 0.0]), ts, 1000, 1000, None, arrived=True))
 
 
@@ -77,7 +85,7 @@ def test_a_full_registry_refuses_the_newcomer_and_keeps_the_sitter():
     for tid in range(1, _MAX_PER_CAMERA + 1):
         _arm(hold, tid, ts=1_000)
     sitter = hold._by_cam["patio"][1]
-    sitter.corroborated_ns = 0          # track long dead, held by appearance
+    sitter.corroborated_ns = 0  # track long dead, held by appearance
 
     _arm(hold, 999, ts=2_000)
 
@@ -166,9 +174,22 @@ def _anchored(cls=PERSON, **kw):
     from baba_tracker.anchor_hold import AnchorHold, _Anchor
 
     hold = AnchorHold(_Live(), classes=(PERSON, DOG, CAR), available=True)
-    fields = {"created_ns": 0, "corroborated_ns": TS, "identity_gid": "gid-7", "identity_name": "Marko", **kw}
-    a = _Anchor(bbox=SPOT, emb=_axis(0), class_id=cls, class_name="x", confidence=0.8,
-                state_since_ns=0, **fields)
+    fields = {
+        "created_ns": 0,
+        "corroborated_ns": TS,
+        "identity_gid": "gid-7",
+        "identity_name": "Marko",
+        **kw,
+    }
+    a = _Anchor(
+        bbox=SPOT,
+        emb=_axis(0),
+        class_id=cls,
+        class_name="x",
+        confidence=0.8,
+        state_since_ns=0,
+        **fields,
+    )
     hold._by_cam["patio"] = {7: a}
     return hold, a
 
@@ -176,8 +197,17 @@ def _anchored(cls=PERSON, **kw):
 def _live(tid, box=SPOT, cls=PERSON, age_s=5.0):
     from baba_core.wire import TrackWire
 
-    return TrackWire(track_id=tid, x1=box[0], y1=box[1], x2=box[2], y2=box[3], class_id=cls,
-                     class_name="x", confidence=0.8, first_seen_ns=int(TS - age_s * S))
+    return TrackWire(
+        track_id=tid,
+        x1=box[0],
+        y1=box[1],
+        x2=box[2],
+        y2=box[3],
+        class_id=cls,
+        class_name="x",
+        confidence=0.8,
+        first_seen_ns=int(TS - age_s * S),
+    )
 
 
 def _looks(views):
@@ -217,8 +247,11 @@ def test_the_closest_looking_live_track_takes_the_anchor_over():
 
     hold, _ = _anchored(misses=1, created_ns=3 * S)
     near = np.array([0.95, (1 - 0.95**2) ** 0.5, 0.0, 0.0])
-    out, cont = _sweep(hold, emitted=[_live(9, AWAY), _live(8, (100, 100, 160, 260))],
-                       emb_by_tid={8: _axis(0), 9: near})
+    out, cont = _sweep(
+        hold,
+        emitted=[_live(9, AWAY), _live(8, (100, 100, 160, 260))],
+        emb_by_tid={8: _axis(0), 9: near},
+    )
     assert out == []
     assert cont == {8: (7, "gid-7", "Marko")}
     assert hold._carried["patio"] == {8: (1, 3 * S)}
@@ -305,10 +338,13 @@ def test_door_handover_can_repeat_after_the_successor_settles():
     settled = msgspec.structs.replace(successor, motion_state="parked", x1=992, y1=373)
     asyncio.run(hold.note("patio", settled, _axis(0), TS + 36 * S, 1280, 576, None, arrived=True))
     next_id = msgspec.structs.replace(
-        _live(9, (899, 388, 1204, 574)), first_seen_ns=TS + 36_805_000_000,
+        _live(9, (899, 388, 1204, 574)),
+        first_seen_ns=TS + 36_805_000_000,
     )
     out, cont = _sweep(
-        hold, emitted=[next_id], ts=TS + 39 * S,
+        hold,
+        emitted=[next_id],
+        ts=TS + 39 * S,
         emb_by_tid={9: np.array([0.781, 0.62453, 0, 0])},
     )
     assert not out and cont[9][0] == 8
@@ -341,8 +377,12 @@ def test_a_track_younger_than_the_mayfly_window_does_not_take_over():
 
 def test_a_young_lookalike_carries_the_hold_through_a_mismatch():
     hold, a = _anchored()
-    out, _ = _sweep(hold, emitted=[_live(8, AWAY, age_s=1.0)], emb_by_tid={8: _axis(0)},
-                    crop_embed=_looks({SPOT: _axis(1)}))
+    out, _ = _sweep(
+        hold,
+        emitted=[_live(8, AWAY, age_s=1.0)],
+        emb_by_tid={8: _axis(0)},
+        crop_embed=_looks({SPOT: _axis(1)}),
+    )
     assert _held_boxes(out) == [(7, SPOT)]
     assert a.misses == 0
 

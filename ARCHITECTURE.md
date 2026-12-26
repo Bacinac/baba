@@ -36,23 +36,23 @@ restart: cameras, tracks, events, identities, recordings and settings.
 
 ## Components
 
-| Component | Role |
-|---|---|
-| `ingestor` | One decoder per enabled camera; writes frames to the shared-memory ring and adapts the frame rate to scene activity |
-| `detector` | Batched transformer detection (RT-DETRv2, D-FINE, RF-DETR) on the GPU; very wide frames are split into overlapping tiles |
-| `tracker` | Per-camera tracking (Norfair with OSNet appearance); motion state (moving, stationary, parked) and the activity verdict the ingestor follows |
-| `embedder` | Body embeddings (OSNet) and faces (YuNet, AuraFace, or selected BYOM models) for tracked objects, sampled from the ring and native recordings |
-| `event-manager` | Turns track lifecycles into durable tracks and events, zone entries, exits and dwell; thumbnails |
-| `state-evaluator` | DINOv2 scene states of fixed regions (a gate open, a garage door up), learnt from reference crops; swaps a camera to its plate profile while a headlight drowns the plate zone |
-| `plate-reader` | License plates read off native recorded segments minutes after the fact, on the CPU (BYOM models, off until named); the state-evaluator's image in a process of its own, so a read that outlives its deadline cannot stop scene evaluation |
-| `recorder` | Continuous recording per camera without transcoding, in segments, with tiered retention |
-| `doorbell` | Button presses from supported doorbells, as events |
-| `hwstats` | CPU, memory and GPU gauges for the System page |
-| `api` | REST and live updates (server-sent events), authentication, notification rules, zone drawing with SAM2, the AI assistant, database migrations |
-| `web` | SvelteKit interface; proxies the API and the live-view streams |
-| `nats` | Message bus |
-| `postgres` | Postgres 19 with pgvector |
-| `go2rtc` | Live view over WebRTC and snapshots |
+| Component         | Role                                                                                                                                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ingestor`        | One decoder per enabled camera; writes frames to the shared-memory ring and adapts the frame rate to scene activity                                                                                                                        |
+| `detector`        | Batched transformer detection (RT-DETRv2, D-FINE, RF-DETR) on the GPU; very wide frames are split into overlapping tiles                                                                                                                   |
+| `tracker`         | Per-camera tracking (Norfair with OSNet appearance); motion state (moving, stationary, parked) and the activity verdict the ingestor follows                                                                                               |
+| `embedder`        | Body embeddings (OSNet) and faces (YuNet, AuraFace, or selected BYOM models) for tracked objects, sampled from the ring and native recordings                                                                                              |
+| `event-manager`   | Turns track lifecycles into durable tracks and events, zone entries, exits and dwell; thumbnails                                                                                                                                           |
+| `state-evaluator` | DINOv2 scene states of fixed regions (a gate open, a garage door up), learnt from reference crops; swaps a camera to its plate profile while a headlight drowns the plate zone                                                             |
+| `plate-reader`    | License plates read off native recorded segments minutes after the fact, on the CPU (BYOM models, off until named); the state-evaluator's image in a process of its own, so a read that outlives its deadline cannot stop scene evaluation |
+| `recorder`        | Continuous recording per camera without transcoding, in segments, with tiered retention                                                                                                                                                    |
+| `doorbell`        | Button presses from supported doorbells, as events                                                                                                                                                                                         |
+| `hwstats`         | CPU, memory and GPU gauges for the System page                                                                                                                                                                                             |
+| `api`             | REST and live updates (server-sent events), authentication, notification rules, zone drawing with SAM2, the AI assistant, database migrations                                                                                              |
+| `web`             | SvelteKit interface; proxies the API and the live-view streams                                                                                                                                                                             |
+| `nats`            | Message bus                                                                                                                                                                                                                                |
+| `postgres`        | Postgres 19 with pgvector                                                                                                                                                                                                                  |
+| `go2rtc`          | Live view over WebRTC and snapshots                                                                                                                                                                                                        |
 
 ## Data flow
 
@@ -89,12 +89,12 @@ never cost footage.
 
 ## Storage
 
-| Store | Holds |
-|---|---|
+| Store                          | Holds                                                                                                                                              |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Postgres (`/state`, fast disk) | Cameras, zones and rules; tracks, events and their embeddings (HNSW indexes); identities and reference photos; recording index; users and settings |
-| Models (`/models`, fast disk) | ONNX models and the compiled engine caches |
-| Media (`/media`, slow disk) | Recordings, event clips and thumbnails |
-| Shared memory | The frame ring; nothing there survives a restart |
+| Models (`/models`, fast disk)  | ONNX models and the compiled engine caches                                                                                                         |
+| Media (`/media`, slow disk)    | Recordings, event clips and thumbnails                                                                                                             |
+| Shared memory                  | The frame ring; nothing there survives a restart                                                                                                   |
 
 Schema changes are numbered SQL files in `db/migrations`, applied in order by
 the API at start and recorded in `schema_versions`.
@@ -178,11 +178,11 @@ of it; video leaves the host only through a channel the operator connects.
 Everything runs in containers from one `docker-compose.yml`, with an override
 per hardware variant:
 
-| Variant | Detector | Other models | Decode | Frame ring |
-|---|---|---|---|---|
-| `nvidia` | TensorRT | ONNX Runtime (CUDA) | NVDEC | NV12 |
-| `intel` | OpenVINO | OpenVINO | VAAPI, or Quick Sync on an iGPU | NV12 |
-| `cpu` | ONNX Runtime | ONNX Runtime | software | RGB |
+| Variant  | Detector     | Other models        | Decode                          | Frame ring |
+| -------- | ------------ | ------------------- | ------------------------------- | ---------- |
+| `nvidia` | TensorRT     | ONNX Runtime (CUDA) | NVDEC                           | NV12       |
+| `intel`  | OpenVINO     | OpenVINO            | VAAPI, or Quick Sync on an iGPU | NV12       |
+| `cpu`    | ONNX Runtime | ONNX Runtime        | software                        | RGB        |
 
 Each service runs exactly one backend per job, derived from its variant, and
 refuses to start when that backend is unavailable; nothing falls back to the
@@ -223,7 +223,7 @@ it stays open across the day and the report says so.
 
 ## Repository layout
 
-```
+```text
 backends/     inference backends and video decoders, one package each
 core/         baba_core: frame ring, wire types, model helpers, shared logic
 services/     one directory per service listed above

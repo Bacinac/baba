@@ -11,10 +11,14 @@
 -- retention sweeper prunes tracks the same way. Nothing rebound it.
 
 UPDATE place_occupancy o
-   SET global_id = NULL, evidence = 'unknown'
- WHERE o.released_at IS NULL
-   AND o.global_id IS NOT NULL
-   AND NOT EXISTS (SELECT 1 FROM identity_labels il WHERE il.global_id = o.global_id);
+SET global_id = NULL, evidence = 'unknown'
+WHERE
+    o.released_at IS NULL
+    AND o.global_id IS NOT NULL
+    AND NOT EXISTS (
+        SELECT 1 FROM identity_labels AS il
+        WHERE il.global_id = o.global_id
+    );
 
 CREATE OR REPLACE FUNCTION place_forget_unlabelled() RETURNS trigger AS $$
 BEGIN
@@ -27,16 +31,20 @@ $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS identity_label_forgotten ON identity_labels;
 CREATE TRIGGER identity_label_forgotten
-    AFTER DELETE ON identity_labels
-    FOR EACH ROW EXECUTE FUNCTION place_forget_unlabelled();
+AFTER DELETE ON identity_labels
+FOR EACH ROW EXECUTE FUNCTION place_forget_unlabelled();
 
 UPDATE place_occupancy o
-   SET track_id = NULL
- WHERE o.track_id IS NOT NULL
-   AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.id = o.track_id);
+SET track_id = NULL
+WHERE
+    o.track_id IS NOT NULL
+    AND NOT EXISTS (
+        SELECT 1 FROM tracks AS t
+        WHERE t.id = o.track_id
+    );
 
 ALTER TABLE place_occupancy
-    DROP CONSTRAINT IF EXISTS place_occupancy_track_fk;
+DROP CONSTRAINT IF EXISTS place_occupancy_track_fk;
 ALTER TABLE place_occupancy
-    ADD CONSTRAINT place_occupancy_track_fk
-    FOREIGN KEY (track_id) REFERENCES tracks (id) ON DELETE SET NULL;
+ADD CONSTRAINT place_occupancy_track_fk
+FOREIGN KEY (track_id) REFERENCES tracks (id) ON DELETE SET NULL;

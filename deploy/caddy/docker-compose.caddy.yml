@@ -15,7 +15,6 @@
 #     ACME certs survive container restarts
 
 services:
-
   caddy:
     image: caddy:2-alpine
     container_name: baba-caddy
@@ -23,7 +22,7 @@ services:
     ports:
       - "80:80"
       - "443:443"
-      - "443:443/udp"  # HTTP/3
+      - "443:443/udp" # HTTP/3
     networks: [edge]
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro

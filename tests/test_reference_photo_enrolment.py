@@ -76,7 +76,9 @@ async def identity(conn, kind: str) -> object:
     gid = uuid4()
     await conn.execute(
         "INSERT INTO identity_labels (global_id, name, kind) VALUES ($1, $2, $3)",
-        gid, str(gid), kind,
+        gid,
+        str(gid),
+        kind,
     )
     return gid
 
@@ -127,7 +129,12 @@ def test_a_persons_body_reference_needs_a_usable_face(pg, tmp_path):
         assert result["label"]["reference_count"] == 1
         async with pool.acquire() as conn:
             (row,) = await rows(conn, gid)
-        assert (row["body"], row["face"], row["face_embedding_model"], row["face_px"]) == (True, True, "m1", 60.0)
+        assert (row["body"], row["face"], row["face_embedding_model"], row["face_px"]) == (
+            True,
+            True,
+            "m1",
+            60.0,
+        )
         assert row["face_bbox"] == pytest.approx([0.1, 0.05, 0.7, 0.35])
         assert row["source"] == "upload"
         assert (tmp_path / row["photo_path"]).is_file()
@@ -144,7 +151,8 @@ def test_a_pets_body_reference_stands_without_a_face(pg, tmp_path):
                 INSERT INTO identity_reference_photos (global_id, photo_path, body_embedding)
                 VALUES ($1, 'reference_photos/old.jpg', $2::text::vector)
                 """,
-                gid, literal(unit(5)),
+                gid,
+                literal(unit(5)),
             )
         req = request(
             pool,
@@ -153,13 +161,21 @@ def test_a_pets_body_reference_stands_without_a_face(pg, tmp_path):
             faces=Faces({1: None, 2: (unit(12), box(30)), 3: None}),
         )
         result = await _persist_reference_photos(
-            req, gid, USER, [crop(1), crop(2), crop(3)], [], "from_tracks", candidate_labels=["a", "b", "c"]
+            req,
+            gid,
+            USER,
+            [crop(1), crop(2), crop(3)],
+            [],
+            "from_tracks",
+            candidate_labels=["a", "b", "c"],
         )
         assert (result["used"], result["faces_detected"]) == (2, 0)
         assert result["skipped"] == ["a: near-duplicate of existing reference (identical)"]
         async with pool.acquire() as conn:
             got = await rows(conn, gid)
-        assert [(r["body"], r["face"], r["face_px"], r["face_bbox"]) for r in got] == [(True, False, None, None)] * 3
+        assert [(r["body"], r["face"], r["face_px"], r["face_bbox"]) for r in got] == [
+            (True, False, None, None)
+        ] * 3
 
     run(pg, body)
 
@@ -173,7 +189,8 @@ def test_a_face_only_import_keeps_faces_and_stores_no_body(pg, tmp_path):
                 INSERT INTO identity_reference_photos (global_id, photo_path, face_embedding)
                 VALUES ($1, 'reference_photos/old.jpg', $2::text::vector)
                 """,
-                gid, literal(unit(23)),
+                gid,
+                literal(unit(23)),
             )
         req = request(pool, tmp_path, faces=Faces({}))
         result = await _persist_reference_photos(
@@ -199,9 +216,9 @@ def test_a_face_only_import_keeps_faces_and_stores_no_body(pg, tmp_path):
         async with pool.acquire() as conn:
             got = await rows(conn, gid)
         new = [r for r in got if r["origin_ref"] is not None]
-        assert [(r["body"], r["face"], r["face_px"], r["face_bbox"], r["origin_ref"]) for r in new] == [
-            (False, True, 80.0, [0.0, 0.0, 1.0, 1.0], "face:1")
-        ]
+        assert [
+            (r["body"], r["face"], r["face_px"], r["face_bbox"], r["origin_ref"]) for r in new
+        ] == [(False, True, 80.0, [0.0, 0.0, 1.0, 1.0], "face:1")]
 
     run(pg, body)
 
@@ -211,7 +228,9 @@ def test_a_face_only_import_detects_faces_itself_without_vectors(pg, tmp_path):
         async with pool.acquire() as conn:
             gid = await identity(conn, "person")
         req = request(pool, tmp_path, faces=Faces({1: (unit(30), box(50)), 2: None}))
-        result = await _persist_reference_photos(req, gid, USER, [crop(1), crop(2)], [], "immich", face_only=True)
+        result = await _persist_reference_photos(
+            req, gid, USER, [crop(1), crop(2)], [], "immich", face_only=True
+        )
         assert (result["used"], result["faces_detected"]) == (1, 1)
         assert result["skipped"] == ["crop 2: no face found by BABA's detector"]
         async with pool.acquire() as conn:
@@ -256,13 +275,17 @@ def test_an_unknown_identity_gets_a_label_row(pg, tmp_path):
         ({"faces": Faces({})}, False, "BABA_EMBEDDER_MODEL"),
     ],
 )
-def test_enrolment_refuses_loudly_when_a_model_is_missing(pg, tmp_path, kwargs, face_only, fragment):
+def test_enrolment_refuses_loudly_when_a_model_is_missing(
+    pg, tmp_path, kwargs, face_only, fragment
+):
     async def body(pool):
         async with pool.acquire() as conn:
             gid = await identity(conn, "person")
         req = request(pool, tmp_path, **kwargs)
         with pytest.raises(HTTPException) as e:
-            await _persist_reference_photos(req, gid, USER, [crop(1)], [], "upload", face_only=face_only)
+            await _persist_reference_photos(
+                req, gid, USER, [crop(1)], [], "upload", face_only=face_only
+            )
         assert e.value.status_code == 503
         assert fragment in e.value.detail
 

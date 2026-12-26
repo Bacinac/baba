@@ -93,4 +93,3 @@ def _zone_class_rule(
     if rule is None:
         return _ZONE_CLASS_REJECTED
     return rule
-

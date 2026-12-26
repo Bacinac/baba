@@ -24,8 +24,24 @@ def _s(*confidences):
 def test_the_repeated_tail_does_not_extend_the_visit():
     """Measured shape of the real pass: five distinct readings, then a frozen
     one repeated until the tracker gave up."""
-    end, n = evidence_end(_s(0.95, 0.92, 0.93, 0.92, 0.96, 0.94, 0.935, 0.935,
-                             0.935, 0.935, 0.935, 0.935, 0.935, 0.935))
+    end, n = evidence_end(
+        _s(
+            0.95,
+            0.92,
+            0.93,
+            0.92,
+            0.96,
+            0.94,
+            0.935,
+            0.935,
+            0.935,
+            0.935,
+            0.935,
+            0.935,
+            0.935,
+            0.935,
+        )
+    )
     assert end == T0 + timedelta(seconds=6)
     assert n == 7
 

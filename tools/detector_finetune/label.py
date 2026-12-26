@@ -14,7 +14,7 @@ import random
 from pathlib import Path
 
 from PIL import Image
-from rfdetr.assets.coco_classes import COCO_CLASSES
+from rfdetr.assets.coco_classes import COCO_CLASSES  # pyright: ignore[reportMissingImports] — installed only in the detector_finetune image
 from teacher import Teacher
 
 SHORT, LONG_CAP = 576, 2048
@@ -43,19 +43,28 @@ def main() -> None:
             w, h = img.size
             s = min(SHORT / min(w, h), LONG_CAP / max(w, h))
             w2, h2 = round(w * s), round(h * s)
-            img.resize((w2, h2), Image.BILINEAR).save(args.ds / split / name, quality=92)
+            img.resize((w2, h2), Image.Resampling.BILINEAR).save(args.ds / split / name, quality=92)
             iid = len(images) + 1
             images.append({"id": iid, "file_name": name, "width": w2, "height": h2})
             for c, sc, x1, y1, x2, y2 in boxes:
-                anns.append({"id": len(anns) + 1, "image_id": iid, "category_id": c, "iscrowd": 0,
-                             "bbox": [x1 * s, y1 * s, (x2 - x1) * s, (y2 - y1) * s],
-                             "area": (x2 - x1) * (y2 - y1) * s * s, "score": sc})
+                anns.append(
+                    {
+                        "id": len(anns) + 1,
+                        "image_id": iid,
+                        "category_id": c,
+                        "iscrowd": 0,
+                        "bbox": [x1 * s, y1 * s, (x2 - x1) * s, (y2 - y1) * s],
+                        "area": (x2 - x1) * (y2 - y1) * s * s,
+                        "score": sc,
+                    }
+                )
                 label = COCO_CLASSES.get(c, str(c))
                 counts[label] = counts.get(label, 0) + 1
             if n % 200 == 0:
                 print(split, n, len(anns), flush=True)
         (args.ds / "annotations" / f"instances_{split}.json").write_text(
-            json.dumps({"images": images, "annotations": anns, "categories": cats}))
+            json.dumps({"images": images, "annotations": anns, "categories": cats})
+        )
     print(sorted(counts.items(), key=lambda kv: -kv[1])[:25])
 
 

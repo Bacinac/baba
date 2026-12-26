@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { IdentitySummary } from "#lib/api/index.js";
 import { identitySections, sectionOf } from "./identities";
 
-function named(name: string, kind: string | null, opts: { affiliation?: string; resident?: boolean; class_name?: string } = {}): IdentitySummary {
+function named(
+  name: string,
+  kind: string | null,
+  opts: { affiliation?: string; resident?: boolean; class_name?: string } = {},
+): IdentitySummary {
   return {
     global_id: `${kind}-${name}`,
     class_id: 0,
@@ -16,10 +20,17 @@ function named(name: string, kind: string | null, opts: { affiliation?: string; 
     nearest_dist: null,
     face_confirmed: false,
     label: {
-      name, kind, tags: [], affiliation: opts.affiliation ?? "unknown", resident: opts.resident ?? false,
-      species: null, plate: null, source: "manual", has_reference_embedding: false,
+      name,
+      kind,
+      tags: [],
+      affiliation: opts.affiliation ?? "unknown",
+      resident: opts.resident ?? false,
+      species: null,
+      plate: null,
+      source: "manual",
+      has_reference_embedding: false,
     },
-  } as IdentitySummary;
+  };
 }
 
 describe("identitySections", () => {
@@ -35,7 +46,7 @@ describe("identitySections", () => {
       named("Fido", "pet", { class_name: "dog" }),
       named("Dostavljač", "person", { affiliation: "delivery" }),
     ]);
-    expect(sections.map(([s, ids]) => [s, ids.map((i) => i.label!.name)])).toEqual([
+    expect(sections.map(([s, ids]) => [s, ids.map((i) => i.label?.name)])).toEqual([
       ["person", ["Ana", "Šime", "Vesna", "Dostavljač"]],
       ["vehicle", ["Bruno", "Ante", "Zoran"]],
       ["pet", ["Fido", "Mica"]],

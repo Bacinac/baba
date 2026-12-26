@@ -80,17 +80,21 @@ async def list_tunables(request: Request) -> list[Tunable]:
             if not isinstance(default, int | float):
                 default = b.lo
             value = stored.get(name)
-            is_set = isinstance(value, int | float) and not isinstance(value, bool)
+            set_value = (
+                float(value)
+                if isinstance(value, int | float) and not isinstance(value, bool)
+                else None
+            )
             out.append(
                 Tunable(
                     name=name,
                     group=group,
-                    value=float(value) if is_set else float(default),
+                    value=set_value if set_value is not None else float(default),
                     default=float(default),
                     lo=b.lo,
                     hi=b.hi,
                     help_key=b.help_key,
-                    is_set=is_set,
+                    is_set=set_value is not None,
                 )
             )
     return out
@@ -149,6 +153,6 @@ async def put_tunables(
         user=user,
         resource_type="tunables",
         op="update",
-        payload={"after": {k: v for k, v in body.values.items()}},
+        payload={"after": dict(body.values.items())},
     )
     return await list_tunables(request)

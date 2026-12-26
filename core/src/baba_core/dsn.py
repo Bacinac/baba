@@ -12,6 +12,14 @@ is right for the bundled non-TLS pg.
 from __future__ import annotations
 
 import os
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import asyncpg
+    from asyncpg.pool import PoolConnectionProxy
+
+# A connection of its own or one a pool lent: both answer the same queries.
+type PgConn = asyncpg.Connection | PoolConnectionProxy
 
 
 def dsn_from_env() -> str:

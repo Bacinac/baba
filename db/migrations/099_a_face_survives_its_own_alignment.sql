@@ -38,13 +38,13 @@
 ALTER TABLE track_embedding_samples ADD COLUMN face_realigned boolean;
 
 COMMENT ON COLUMN track_embedding_samples.face_realigned IS
-    'True when the detector still finds a face in this sample''s aligned '
-    '112x112 crop. Separates a head seen from above or behind from a face '
-    'turned toward the camera, which the landmark residual cannot. NULL = not '
-    'measured (pre-099); never read NULL as false.';
+'True when the detector still finds a face in this sample''s aligned '
+'112x112 crop. Separates a head seen from above or behind from a face '
+'turned toward the camera, which the landmark residual cannot. NULL = not '
+'measured (pre-099); never read NULL as false.';
 
 -- The canonical-face pick and the native re-read both rank a track's samples
 -- by this first, so it joins the existing partial index on the same rows.
 CREATE INDEX IF NOT EXISTS track_embedding_samples_face_realigned_idx
-    ON track_embedding_samples (track_id, face_realigned)
-    WHERE face_embedding IS NOT NULL;
+ON track_embedding_samples (track_id, face_realigned)
+WHERE face_embedding IS NOT NULL;

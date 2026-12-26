@@ -13,11 +13,11 @@
 -- demotion is one strike or N.
 
 ALTER TABLE tracks
-    ADD COLUMN IF NOT EXISTS face_verified BOOLEAN NOT NULL DEFAULT false,
-    ADD COLUMN IF NOT EXISTS face_confirmations INTEGER NOT NULL DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS face_negations INTEGER NOT NULL DEFAULT 0;
+ADD COLUMN IF NOT EXISTS face_verified BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN IF NOT EXISTS face_confirmations INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN IF NOT EXISTS face_negations INTEGER NOT NULL DEFAULT 0;
 
 -- Partial index so the "verified body pool" kNN scan stays cheap.
 CREATE INDEX IF NOT EXISTS tracks_face_verified_embedding_idx
-    ON tracks USING hnsw (embedding vector_cosine_ops)
-    WHERE embedding IS NOT NULL AND face_verified = true;
+ON tracks USING hnsw (embedding vector_cosine_ops)
+WHERE embedding IS NOT null AND face_verified = true;

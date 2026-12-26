@@ -45,9 +45,7 @@ class Naming:
         return None
 
 
-def reference_kind_for_class(
-    class_id: int, config: EventManagerConfig
-) -> tuple[str | None, float]:
+def reference_kind_for_class(class_id: int, config: EventManagerConfig) -> tuple[str | None, float]:
     """Map a track's majority class to its non-person identity `kind` and the
     body-reference distance threshold. Persons return (None, 0.0) — they never
     body-reference-match; identity is face-only. So do VEHICLES: measured on
@@ -104,7 +102,10 @@ async def _face_match(
            )
          GROUP BY t.id, t.global_id ORDER BY dist LIMIT 16
         """,  # noqa: S608
-        *face_args(config), track_id, config.reid_confident_face_score, config.reid_window_days,
+        *face_args(config),
+        track_id,
+        config.reid_confident_face_score,
+        config.reid_window_days,
     )
     hit, rival_gap = face_match_survives_rivals(list(face_rows or []))
     if hit is None:
@@ -112,7 +113,9 @@ async def _face_match(
             log.info(
                 "face re-ID declined on cam=%s track=%s: nearest %.3f and the next "
                 "identity only %.3f further — the neighbourhood cannot tell them apart",
-                cam_slug, local_tid, float(face_rows[0]["dist"]),
+                cam_slug,
+                local_tid,
+                float(face_rows[0]["dist"]),
                 rival_gap if rival_gap is not None else -1.0,
             )
         return None

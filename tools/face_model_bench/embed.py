@@ -9,6 +9,7 @@ import logging
 import sys
 import time
 from pathlib import Path
+from typing import cast
 
 import cv2
 import numpy as np
@@ -103,7 +104,7 @@ def run_lvface(name: str, filename: str, flip: bool = False):
     def one(x):
         a = ((x.astype(np.float32) / 255.0) - 0.5) / 0.5
         a = np.ascontiguousarray(a.transpose(2, 0, 1)[None])
-        return s.run(None, {inp: a})[0][0]
+        return cast("list[np.ndarray]", s.run(None, {inp: a}))[0][0]
 
     t = time.time()
     imgs = np.concatenate([ref_imgs, probe_imgs])
@@ -115,14 +116,14 @@ def run_lvface(name: str, filename: str, flip: bool = False):
 
 
 def run_facemoe(name: str, filename: str):
-    import torch
-    from backbones import get_model
+    import torch  # pyright: ignore[reportMissingImports] — installed only in the face_model_bench image
+    from backbones import get_model  # pyright: ignore[reportMissingImports] — installed only in the face_model_bench image
 
     model = get_model("swin_moe", dropout=0.0, fp16=False, num_features=512, num_experts=3, k=2)
     sd = torch.load(str(MODELS / filename), map_location="cpu", weights_only=False)
     if isinstance(sd, dict) and "state_dict" in sd:
         sd = sd["state_dict"]
-    sd = {k[7:] if k.startswith("module.") else k: v for k, v in sd.items()}
+    sd = {k.removeprefix("module."): v for k, v in sd.items()}
     missing, unexpected = model.load_state_dict(sd, strict=False)
     print(f"{name}: missing={len(missing)} unexpected={len(unexpected)}")
     if missing:
@@ -178,4 +179,4 @@ for m in which:
             raise SystemExit(f"unknown model {m}")
         np.save(OUT / f"emb_{m}.npy", e)
     except Exception:  # report and carry on with the others
-        logging.exception("%s: FAILED", m)
+        logging.getLogger(__name__).exception("%s: FAILED", m)

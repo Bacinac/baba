@@ -66,7 +66,10 @@ class RosterNatsBridge:
             name="api-roster-bridge",
         )
         await self._listener.start()
-        log.info("roster→NATS bridge listening on cameras_changed/zones_changed/detection_rules_changed (+ %s)", _REQUEST)
+        log.info(
+            "roster→NATS bridge listening on cameras_changed/zones_changed/detection_rules_changed (+ %s)",
+            _REQUEST,
+        )
 
     def _on_notify(self, _channel: str, _payload: str) -> None:
         self._tasks.spawn(self._publish())
@@ -125,8 +128,12 @@ class RosterNatsBridge:
                 # (Shed's view and West's) are known to be one place. `null`
                 # for a region that stands for itself, published rather than
                 # omitted: "watches no place" is a statement, not a gap.
-                {"id": str(r["id"]), "name": r["name"],
-                 "states": list(r["states"] or []), "place": r["place"]}
+                {
+                    "id": str(r["id"]),
+                    "name": r["name"],
+                    "states": list(r["states"] or []),
+                    "place": r["place"],
+                }
             )
 
         rows = await self._pool.fetch(
@@ -155,7 +162,9 @@ class RosterNatsBridge:
                     # `id` is the camera's API identity (events/recordings queries) —
                     # DIDA's proxy needs it; slugs stay the NATS/go2rtc identity.
                     "id": str(r["camera_id"]),
-                    "slug": slug_, "name": r["camera_name"], "enabled": r["camera_enabled"],
+                    "slug": slug_,
+                    "name": r["camera_name"],
+                    "enabled": r["camera_enabled"],
                     # Doorbell presses ride their own subject (baba.bell.<uuid>)
                     # because a press is an EVENT, not state — this flag is how a
                     # consumer knows the camera has one at all.
@@ -169,12 +178,16 @@ class RosterNatsBridge:
             rules = r["rules"]
             rules = json.loads(rules) if isinstance(rules, str) else (rules or {})
             classes = sorted((rules.get("enabled_classes") or {}).keys())
-            cams[slug_]["zones"].append({
-                # Identity, not the name — a renamed zone must keep its entity.
-                "id": str(r["zone_id"]),
-                "name": r["zone_name"], "kind": r["zone_kind"],
-                "enabled": r["zone_enabled"], "classes": classes,
-            })
+            cams[slug_]["zones"].append(
+                {
+                    # Identity, not the name — a renamed zone must keep its entity.
+                    "id": str(r["zone_id"]),
+                    "name": r["zone_name"],
+                    "kind": r["zone_kind"],
+                    "enabled": r["zone_enabled"],
+                    "classes": classes,
+                }
+            )
         return json.dumps({"cameras": list(cams.values())}).encode()
 
     async def _publish(self) -> None:

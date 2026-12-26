@@ -29,19 +29,19 @@
 -- migration and for samples with no face; ORDER BY must use NULLS LAST.
 
 ALTER TABLE track_embedding_samples
-    ADD COLUMN IF NOT EXISTS face_score real;
+ADD COLUMN IF NOT EXISTS face_score real;
 ALTER TABLE track_embedding_samples
-    ADD COLUMN IF NOT EXISTS face_px real;
+ADD COLUMN IF NOT EXISTS face_px real;
 
 COMMENT ON COLUMN track_embedding_samples.face_score IS
-    'Face detector confidence for this sample''s face (0..1); NULL = no face / pre-060';
+'Face detector confidence for this sample''s face (0..1); NULL = no face / pre-060';
 COMMENT ON COLUMN track_embedding_samples.face_px IS
-    'Short side of the detected face box in px; proxy for inter-ocular distance';
+'Short side of the detected face box in px; proxy for inter-ocular distance';
 
 -- The canonical-face pick is per-track and runs once at finalize, so a plain
 -- index on (track_id, face_score) covers it without touching the insert-heavy
 -- path more than necessary. Partial: only rows that actually carry a face are
 -- ever ranked.
 CREATE INDEX IF NOT EXISTS track_embedding_samples_face_rank_idx
-    ON track_embedding_samples (track_id, face_score DESC)
-    WHERE face_embedding IS NOT NULL;
+ON track_embedding_samples (track_id, face_score DESC)
+WHERE face_embedding IS NOT NULL;

@@ -48,8 +48,8 @@ class _FakeOrt:
             raise RuntimeError(f"{CPU} failed to initialise")
         return SimpleNamespace(
             get_providers=lambda: bound,
-            get_inputs=lambda: [],
-            get_outputs=lambda: [],
+            get_inputs=list,
+            get_outputs=list,
             disable_fallback=lambda: None,
         )
 
@@ -64,12 +64,16 @@ def test_native_execution_failure_cannot_rebind_the_session_to_cpu():
         raise runtime.EPFail("GPU execution failed")
 
     session = SimpleNamespace(
-        _enable_fallback=True, _sess=SimpleNamespace(run=fail),
-        _providers=[CUDA], _fallback_providers=[CPU],
+        _enable_fallback=True,
+        _sess=SimpleNamespace(run=fail),
+        _providers=[CUDA],
+        _fallback_providers=[CPU],
         _outputs_meta=[SimpleNamespace(name="output")],
-        get_providers=lambda: [CUDA], set_providers=lambda providers: rebinds.append(providers),
+        get_providers=lambda: [CUDA],
+        set_providers=rebinds.append,
         _validate_graph_capture_run_api=lambda *_: None,
-        _validate_input=lambda *_: None, _validate_ortvalue_ownership=lambda *_: None,
+        _validate_input=lambda *_: None,
+        _validate_ortvalue_ownership=lambda *_: None,
     )
     session.disable_fallback = MethodType(Session.disable_fallback, session)
     check_bound_provider(session, CUDA, "test")
@@ -138,7 +142,9 @@ def test_nvidia_offers_onnxruntime_only_cuda(monkeypatch, model):
 def test_nvidia_with_a_failing_cuda_refuses_the_cpu_ort_bound_instead(monkeypatch, model):
     monkeypatch.setenv("BABA_VARIANT", "nvidia")
     _ort(monkeypatch, [CUDA, CPU], broken={CUDA})
-    with pytest.raises(RuntimeError, match=f"{CUDA} failed to initialise and onnxruntime bound {CPU}"):
+    with pytest.raises(
+        RuntimeError, match=f"{CUDA} failed to initialise and onnxruntime bound {CPU}"
+    ):
         make_session(model)
 
 

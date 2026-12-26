@@ -1,0 +1,8 @@
+# Every finding fails, the style ones too.
+failure-threshold: style
+ignored:
+  # Debian, Ubuntu and Alpine archives carry only the current build of a
+  # package: a pinned version stops the build the day a security update
+  # replaces it. The base image's tag is the pin.
+  - DL3008
+  - DL3018

@@ -46,9 +46,12 @@ async def _track(conn, media: _Media, cam, name: str, keep: timedelta):
                 now() + $2::interval, $3, $4, $5, $6)
         RETURNING id
         """,
-        cam, keep,
-        media.file(f"crops/{name}.jpg"), media.file(f"thumbnails/{name}.jpg"),
-        media.file(f"face_crops/{name}.jpg"), media.file(f"plate_crops/{name}.jpg"),
+        cam,
+        keep,
+        media.file(f"crops/{name}.jpg"),
+        media.file(f"thumbnails/{name}.jpg"),
+        media.file(f"face_crops/{name}.jpg"),
+        media.file(f"plate_crops/{name}.jpg"),
     )
 
 
@@ -76,7 +79,8 @@ def test_an_expired_track_goes_with_its_media_and_leaves_its_plate_read(pg, tmp_
                 INSERT INTO plate_reads (camera_id, track_id, read_at, plate_text, readings, crop_path)
                 VALUES ($1, $2, now(), 'ZG1234AB', 2, 'plate_crops/gone.jpg') RETURNING id
                 """,
-                cam, gone,
+                cam,
+                gone,
             )
 
         assert await _prune_one_batch(pool, tmp_path, 100) == 1
@@ -85,7 +89,9 @@ def test_an_expired_track_goes_with_its_media_and_leaves_its_plate_read(pg, tmp_
             assert await conn.fetchval("SELECT count(*) FROM tracks_all WHERE id = $1", gone) == 0
             for rel in ("crops/gone.jpg", "thumbnails/gone.jpg", "face_crops/gone.jpg"):
                 assert not media.has(rel), rel
-            assert await conn.fetchval("SELECT track_id FROM plate_reads WHERE id = $1", read) is None
+            assert (
+                await conn.fetchval("SELECT track_id FROM plate_reads WHERE id = $1", read) is None
+            )
             assert media.has("plate_crops/gone.jpg")
 
             assert await conn.fetchval("SELECT count(*) FROM tracks_all WHERE id = $1", kept) == 1
@@ -120,7 +126,10 @@ async def _read(conn, media: _Media, cam, name: str, age_days: int, gid=None):
         INSERT INTO plate_reads (camera_id, read_at, plate_text, readings, global_id, crop_path)
         VALUES ($1, now() - make_interval(days => $2), 'ZG1234AB', 2, $3, $4) RETURNING id
         """,
-        cam, age_days, gid, media.file(f"plate_crops/{name}.jpg"),
+        cam,
+        age_days,
+        gid,
+        media.file(f"plate_crops/{name}.jpg"),
     )
 
 
@@ -156,7 +165,12 @@ def test_a_plate_read_goes_on_its_tier_once_nothing_cites_it(pg, tmp_path):
         async with pool.acquire() as conn:
             assert await _count(conn, "plate_reads", guest) == 0
             assert not media.has("plate_crops/guest.jpg")
-            for kept, name in ((fresh, "fresh"), (named, "named"), (parked, "parked"), (cited, "cited")):
+            for kept, name in (
+                (fresh, "fresh"),
+                (named, "named"),
+                (parked, "parked"),
+                (cited, "cited"),
+            ):
                 assert await _count(conn, "plate_reads", kept) == 1, name
                 assert media.has(f"plate_crops/{name}.jpg"), name
 
@@ -178,7 +192,8 @@ def test_presence_and_parking_go_once_closed_past_their_tier(pg, tmp_path):
                             CASE WHEN $2 IS NULL THEN NULL ELSE 'absence' END)
                     RETURNING id
                     """,
-                    cam, closed_days_ago,
+                    cam,
+                    closed_days_ago,
                 )
 
             async def place(name, released_days_ago):
@@ -188,19 +203,35 @@ def test_presence_and_parking_go_once_closed_past_their_tier(pg, tmp_path):
                     VALUES ($1, 'unknown', now() - interval '40 days', now() - make_interval(days => $2))
                     RETURNING id
                     """,
-                    name, released_days_ago,
+                    name,
+                    released_days_ago,
                 )
 
-            old_visit, recent_visit, still_here = await episode(31), await episode(29), await episode(None)
-            old_place, recent_place, taken = await place("P1", 31), await place("P2", 29), await place("P3", None)
+            old_visit, recent_visit, still_here = (
+                await episode(31),
+                await episode(29),
+                await episode(None),
+            )
+            old_place, recent_place, taken = (
+                await place("P1", 31),
+                await place("P2", 29),
+                await place("P3", None),
+            )
 
-        assert await prune_expired(pool, tmp_path, 100) == {"parking places": 1, "presence episodes": 1}
+        assert await prune_expired(pool, tmp_path, 100) == {
+            "parking places": 1,
+            "presence episodes": 1,
+        }
 
         async with pool.acquire() as conn:
             assert await _count(conn, "presence_episodes", old_visit) == 0
             assert await _count(conn, "place_occupancy", old_place) == 0
-            for table, kept in (("presence_episodes", recent_visit), ("presence_episodes", still_here),
-                                ("place_occupancy", recent_place), ("place_occupancy", taken)):
+            for table, kept in (
+                ("presence_episodes", recent_visit),
+                ("presence_episodes", still_here),
+                ("place_occupancy", recent_place),
+                ("place_occupancy", taken),
+            ):
                 assert await _count(conn, table, kept) == 1, (table, kept)
 
     _run(pg, body)

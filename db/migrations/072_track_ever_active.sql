@@ -10,8 +10,8 @@
 --
 -- NULL = finalized before this column existed.
 ALTER TABLE tracks
-    ADD COLUMN IF NOT EXISTS ever_active boolean;
+ADD COLUMN IF NOT EXISTS ever_active boolean;
 
 COMMENT ON COLUMN tracks.ever_active IS
-    'True when the track moved under its own power at some point; false for '
-    'a re-detection of something standing still. NULL = pre-column history.';
+'True when the track moved under its own power at some point; false for '
+'a re-detection of something standing still. NULL = pre-column history.';

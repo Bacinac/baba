@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { without } from "#lib/records.js";
   import { byLabel } from "#lib/order.js";
   import { formatNumber, Button, Card, Tag, Toggle } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
@@ -11,7 +12,9 @@
   } from "#lib/api/index.js";
   import { classLabel } from "#lib/classLabels.js";
 
-  type Props = { cameraId: string };
+  interface Props {
+    cameraId: string;
+  }
   let { cameraId }: Props = $props();
 
   let globalRules = $state<GlobalDetectionRule[]>([]);
@@ -65,39 +68,46 @@
   // rescue it.
   let effective = $state<EffectiveDetectionRule[]>([]);
 
-  type EffRow = {
+  interface EffRow {
     cls: string;
     global: GlobalDetectionRule | null;
     override: CameraDetectionRule | null;
-    enabled: boolean;     // effective on this camera
-    confidence: number;   // effective on this camera
-    minBoxPct: number;    // effective on this camera
-    maxBoxPct: number;    // effective on this camera
-    overridden: boolean;  // a per-camera row actually changes the outcome
-    source: string;       // unconfigured | global | override | not-allowed
-  };
+    enabled: boolean; // effective on this camera
+    confidence: number; // effective on this camera
+    minBoxPct: number; // effective on this camera
+    maxBoxPct: number; // effective on this camera
+    overridden: boolean; // a per-camera row actually changes the outcome
+    source: string; // unconfigured | global | override | not-allowed
+  }
 
   let rows = $derived.by<EffRow[]>(() => {
-    const names = new Set<string>();
-    for (const g of globalRules) if (g.enabled) names.add(g.class_name);
-    for (const o of overrides) names.add(o.class_name);
-    return byLabel([...names], classLabel)
-      .map((cls) => {
-        const g = globalRules.find((x) => x.class_name === cls) ?? null;
-        const o = overrides.find((x) => x.class_name === cls) ?? null;
-        const e = effective.find((x) => x.class_name === cls) ?? null;
-        // No resolved row can only mean the lists and the resolution
-        // disagree; show it as dropped rather than inventing a number.
-        const enabled = e?.enabled ?? false;
-        const confidence = e?.min_confidence ?? 1;
-        const minBoxPct = e?.min_box_pct ?? 0;
-        const maxBoxPct = e?.max_box_pct ?? 0;
-        const source = e?.source ?? "not-allowed";
-        return {
-          cls, global: g, override: o, enabled, confidence, minBoxPct, maxBoxPct,
-          overridden: source === "override", source,
-        };
-      });
+    const names = new Set([
+      ...globalRules.filter((g) => g.enabled).map((g) => g.class_name),
+      ...overrides.map((o) => o.class_name),
+    ]);
+    return byLabel([...names], classLabel).map((cls) => {
+      const g = globalRules.find((x) => x.class_name === cls) ?? null;
+      const o = overrides.find((x) => x.class_name === cls) ?? null;
+      const e = effective.find((x) => x.class_name === cls) ?? null;
+      // No resolved row can only mean the lists and the resolution
+      // disagree; show it as dropped rather than inventing a number.
+      const enabled = e?.enabled ?? false;
+      const confidence = e?.min_confidence ?? 1;
+      const minBoxPct = e?.min_box_pct ?? 0;
+      const maxBoxPct = e?.max_box_pct ?? 0;
+      const source = e?.source ?? "not-allowed";
+      return {
+        cls,
+        global: g,
+        override: o,
+        enabled,
+        confidence,
+        minBoxPct,
+        maxBoxPct,
+        overridden: source === "override",
+        source,
+      };
+    });
   });
 
   // Picker offers classes in the global allowlist that aren't already shown
@@ -110,26 +120,21 @@
     ),
   );
 
-  async function saveOverride(
-    cls: string, patch: Partial<CameraDetectionRule>,
-  ) {
+  async function saveOverride(cls: string, patch: Partial<CameraDetectionRule>) {
     savingClass = cls;
     try {
       const existing = overrides.find((o) => o.class_name === cls);
       const g = globalRules.find((x) => x.class_name === cls) ?? null;
       const next = {
-        min_confidence: patch.min_confidence !== undefined
-          ? patch.min_confidence
-          : existing?.min_confidence ?? null,
-        enabled: patch.enabled !== undefined
-          ? patch.enabled
-          : existing?.enabled ?? null,
-        min_box_pct: patch.min_box_pct !== undefined
-          ? patch.min_box_pct
-          : existing?.min_box_pct ?? null,
-        max_box_pct: patch.max_box_pct !== undefined
-          ? patch.max_box_pct
-          : existing?.max_box_pct ?? null,
+        min_confidence:
+          patch.min_confidence !== undefined
+            ? patch.min_confidence
+            : (existing?.min_confidence ?? null),
+        enabled: patch.enabled !== undefined ? patch.enabled : (existing?.enabled ?? null),
+        min_box_pct:
+          patch.min_box_pct !== undefined ? patch.min_box_pct : (existing?.min_box_pct ?? null),
+        max_box_pct:
+          patch.max_box_pct !== undefined ? patch.max_box_pct : (existing?.max_box_pct ?? null),
       };
       // Don't persist a row that changes nothing. Two ways that happens:
       // it resolves to the global default, or there IS no global row — in
@@ -170,9 +175,9 @@
       error = (e as Error).message;
     } finally {
       savingClass = null;
-      delete drag[cls];
-      delete dragSize[cls];
-      delete dragMaxSize[cls];
+      drag = without(drag, cls);
+      dragSize = without(dragSize, cls);
+      dragMaxSize = without(dragMaxSize, cls);
     }
   }
 
@@ -186,9 +191,9 @@
       error = (e as Error).message;
     } finally {
       savingClass = null;
-      delete drag[cls];
-      delete dragSize[cls];
-      delete dragMaxSize[cls];
+      drag = without(drag, cls);
+      dragSize = without(dragSize, cls);
+      dragMaxSize = without(dragMaxSize, cls);
     }
   }
 
@@ -258,33 +263,44 @@
           </div>
           <input
             type="range"
-            min="0" max="1" step="0.05"
+            min="0"
+            max="1"
+            step="0.05"
             value={drag[r.cls] ?? r.confidence}
             disabled={!r.enabled || savingClass === r.cls}
             oninput={(e) => {
               drag[r.cls] = parseFloat((e.target as HTMLInputElement).value);
             }}
-            onchange={(e) => saveOverride(r.cls, {
-              min_confidence: parseFloat((e.target as HTMLInputElement).value),
-            })}
+            onchange={(e) =>
+              saveOverride(r.cls, {
+                min_confidence: parseFloat((e.target as HTMLInputElement).value),
+              })}
             class="w-full max-md:row-start-2 max-md:col-span-2"
             class:opacity-40={!r.enabled}
           />
-          <div class="text-right font-mono text-s text-baba-text-faint max-md:row-start-2 max-md:col-start-3">
-            {formatNumber(drag[r.cls] ?? r.confidence, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          <div
+            class="text-right font-mono text-s text-baba-text-faint max-md:row-start-2 max-md:col-start-3"
+          >
+            {formatNumber(drag[r.cls] ?? r.confidence, {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
           </div>
           <input
             type="range"
-            min="0" max="50" step="0.5"
+            min="0"
+            max="50"
+            step="0.5"
             value={dragSize[r.cls] ?? r.minBoxPct}
             disabled={!r.enabled || savingClass === r.cls}
             title={t("detection_rules_min_size_help")}
             oninput={(e) => {
               dragSize[r.cls] = parseFloat((e.target as HTMLInputElement).value);
             }}
-            onchange={(e) => saveOverride(r.cls, {
-              min_box_pct: parseFloat((e.target as HTMLInputElement).value),
-            })}
+            onchange={(e) =>
+              saveOverride(r.cls, {
+                min_box_pct: parseFloat((e.target as HTMLInputElement).value),
+              })}
             class="w-full accent-sky-500 max-md:row-start-3 max-md:col-span-2"
             class:opacity-40={!r.enabled}
           />
@@ -292,19 +308,25 @@
             class="text-right font-mono text-s text-baba-text-faint max-md:row-start-3 max-md:col-start-3"
             title={t("detection_rules_min_size")}
           >
-            {formatNumber(dragSize[r.cls] ?? r.minBoxPct, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
+            {formatNumber(dragSize[r.cls] ?? r.minBoxPct, {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1,
+            })}%
           </div>
           <input
             type="range"
-            min="0" max="100" step="1"
+            min="0"
+            max="100"
+            step="1"
             value={dragMaxSize[r.cls] ?? r.maxBoxPct}
             disabled={!r.enabled || savingClass === r.cls}
             oninput={(e) => {
               dragMaxSize[r.cls] = parseFloat((e.target as HTMLInputElement).value);
             }}
-            onchange={(e) => saveOverride(r.cls, {
-              max_box_pct: parseFloat((e.target as HTMLInputElement).value),
-            })}
+            onchange={(e) =>
+              saveOverride(r.cls, {
+                max_box_pct: parseFloat((e.target as HTMLInputElement).value),
+              })}
             class="w-full accent-amber-500 max-md:row-start-4 max-md:col-span-2"
             class:opacity-40={!r.enabled}
           />
@@ -312,15 +334,34 @@
             class="text-right font-mono text-s text-baba-text-faint max-md:row-start-4 max-md:col-start-3"
             title={t("detection_rules_max_size")}
           >
-            {formatNumber(dragMaxSize[r.cls] ?? r.maxBoxPct, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
+            {formatNumber(dragMaxSize[r.cls] ?? r.maxBoxPct, {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1,
+            })}%
           </div>
-          <label class="inline-flex items-center gap-2 text-s max-md:row-start-1 max-md:col-start-2">
-            <Toggle size="small" checked={r.enabled} disabled={savingClass === r.cls} onclick={() => saveOverride(r.cls, { enabled: !r.enabled })} />
+          <label
+            class="inline-flex items-center gap-2 text-s max-md:row-start-1 max-md:col-start-2"
+          >
+            <Toggle
+              size="small"
+              checked={r.enabled}
+              disabled={savingClass === r.cls}
+              onclick={() => saveOverride(r.cls, { enabled: !r.enabled })}
+            />
             {t("detection_rules_enabled")}
           </label>
           <span class="max-md:row-start-1 max-md:col-start-3">
             {#if r.overridden}
-              <Button size="small" square onclick={() => revert(r.cls)} disabled={savingClass === r.cls} title={t("detection_rules_revert")} label={t("detection_rules_revert")}>↺</Button>
+              <Button
+                size="small"
+                square
+                onclick={() => revert(r.cls)}
+                disabled={savingClass === r.cls}
+                title={t("detection_rules_revert")}
+                label={t("detection_rules_revert")}
+              >
+                ↺
+              </Button>
             {:else}
               <span class="block w-4" aria-hidden="true"></span>
             {/if}
@@ -332,7 +373,12 @@
     {#if pickable.length > 0}
       <div class="mt-4 flex items-center gap-2">
         {#if !pickerOpen}
-          <Button onclick={() => { pickerOpen = true; pickerValue = ""; }}>
+          <Button
+            onclick={() => {
+              pickerOpen = true;
+              pickerValue = "";
+            }}
+          >
             + {t("detection_rules_add")}
           </Button>
         {:else}
@@ -348,7 +394,16 @@
           <Button tone="primary" onclick={addClass} disabled={!pickerValue}>
             {t("detection_rules_add")}
           </Button>
-          <Button size="small" label={t("common.close")} onclick={() => { pickerOpen = false; pickerValue = ""; }}>✕</Button>
+          <Button
+            size="small"
+            label={t("common.close")}
+            onclick={() => {
+              pickerOpen = false;
+              pickerValue = "";
+            }}
+          >
+            ✕
+          </Button>
         {/if}
       </div>
     {/if}

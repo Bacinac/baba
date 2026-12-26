@@ -40,7 +40,7 @@ import socket
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Generator
 
 import msgspec
 import nats.errors
@@ -181,7 +181,7 @@ class StatsCollector:
             buf.append(float(value))
 
     @contextlib.contextmanager
-    def timer(self, name: str) -> Iterator[None]:
+    def timer(self, name: str) -> Generator[None]:
         """Context manager: records elapsed wall time in milliseconds."""
         start = time.perf_counter()
         try:

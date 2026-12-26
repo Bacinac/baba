@@ -1,17 +1,13 @@
 <script lang="ts">
+  import { without } from "#lib/records.js";
   import { byLabel } from "#lib/order.js";
   import { formatNumber, Button, Card, SaveButton } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
-  import {
-    api,
-    type Zone,
-    type ZoneClassRule,
-    type ZoneRules,
-  } from "#lib/api/index.js";
+  import { api, type Zone, type ZoneClassRule, type ZoneRules } from "#lib/api/index.js";
   import { untrack } from "svelte";
   import { classLabel } from "#lib/classLabels.js";
 
-  type Props = {
+  interface Props {
     zone: Zone;
     onUpdate: (z: Zone) => void;
     // Fires on every slider tick before the rule is committed to the
@@ -19,7 +15,7 @@
     // live detection overlay so the operator can dial in a threshold
     // visually before releasing the slider.
     onPreview?: (z: Zone) => void;
-  };
+  }
   let { zone: zoneProp, onUpdate, onPreview }: Props = $props();
   // Local, optimistically-updatable copy: rule tweaks reflect instantly in the
   // card before the server round-trips. Synced from the prop so selecting a
@@ -48,23 +44,29 @@
     const cameraId = zoneProp.camera_id;
     let cancelled = false;
     effectiveClasses = [];
-    api.listCameraDetectionRulesEffective(cameraId).then((rs) => {
-      if (cancelled) return;
-      effectiveClasses = rs.filter((r) => r.enabled).map((r) => r.class_name);
-    }).catch((e) => {
-      if (!cancelled) error = (e as Error).message;
-    });
-    return () => { cancelled = true; };
+    api
+      .listCameraDetectionRulesEffective(cameraId)
+      .then((rs) => {
+        if (cancelled) return;
+        effectiveClasses = rs.filter((r) => r.enabled).map((r) => r.class_name);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) error = (e as Error).message;
+      });
+    return () => {
+      cancelled = true;
+    };
   });
 
   // Local copy of the rules so the inputs stay snappy; flushed to the
   // server on commit (onchange / blur).
-  let enabledClasses = $derived(zone.rules?.enabled_classes ?? {});
-  let entries = $derived(
-    byLabel(Object.entries(enabledClasses), ([cls]) => classLabel(cls))
-  );
+  let enabledClasses = $derived(zone.rules.enabled_classes);
+  let entries = $derived(byLabel(Object.entries(enabledClasses), ([cls]) => classLabel(cls)));
   let pickable = $derived(
-    byLabel(effectiveClasses.filter((c) => !(c in enabledClasses)), classLabel),
+    byLabel(
+      effectiveClasses.filter((c) => !(c in enabledClasses)),
+      classLabel,
+    ),
   );
 
   async function commitRules(next: ZoneRules) {
@@ -100,9 +102,7 @@
 
   async function removeClass(cls: string) {
     if (saving) return;
-    const next = { ...enabledClasses };
-    delete next[cls];
-    await commitRules({ enabled_classes: next });
+    await commitRules({ enabled_classes: without(enabledClasses, cls) });
   }
 
   async function addClass() {
@@ -142,7 +142,7 @@
 
   {#if rulesDirty}
     <div class="mb-2">
-      <SaveButton dirty={true} {saving} onclick={() => commitRules(zone.rules ?? {})} />
+      <SaveButton dirty={true} {saving} onclick={() => commitRules(zone.rules)} />
     </div>
   {/if}
 
@@ -161,30 +161,50 @@
         <div class="rounded border border-baba-border bg-baba-bg/40 px-2 py-2">
           <div class="mb-1.5 flex items-center justify-between">
             <span class="truncate text-m font-medium" title={cls}>{classLabel(cls)}</span>
-            <Button tone="danger" size="small" square onclick={() => removeClass(cls)} disabled={saving} title={t("detection_rules_remove")} label={t("detection_rules_remove")}>✕</Button>
+            <Button
+              tone="danger"
+              size="small"
+              square
+              onclick={() => removeClass(cls)}
+              disabled={saving}
+              title={t("detection_rules_remove")}
+              label={t("detection_rules_remove")}
+            >
+              ✕
+            </Button>
           </div>
 
           <div class="mb-2 flex items-center gap-2">
             <input
-              type="range" min="0" max="1" step="0.05"
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
               disabled={saving}
               value={rule.min_confidence ?? 0}
               oninput={(e) => {
                 const v = parseFloat((e.target as HTMLInputElement).value);
-                const nextZone = { ...zone, rules: {
-                  enabled_classes: { ...enabledClasses, [cls]: { ...rule, min_confidence: v } },
-                } } as Zone;
+                const nextZone = {
+                  ...zone,
+                  rules: {
+                    enabled_classes: { ...enabledClasses, [cls]: { ...rule, min_confidence: v } },
+                  },
+                };
                 zone = nextZone;
                 onPreview?.(nextZone);
               }}
-              onchange={(e) => setClassRule(cls, {
-                min_confidence: parseFloat((e.target as HTMLInputElement).value),
-              })}
+              onchange={(e) =>
+                setClassRule(cls, {
+                  min_confidence: parseFloat((e.target as HTMLInputElement).value),
+                })}
               class="flex-1"
               aria-label={t("detection_rules_min_conf")}
             />
             <span class="w-9 text-right font-mono text-2xs text-baba-text-faint">
-              {formatNumber(rule.min_confidence ?? 0, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {formatNumber(rule.min_confidence ?? 0, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
             </span>
           </div>
 
@@ -204,7 +224,9 @@
             </span>
 
             <input
-              type="number" min="0" step="100"
+              type="number"
+              min="0"
+              step="100"
               disabled={saving}
               value={nz(rule.min_dwell_ms)}
               placeholder="—"
@@ -212,49 +234,65 @@
               oninput={(e) => {
                 const raw = (e.target as HTMLInputElement).value;
                 const v = raw ? parseInt(raw, 10) : null;
-                const nextZone = { ...zone, rules: {
-                  enabled_classes: { ...enabledClasses, [cls]: { ...rule, min_dwell_ms: v } },
-                } } as Zone;
+                const nextZone = {
+                  ...zone,
+                  rules: {
+                    enabled_classes: { ...enabledClasses, [cls]: { ...rule, min_dwell_ms: v } },
+                  },
+                };
                 zone = nextZone;
                 onPreview?.(nextZone);
               }}
-              onchange={(e) => setClassRule(cls, {
-                min_dwell_ms: (e.target as HTMLInputElement).value
-                  ? parseInt((e.target as HTMLInputElement).value, 10) : null,
-              })}
+              onchange={(e) =>
+                setClassRule(cls, {
+                  min_dwell_ms: (e.target as HTMLInputElement).value
+                    ? parseInt((e.target as HTMLInputElement).value, 10)
+                    : null,
+                })}
               class="w-full rounded border border-baba-border bg-baba-panel-2 px-1 py-1 text-s"
             />
             <input
-              type="number" min="0" step="1"
+              type="number"
+              min="0"
+              step="1"
               disabled={saving}
               value={nz(rule.cooldown_s)}
               placeholder="—"
               aria-label={t("detection_rules_zone_cooldown_s")}
-              onchange={(e) => setClassRule(cls, {
-                cooldown_s: (e.target as HTMLInputElement).value
-                  ? parseInt((e.target as HTMLInputElement).value, 10) : null,
-              })}
+              onchange={(e) =>
+                setClassRule(cls, {
+                  cooldown_s: (e.target as HTMLInputElement).value
+                    ? parseInt((e.target as HTMLInputElement).value, 10)
+                    : null,
+                })}
               class="w-full rounded border border-baba-border bg-baba-panel-2 px-1 py-1 text-s"
             />
             <input
-              type="number" min="0" max="100" step="0.5"
+              type="number"
+              min="0"
+              max="100"
+              step="0.5"
               disabled={saving}
               value={rule.min_area_pct !== null && rule.min_area_pct !== undefined
-                ? String(Math.round(rule.min_area_pct * 1000) / 10) : ""}
+                ? String(Math.round(rule.min_area_pct * 1000) / 10)
+                : ""}
               placeholder="—"
               aria-label={t("detection_rules_zone_min_area")}
               oninput={(e) => {
                 const raw = (e.target as HTMLInputElement).value;
                 const v = raw ? parseFloat(raw) / 100 : null;
-                const nextZone = { ...zone, rules: {
-                  enabled_classes: { ...enabledClasses, [cls]: { ...rule, min_area_pct: v } },
-                } } as Zone;
+                const nextZone = {
+                  ...zone,
+                  rules: {
+                    enabled_classes: { ...enabledClasses, [cls]: { ...rule, min_area_pct: v } },
+                  },
+                };
                 zone = nextZone;
                 onPreview?.(nextZone);
               }}
               onchange={(e) => {
                 const raw = (e.target as HTMLInputElement).value;
-                setClassRule(cls, {
+                void setClassRule(cls, {
                   min_area_pct: raw ? parseFloat(raw) / 100 : null,
                 });
               }}
@@ -269,7 +307,16 @@
   {#if pickable.length > 0}
     <div class="mt-3 flex items-center gap-2">
       {#if !pickerOpen}
-        <Button size="small" onclick={() => { pickerOpen = true; pickerValue = ""; }} disabled={saving}>+ {t("detection_rules_add")}</Button>
+        <Button
+          size="small"
+          onclick={() => {
+            pickerOpen = true;
+            pickerValue = "";
+          }}
+          disabled={saving}
+        >
+          + {t("detection_rules_add")}
+        </Button>
       {:else}
         <select
           class="rounded border border-baba-border bg-baba-bg px-2 py-1 text-s"
@@ -281,8 +328,19 @@
             <option value={cls}>{classLabel(cls)}</option>
           {/each}
         </select>
-        <Button tone="primary" size="small" onclick={addClass} disabled={!pickerValue || saving}>{t("detection_rules_add")}</Button>
-        <Button size="small" label={t("common.close")} onclick={() => { pickerOpen = false; pickerValue = ""; }}>✕</Button>
+        <Button tone="primary" size="small" onclick={addClass} disabled={!pickerValue || saving}>
+          {t("detection_rules_add")}
+        </Button>
+        <Button
+          size="small"
+          label={t("common.close")}
+          onclick={() => {
+            pickerOpen = false;
+            pickerValue = "";
+          }}
+        >
+          ✕
+        </Button>
       {/if}
       {#if saving}
         <span class="text-s text-baba-text-faint italic">{t("detection_rules_saving")}</span>

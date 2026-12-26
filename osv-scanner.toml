@@ -1,0 +1,7 @@
+# Pillow has no fixed release (13.0.0, its latest, is affected). The fault is in
+# ImageMath's integer divide and modulo, and nothing here calls ImageMath.
+# The date forces a fresh look at upstream.
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+effectiveUntil = 2027-01-26
+reason = "Pillow ImageMath INT32_MIN / -1 hardware trap; ImageMath is not used, no fixed release upstream"

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dependsOn } from "#lib/depends.js";
   // Side-by-side evidence for an AI suggestion, over the footage the incident
   // was opened on. One clip, one toggle: the frames never change, only which
   // set of thresholds decides what is drawn on them. That is the whole point —
@@ -35,7 +36,7 @@
           error = null;
         }
       })
-      .catch((e) => {
+      .catch((e: unknown) => {
         if (!cancelled) error = e instanceof Error ? e.message : String(e);
       });
     return () => {
@@ -47,7 +48,7 @@
   // own rate, so "nearest" lands within half a frame — close enough that a box
   // sits on the object that produced it.
   function boxesAt(tSeconds: number) {
-    if (!replay || !replay.frames.length) return [];
+    if (!replay?.frames.length) return [];
     const targetNs = (replay.start_s + tSeconds) * 1e9;
     let best = replay.frames[0];
     let bestGap = Math.abs(best.t - targetNs);
@@ -115,25 +116,32 @@
 
   // Redraw immediately on toggle, so the swap is visible while paused too.
   $effect(() => {
-    showProposed;
+    dependsOn(showProposed);
     draw();
   });
 
   function delta(n: number): string {
-    return n > 0 ? `+${formatNumber(n, { maximumFractionDigits: 1 })}` : formatNumber(n, { maximumFractionDigits: 1 });
+    return n > 0
+      ? `+${formatNumber(n, { maximumFractionDigits: 1 })}`
+      : formatNumber(n, { maximumFractionDigits: 1 });
   }
 </script>
 
 <div class="mt-3 rounded border border-baba-border bg-baba-panel-2 p-3">
   <div class="mb-2 flex items-center gap-2">
     <Picks
-      picks={[{ key: "current", label: t("incident_compare_current") }, { key: "proposed", label: t("incident_compare_proposed") }]}
+      picks={[
+        { key: "current", label: t("incident_compare_current") },
+        { key: "proposed", label: t("incident_compare_proposed") },
+      ]}
       chosen={[showProposed ? "proposed" : "current"]}
       onpick={(k) => (showProposed = k === "proposed")}
     />
-    <div class="ml-auto"><Button size="small" onclick={onClose}>
-      {t("incident_compare_close")}
-    </Button></div>
+    <div class="ml-auto">
+      <Button size="small" onclick={onClose}>
+        {t("incident_compare_close")}
+      </Button>
+    </div>
   </div>
 
   {#if error}
@@ -142,7 +150,6 @@
     <p class="text-s text-baba-text-faint">{t("incident_comparing")}</p>
   {:else}
     <div class="relative overflow-hidden rounded bg-black">
-      <!-- svelte-ignore a11y_media_has_caption -->
       <video
         bind:this={videoEl}
         src={clipSrc}
@@ -152,9 +159,7 @@
         preload="metadata"
         class="block max-h-[60vh] w-full"
       ></video>
-      <canvas
-        bind:this={canvasEl}
-        class="pointer-events-none absolute left-0 top-0 h-full w-full"
+      <canvas bind:this={canvasEl} class="pointer-events-none absolute left-0 top-0 h-full w-full"
       ></canvas>
     </div>
 
@@ -176,15 +181,22 @@
               <tr class="border-t border-baba-border/50">
                 <td class="py-1 font-mono">{s.class_name}</td>
                 <td class="py-1 text-right">
-                  <span class="text-amber-400">{formatNumber(s.current_births, { maximumFractionDigits: 1 })}</span>
+                  <span class="text-amber-400">
+                    {formatNumber(s.current_births, { maximumFractionDigits: 1 })}
+                  </span>
                   <span class="text-baba-text-faint">→</span>
-                  <span class="text-emerald-400">{formatNumber(s.proposed_births, { maximumFractionDigits: 1 })}</span>
+                  <span class="text-emerald-400">
+                    {formatNumber(s.proposed_births, { maximumFractionDigits: 1 })}
+                  </span>
                   {#if bd !== 0}
                     <span class={bd > 0 ? "text-emerald-400" : "text-rose-400"}>({delta(bd)})</span>
                   {/if}
                 </td>
                 <td class="py-1 text-right text-baba-text-muted">
-                  {formatNumber(s.current_published, { maximumFractionDigits: 1 })} → {formatNumber(s.proposed_published, { maximumFractionDigits: 1 })}
+                  {formatNumber(s.current_published, { maximumFractionDigits: 1 })} → {formatNumber(
+                    s.proposed_published,
+                    { maximumFractionDigits: 1 },
+                  )}
                 </td>
               </tr>
             {/each}

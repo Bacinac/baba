@@ -26,11 +26,13 @@ ALTER TABLE tracks RENAME TO tracks_all;
 
 ALTER TABLE tracks_all ADD COLUMN suppressed_reason text;
 ALTER TABLE tracks_all ADD CONSTRAINT tracks_all_suppressed_reason_check
-    CHECK (suppressed_reason IS NULL OR suppressed_reason IN ('off-zone', 'sub-dwell', 'static'));
+CHECK (suppressed_reason IS NULL OR suppressed_reason IN ('off-zone', 'sub-dwell', 'static'));
 
 -- Suppressed rows are read two ways only: swept by retention, and listed when
 -- the operator asks what a camera saw and did not show.
 CREATE INDEX tracks_all_suppressed_idx ON tracks_all (camera_id, started_at DESC)
-    WHERE suppressed_reason IS NOT NULL;
+WHERE suppressed_reason IS NOT NULL;
 
-CREATE VIEW tracks AS SELECT * FROM tracks_all WHERE suppressed_reason IS NULL;
+-- Every column the table has: the server fixes the list when it creates the view.
+CREATE VIEW tracks AS SELECT * FROM tracks_all -- noqa: AM04
+WHERE suppressed_reason IS NULL;

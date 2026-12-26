@@ -61,7 +61,8 @@ def test_reconnect_reconciles_tunables_and_active_face_settings(pg, tmp_path):
         await w.pool.execute(
             "INSERT INTO app_settings(key,value) VALUES($1,$2::jsonb) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            REID_KEY, json.dumps({"reid_body_cluster_threshold": .19}),
+            REID_KEY,
+            json.dumps({"reid_body_cluster_threshold": 0.19}),
         )
         await w.pool.execute(
             "UPDATE face_recognition_settings SET model_key='pending', active_model_key='loaded', "
@@ -69,16 +70,20 @@ def test_reconnect_reconciles_tunables_and_active_face_settings(pg, tmp_path):
         )
         await w.em._reconcile()
         assert w.em._config.face_embedding_model == "loaded"
-        assert w.em._config.reid_face_cosine_threshold == pytest.approx(.35)
-        assert w.em._config.reid_body_cluster_threshold == pytest.approx(.19)
-        w.em._pool = SimpleNamespace(fetchrow=AsyncMock(side_effect=RuntimeError("database unavailable")))
+        assert w.em._config.reid_face_cosine_threshold == pytest.approx(0.35)
+        assert w.em._config.reid_body_cluster_threshold == pytest.approx(0.19)
+        w.em._pool = SimpleNamespace(
+            fetchrow=AsyncMock(side_effect=RuntimeError("database unavailable"))
+        )
         with pytest.raises(RuntimeError, match="database unavailable"):
             await w.em._refresh_face_threshold()
 
     _run(pg, tmp_path, body)
 
 
-def test_shutdown_persists_tracks_delivered_while_draining_the_subscription(pg, tmp_path, monkeypatch):
+def test_shutdown_persists_tracks_delivered_while_draining_the_subscription(
+    pg, tmp_path, monkeypatch
+):
     import msgspec
     from baba_core.wire import TracksMessage
     from baba_event_manager import __main__ as service
@@ -107,7 +112,8 @@ def test_shutdown_persists_tracks_delivered_while_draining_the_subscription(pg, 
             at = time.time_ns() - 10_000_000_000
             for step in range(5):
                 wire = TracksMessage(
-                    camera_id="yard", sequence=step + 1,
+                    camera_id="yard",
+                    sequence=step + 1,
                     timestamp_ns=at + step * 1_000_000_000,
                     tracks=[track(1, 100 + step * 30)],
                 )

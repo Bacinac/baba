@@ -42,6 +42,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 from baba_core import dsn_from_env, go2rtc_auth_from_env
+from baba_core.dsn import PgConn
 from baba_core.retention import ANONYMOUS
 from baba_event_manager.thumbs import ThumbnailCapture
 
@@ -105,8 +106,14 @@ SELECT t.camera_id, t.local_track_id, t.n, t.st, t.en, c.slug,
 
 # Class ids the detector uses, for the row's class_id column.
 _CLASS_IDS = {
-    "person": 0, "bicycle": 1, "car": 2, "motorcycle": 3, "bus": 5,
-    "truck": 7, "cat": 15, "dog": 16,
+    "person": 0,
+    "bicycle": 1,
+    "car": 2,
+    "motorcycle": 3,
+    "bus": 5,
+    "truck": 7,
+    "cat": 15,
+    "dog": 16,
 }
 
 
@@ -130,8 +137,9 @@ def evidence_end(samples: Sequence[tuple[datetime, float]]) -> tuple[datetime, i
     return last, max(seen, 1)
 
 
-async def _real_end(conn: asyncpg.Connection, cam: UUID, local_id: int,
-                    st: datetime, en: datetime) -> tuple[datetime, int]:
+async def _real_end(
+    conn: PgConn, cam: UUID, local_id: int, st: datetime, en: datetime
+) -> tuple[datetime, int]:
     rows = await conn.fetch(
         """
         SELECT captured_at, confidence FROM track_embedding_samples
@@ -139,20 +147,26 @@ async def _real_end(conn: asyncpg.Connection, cam: UUID, local_id: int,
            AND captured_at BETWEEN $3 AND $4
          ORDER BY captured_at
         """,
-        cam, local_id, st, en,
+        cam,
+        local_id,
+        st,
+        en,
     )
     return evidence_end([(r["captured_at"], r["confidence"]) for r in rows])
 
 
-async def _recover_one(conn: asyncpg.Connection, thumbs: ThumbnailCapture,
-                       row: asyncpg.Record, apply: bool) -> str:
+async def _recover_one(
+    conn: PgConn, thumbs: ThumbnailCapture, row: asyncpg.Record, apply: bool
+) -> str:
     cam, local_id = row["camera_id"], row["local_track_id"]
     cls = row["class_name"]
     st, en = row["st"], row["en"]
     end_at, n_obs = await _real_end(conn, cam, local_id, st, en)
     span = (end_at - st).total_seconds()
-    head = (f"{row['slug']}/{local_id} {st.astimezone().strftime('%d.%m %H:%M:%S %Z')} "
-            f"+{span:.1f}s {cls} samples={row['n']}")
+    head = (
+        f"{row['slug']}/{local_id} {st.astimezone().strftime('%d.%m %H:%M:%S %Z')} "
+        f"+{span:.1f}s {cls} samples={row['n']}"
+    )
     if not apply:
         return f"would recover  {head}"
 
@@ -166,7 +180,15 @@ async def _recover_one(conn: asyncpg.Connection, thumbs: ThumbnailCapture,
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, $1,
                     $7::timestamptz + $9::interval)
             """,
-            track_id, cam, local_id, _CLASS_IDS.get(cls, 0), cls, st, end_at, n_obs, ANONYMOUS,
+            track_id,
+            cam,
+            local_id,
+            _CLASS_IDS.get(cls, 0),
+            cls,
+            st,
+            end_at,
+            n_obs,
+            ANONYMOUS,
         )
         await conn.execute(
             """
@@ -174,7 +196,11 @@ async def _recover_one(conn: asyncpg.Connection, thumbs: ThumbnailCapture,
              WHERE camera_id = $2 AND local_track_id = $3 AND track_id IS NULL
                AND captured_at BETWEEN $4 AND $5
             """,
-            track_id, cam, local_id, st, en,
+            track_id,
+            cam,
+            local_id,
+            st,
+            en,
         )
         # Same SQL-side copy finalize uses: the highest-confidence sample's
         # vector becomes the track's own, without ever passing a pgvector
@@ -197,15 +223,17 @@ async def _recover_one(conn: asyncpg.Connection, thumbs: ThumbnailCapture,
            AND started_at <= $2 AND $2 < ended_at
          ORDER BY started_at DESC LIMIT 1
         """,
-        cam, st + (end_at - st) / 2,
+        cam,
+        st + (end_at - st) / 2,
     )
     thumb = None
     if seg is not None:
         offset = (st + (end_at - st) / 2 - seg["started_at"]).total_seconds()
         thumb = await thumbs.from_recording(str(track_id), seg["path"], offset)
     if thumb is not None:
-        await conn.execute("UPDATE tracks_all SET thumbnail_path = $1 WHERE id = $2",
-                           thumb, track_id)
+        await conn.execute(
+            "UPDATE tracks_all SET thumbnail_path = $1 WHERE id = $2", thumb, track_id
+        )
     return f"recovered      {head} -> {track_id}{'' if thumb else '  (no thumbnail)'}"
 
 
@@ -214,8 +242,12 @@ async def main() -> None:
     ap.add_argument("--camera", help="camera slug; omit for every camera")
     ap.add_argument("--local-id", type=int, help="tracker's local id for one track")
     ap.add_argument("--since", help="ISO timestamp; only samples at or after it")
-    ap.add_argument("--class", dest="klass", default="person",
-                    help="class to restore, or 'any' (default: person)")
+    ap.add_argument(
+        "--class",
+        dest="klass",
+        default="person",
+        help="class to restore, or 'any' (default: person)",
+    )
     ap.add_argument("--limit", type=int, default=0, help="stop after N tracks")
     ap.add_argument("--apply", action="store_true", help="write (default: dry run)")
     args = ap.parse_args()
@@ -233,20 +265,25 @@ async def main() -> None:
         async with pool.acquire() as conn:
             cam_id = None
             if args.camera:
-                cam_id = await conn.fetchval("SELECT id FROM cameras WHERE slug = $1",
-                                             args.camera)
+                cam_id = await conn.fetchval("SELECT id FROM cameras WHERE slug = $1", args.camera)
                 if cam_id is None:
                     raise SystemExit(f"no camera with slug {args.camera!r}")
             since = datetime.fromisoformat(args.since).astimezone(UTC) if args.since else None
             rows = await conn.fetch(_LOST_SQL, cam_id, args.local_id, since)
 
-            wanted = [r for r in rows
-                      if r["class_name"] is not None
-                      and (args.klass == "any" or r["class_name"] == args.klass)]
+            wanted = [
+                r
+                for r in rows
+                if r["class_name"] is not None
+                and (args.klass == "any" or r["class_name"] == args.klass)
+            ]
             if args.limit:
                 wanted = wanted[: args.limit]
-            log.info("%d lost track(s) match; %d in the whole scan had no class evidence",
-                     len(wanted), sum(1 for r in rows if r["class_name"] is None))
+            log.info(
+                "%d lost track(s) match; %d in the whole scan had no class evidence",
+                len(wanted),
+                sum(1 for r in rows if r["class_name"] is None),
+            )
             for r in wanted:
                 log.info("%s", await _recover_one(conn, thumbs, r, args.apply))
             if not args.apply and wanted:

@@ -12,23 +12,34 @@ async function listen(handler) {
 
 function request(server, path, cookie = "viewer", method = "GET") {
   return new Promise((resolve, reject) => {
-    const req = http.request({ hostname: "127.0.0.1", port: server.address().port,
-      path, method, headers: { cookie, "x-forwarded-for": "192.0.2.1" } }, (res) => {
-      let body = "";
-      res.on("data", chunk => body += chunk);
-      res.on("end", () => resolve({ status: res.statusCode, body, headers: res.headers }));
-    });
+    const req = http.request(
+      {
+        hostname: "127.0.0.1",
+        port: server.address().port,
+        path,
+        method,
+        headers: { cookie, "x-forwarded-for": "192.0.2.1" },
+      },
+      (res) => {
+        let body = "";
+        res.on("data", (chunk) => (body += chunk));
+        res.on("end", () => resolve({ status: res.statusCode, body, headers: res.headers }));
+      },
+    );
     req.on("error", reject);
     req.end();
   });
 }
 
-test("shared dev and production proxy enforces media authorization before upstream access", async t => {
+test("shared dev and production proxy enforces media authorization before upstream access", async (t) => {
   const received = [];
   const api = await listen((req, res) => {
     res.setHeader("content-type", "application/json");
     if (req.url === "/auth/me") return res.end(JSON.stringify({ role: req.headers.cookie }));
-    if (req.url === "/cameras/stream-access/yard" || req.url === "/cameras/stream-access/yard_sub") {
+    if (
+      req.url === "/cameras/stream-access/yard" ||
+      req.url === "/cameras/stream-access/yard_sub"
+    ) {
       return res.end(JSON.stringify({ stream: req.url.split("/").at(-1) }));
     }
     res.writeHead(404).end("{}");
@@ -55,13 +66,17 @@ test("shared dev and production proxy enforces media authorization before upstre
     "/go2rtc/api/stream.mp4/../../config?src=yard",
     "/go2rtc/api/stream.mp4/%2e%2e/%2e%2e/config?src=yard",
     "/go2rtc/api/stream.mp4/%252e%252e/config?src=yard",
-    "/go2rtc//evil.invalid/api/config", "/go2rtc/%5capi/config", "/api/%2e%2e/config",
+    "/go2rtc//evil.invalid/api/config",
+    "/go2rtc/%5capi/config",
+    "/api/%2e%2e/config",
   ]) {
     const result = await request(proxy, path);
     assert.equal(result.status, 400, path);
   }
   for (const path of [
-    "/go2rtc/api/config", "/go2rtc/api/streams", "/go2rtc/api/ws?src=yard",
+    "/go2rtc/api/config",
+    "/go2rtc/api/streams",
+    "/go2rtc/api/ws?src=yard",
     "/go2rtc/api/stream.mp4?src=http%3A%2F%2F127.0.0.1%2Fprivate&name=owned",
     "/go2rtc/api/stream.mp4?src=yard&name=owned",
     "/go2rtc/api/stream.mp4?src=yard&src=yard_sub",
@@ -74,7 +89,10 @@ test("shared dev and production proxy enforces media authorization before upstre
   ]) {
     assert.equal((await request(proxy, path)).status, 403, path);
   }
-  assert.equal((await request(proxy, "/go2rtc/api/stream.mp4?src=yard", "viewer", "POST")).status, 403);
+  assert.equal(
+    (await request(proxy, "/go2rtc/api/stream.mp4?src=yard", "viewer", "POST")).status,
+    403,
+  );
   assert.equal((await request(proxy, "/go2rtc/api/frame.jpeg?src=yard", "")).status, 401);
   assert.equal((await request(proxy, "/go2rtc/api/stream.mp4", "")).status, 401);
   assert.equal((await request(proxy, "/go2rtc/api/stream.mp4", "viewer", "POST")).status, 403);
@@ -93,11 +111,20 @@ test("shared dev and production proxy enforces media authorization before upstre
   }
   for (const { headers } of received) {
     assert.equal(headers.cookie, undefined);
-    assert.equal(headers.authorization, "Basic " + Buffer.from("baba:test-password").toString("base64"));
+    assert.equal(
+      headers.authorization,
+      "Basic " + Buffer.from("baba:test-password").toString("base64"),
+    );
     assert.equal(headers["x-forwarded-for"], "127.0.0.1");
   }
-  assert.equal(proxyTarget("/go2rtc/api/config?x=1", process.env.BABA_GO2RTC_URL, "/go2rtc").hostname, "127.0.0.1");
+  assert.equal(
+    proxyTarget("/go2rtc/api/config?x=1", process.env.BABA_GO2RTC_URL, "/go2rtc").hostname,
+    "127.0.0.1",
+  );
   assert.equal(mediaStream(new URL("http://x/api/stream.mp4?src=yard"), "GET"), "yard");
   assert.equal(mediaStream(new URL("http://x/api/stream.mp4?src=yard&video=h264"), "GET"), null);
-  assert.equal(mediaStream(new URL("http://x/api/frame.jpeg?src=yard&width=1280&height=720"), "GET"), "yard");
+  assert.equal(
+    mediaStream(new URL("http://x/api/frame.jpeg?src=yard&width=1280&height=720"), "GET"),
+    "yard",
+  );
 });

@@ -14,7 +14,7 @@ cut → verify → hand to the shared enrolment path. Two doors in:
 
 from __future__ import annotations
 
-import datetime as _dt
+import datetime as dt
 import json
 import logging
 from collections import defaultdict
@@ -111,7 +111,9 @@ async def _status(cfg: OpusConfig | None) -> dict[str, Any]:
 
 
 @identities_router.get("/reference-sources")
-async def reference_sources(request: Request, user: AuthUser = Depends(current_user)) -> dict[str, bool]:
+async def reference_sources(
+    request: Request, user: AuthUser = Depends(current_user)
+) -> dict[str, bool]:
     """Which external libraries this installation has set up, read from the
     settings alone — no ping — so a page can show the import doors it has
     without knocking on every server each time it opens."""
@@ -257,7 +259,9 @@ async def opus_person_cover(
             data = await c.download_face_crop(person.cover_face_id)
     except OpusError as e:
         raise HTTPException(502, str(e)) from e
-    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+    return Response(
+        content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"}
+    )
 
 
 def _iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
@@ -326,7 +330,7 @@ def _spread_across_days(faces: list[OpusFace], limit: int) -> list[OpusFace]:
     MIN-over-references, and a third of one person's own portrait pairs lie
     further apart than the match threshold — so what a reference set needs
     is breadth across years and across days, never depth in one afternoon."""
-    by_year: dict[int | None, dict[_dt.date | None, list[OpusFace]]] = defaultdict(
+    by_year: dict[int | None, dict[dt.date | None, list[OpusFace]]] = defaultdict(
         lambda: defaultdict(list)
     )
     for f in faces:
@@ -366,12 +370,15 @@ async def _enrol_from_library(
     library person; this fetches, cuts, verifies and persists."""
     face_stack = getattr(request.app.state, "face_stack", None)
     if face_stack is None:
-        raise HTTPException(503, "face recognition is not loaded — nothing to embed an import with.")
+        raise HTTPException(
+            503, "face recognition is not loaded — nothing to embed an import with."
+        )
 
     pool = request.app.state.pool
     client = await _client(request)
     skipped: list[str] = []
-    since = _dt.date.today().replace(year=_dt.date.today().year - _YEARS_BACK)
+    today = dt.datetime.now(dt.UTC).date()
+    since = today.replace(year=today.year - _YEARS_BACK)
 
     try:
         async with client as c:
@@ -428,7 +435,9 @@ async def _enrol_from_library(
                     skipped.append(f"{tag}: face too small in preview (<{_MIN_PREVIEW_FACE_PX}px)")
                     continue
                 crop, target_in_crop = cut
-                reason = await run_native(_verify_locked_on_target, face_stack, crop, target_in_crop)
+                reason = await run_native(
+                    _verify_locked_on_target, face_stack, crop, target_in_crop
+                )
                 if reason is not None:
                     skipped.append(f"{tag}: {reason}")
                     continue
@@ -494,10 +503,14 @@ async def reference_photos_from_opus(
     if row is None:
         raise HTTPException(404, f"identity {global_id} has no label — create it first")
     if row["kind"] != "person":
-        raise HTTPException(400, "the library holds faces; only a person identity can enrol from it")
+        raise HTTPException(
+            400, "the library holds faces; only a person identity can enrol from it"
+        )
     person_id = payload.person_id if payload.person_id is not None else row["opus_person_id"]
     if person_id is None:
-        raise HTTPException(400, "person_id is required for an identity not yet linked to the library")
+        raise HTTPException(
+            400, "person_id is required for an identity not yet linked to the library"
+        )
     if row["opus_person_id"] not in (None, person_id):
         raise HTTPException(
             409,
@@ -515,7 +528,9 @@ async def reference_photos_from_opus(
     result = await _enrol_from_library(request, global_id, user, person_id, payload.limit)
     if row["opus_person_id"] is None:
         await pool.execute(
-            "UPDATE identity_labels SET opus_person_id = $1 WHERE global_id = $2", person_id, global_id
+            "UPDATE identity_labels SET opus_person_id = $1 WHERE global_id = $2",
+            person_id,
+            global_id,
         )
         result["label"]["opus_person_id"] = person_id
     return result
@@ -540,7 +555,9 @@ async def identity_from_opus(
         "SELECT global_id FROM identity_labels WHERE opus_person_id = $1", payload.person_id
     )
     if taken is not None:
-        raise HTTPException(409, f"library person {payload.person_id} already stands for identity {taken}")
+        raise HTTPException(
+            409, f"library person {payload.person_id} already stands for identity {taken}"
+        )
 
     client = await _client(request)
     try:
@@ -596,7 +613,7 @@ async def identity_from_opus(
             "label": _label_row_to_dict(row),
             "used": 0,
             "faces_detected": 0,
-            "skipped": [e.detail if isinstance(e.detail, str) else str(e.detail)],
+            "skipped": [str(e.detail)],
             "opus_person": person.name,
         }
     result["global_id"] = str(global_id)

@@ -77,11 +77,7 @@ async def main(apply: bool) -> None:
             continue
         cand = await pool.fetch(_CURATED, r["face_embedding"])
         chosen, _gap = face_match_survives_rivals(cand)
-        verdict = (
-            chosen
-            if chosen is not None and float(chosen["dist"]) < THRESHOLD
-            else None
-        )
+        verdict = chosen if chosen is not None and float(chosen["dist"]) < THRESHOLD else None
         when = r["started_at"].astimezone().strftime("%d.%m %H:%M")
         if verdict is not None and verdict["global_id"] == r["global_id"]:
             agreed += 1
@@ -91,19 +87,24 @@ async def main(apply: bool) -> None:
                 "SELECT name FROM identity_labels WHERE global_id = $1",
                 verdict["global_id"],
             )
-            print(f"  {when} {r['slug']:<9} {r['name']:<8} → {name:<8} "
-                  f"({float(verdict['dist']):.3f}, {r['face_px']:.0f} px)")
+            print(
+                f"  {when} {r['slug']:<9} {r['name']:<8} → {name:<8} "
+                f"({float(verdict['dist']):.3f}, {r['face_px']:.0f} px)"
+            )
             reassigned += 1
             if apply:
                 await pool.execute(
                     "UPDATE tracks SET global_id = $2, identity_source = 'face', "
                     "face_verified = true WHERE id = $1",
-                    r["id"], verdict["global_id"],
+                    r["id"],
+                    verdict["global_id"],
                 )
         else:
             best = float(cand[0]["dist"]) if cand else 9.9
-            print(f"  {when} {r['slug']:<9} {r['name']:<8} → anonimno  "
-                  f"(najbliža {best:.3f}, {r['face_px']:.0f} px)")
+            print(
+                f"  {when} {r['slug']:<9} {r['name']:<8} → anonimno  "
+                f"(najbliža {best:.3f}, {r['face_px']:.0f} px)"
+            )
             cleared += 1
             if apply:
                 await pool.execute(
@@ -111,8 +112,10 @@ async def main(apply: bool) -> None:
                     "face_verified = false WHERE id = $1",
                     r["id"],
                 )
-    print(f"\npotvrđeno {agreed} · preimenovano {reassigned} · "
-          f"vraćeno u anonimno {cleared} · bez upotrebljivog lica {unusable}")
+    print(
+        f"\npotvrđeno {agreed} · preimenovano {reassigned} · "
+        f"vraćeno u anonimno {cleared} · bez upotrebljivog lica {unusable}"
+    )
     if not apply and (reassigned or cleared):
         print("(ništa nije mijenjano — pokreni s --apply)")
     await pool.close()

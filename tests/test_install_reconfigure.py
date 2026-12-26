@@ -96,12 +96,19 @@ def _tree(tmp: Path, env: str = INTEL_ENV) -> Path:
 
 
 def _run(app: Path, *flags: str) -> subprocess.CompletedProcess:
-    env = dict(os.environ,
-               PATH=f"{app.parent / 'bin'}:{os.environ['PATH']}",
-               GIT_CEILING_DIRECTORIES=str(app.parent))
+    env = dict(
+        os.environ,
+        PATH=f"{app.parent / 'bin'}:{os.environ['PATH']}",
+        GIT_CEILING_DIRECTORIES=str(app.parent),
+    )
     return subprocess.run(
         ["bash", str(app / "install.sh"), "--non-interactive", "--pull", "--models=skip", *flags],
-        cwd=app, env=env, capture_output=True, text=True, timeout=120,
+        cwd=app,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
     )
 
 
@@ -127,7 +134,10 @@ def test_upgrade_provisions_the_configured_detector(tmp_path):
     result = _run(app, "--upgrade", "--models=minimal")
     assert result.returncode == 0, result.stdout + result.stderr
     assert (app / "download-args").read_text().splitlines() == [
-        "--minimal", "--bake-nv12", "--detector", "d-fine-s",
+        "--minimal",
+        "--bake-nv12",
+        "--detector",
+        "d-fine-s",
     ]
     calls = (app / "docker-calls").read_text().splitlines()
     assert calls.index("download") < next(i for i, call in enumerate(calls) if "up -d" in call)
@@ -212,8 +222,9 @@ def _retired_env() -> str:
     return INTEL_ENV.replace("BABA_DECODER_BACKEND=\n", "") + RETIRED
 
 
-@pytest.mark.parametrize("flags", [("--upgrade",), ("--hostname=baba.example.com",)],
-                         ids=["upgrade", "reconfigure"])
+@pytest.mark.parametrize(
+    "flags", [("--upgrade",), ("--hostname=baba.example.com",)], ids=["upgrade", "reconfigure"]
+)
 def test_retired_keys_leave_and_the_chain_head_stays_the_decoder(tmp_path, flags):
     app = _tree(tmp_path, _retired_env())
     r = _run(app, *flags)
@@ -221,8 +232,13 @@ def test_retired_keys_leave_and_the_chain_head_stays_the_decoder(tmp_path, flags
     text = (app / ".env").read_text()
     env = _env(app)
     assert env["BABA_DECODER_BACKEND"] == "qsv-nv12"
-    for gone in ("BABA_DECODER_BACKENDS", "BABA_DETECTOR_BACKENDS", "BABA_DETECTOR_GPU_NV12",
-                 "BABA_INFERENCE_PROVIDERS", "BABA_API_INFERENCE_PROVIDERS"):
+    for gone in (
+        "BABA_DECODER_BACKENDS",
+        "BABA_DETECTOR_BACKENDS",
+        "BABA_DETECTOR_GPU_NV12",
+        "BABA_INFERENCE_PROVIDERS",
+        "BABA_API_INFERENCE_PROVIDERS",
+    ):
         assert gone not in env
     assert "Decoder chain" not in text and "Inference EPs" not in text
     assert "# Detector\n" in text

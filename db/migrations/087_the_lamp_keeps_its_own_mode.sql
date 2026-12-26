@@ -13,5 +13,5 @@
 ALTER TABLE cameras ADD COLUMN IF NOT EXISTS light_armed_mode smallint;
 
 COMMENT ON COLUMN cameras.light_armed_mode IS
-    'Vendor white-LED mode this camera is armed in (learned from the device, '
-    'never chosen by us). Restored when the light is switched back on.';
+'Vendor white-LED mode this camera is armed in (learned from the device, '
+'never chosen by us). Restored when the light is switched back on.';

@@ -8,13 +8,16 @@ audit payload written precisely so that passwords would not land there.
 
 from baba_core.url import mask_credentials
 
-FLV = ("http://192.168.10.12/flv?port=1935&app=bcs"
-       "&stream=channel0_main.bcs&user=admin&password=hunter2")
+FLV = (
+    "http://192.168.10.12/flv?port=1935&app=bcs"
+    "&stream=channel0_main.bcs&user=admin&password=hunter2"
+)
 
 
 def test_the_userinfo_form_is_removed():
     assert mask_credentials("rtsp://admin:secret@cam.lan:554/stream") == (
-        "rtsp://cam.lan:554/stream")
+        "rtsp://cam.lan:554/stream"
+    )
 
 
 def test_the_query_form_is_redacted():

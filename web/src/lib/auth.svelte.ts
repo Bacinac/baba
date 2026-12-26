@@ -2,7 +2,7 @@
 // cookie which the browser includes automatically once set.
 
 import { dt } from "#lib/datetime.svelte.js";
-import { i18n, theme, type Locale, type Theme } from "#lib/kit/index.js";
+import { i18n, theme } from "#lib/kit/index.js";
 import { playback } from "#lib/playback.svelte.js";
 import { request, type UserPreferences } from "#lib/api/index.js";
 
@@ -12,14 +12,13 @@ export interface AuthUser {
   role: string;
 }
 
-
 function applyServerPrefs(prefs: UserPreferences): void {
   dt.setPrefs(prefs);
   if (prefs.theme === "light" || prefs.theme === "dark" || prefs.theme === "system") {
-    theme.setTheme(prefs.theme as Theme);
+    theme.setTheme(prefs.theme);
   }
   if (prefs.locale === "hr" || prefs.locale === "en") {
-    i18n.set(prefs.locale as Locale);
+    i18n.set(prefs.locale);
   }
   playback.setFromPrefs(prefs);
 }
@@ -43,8 +42,14 @@ class AuthStore {
         // were already applied during boot.
         try {
           const pr = await request("/auth/preferences");
-          if (pr.ok) { const p = await pr.json() as UserPreferences; applyServerPrefs(p); this.prefs = p; }
-        } catch { /* ignore */ }
+          if (pr.ok) {
+            const p = (await pr.json()) as UserPreferences;
+            applyServerPrefs(p);
+            this.prefs = p;
+          }
+        } catch {
+          /* ignore */
+        }
       } else if (r.status === 401) {
         this.user = null;
         this.prefs = null;
@@ -83,8 +88,14 @@ class AuthStore {
         this.user = (await r.json()) as AuthUser;
         try {
           const pr = await request("/auth/preferences");
-          if (pr.ok) { const p = await pr.json() as UserPreferences; applyServerPrefs(p); this.prefs = p; }
-        } catch { /* ignore */ }
+          if (pr.ok) {
+            const p = (await pr.json()) as UserPreferences;
+            applyServerPrefs(p);
+            this.prefs = p;
+          }
+        } catch {
+          /* ignore */
+        }
         return null;
       }
       if (r.status === 412) {
@@ -96,9 +107,11 @@ class AuthStore {
         // via the detail field so the UI doesn't tell a 2FA user
         // their password was wrong when actually only the code was.
         try {
-          const data = await r.json();
+          const data = (await r.json()) as { detail?: unknown } | null;
           if (data?.detail === "invalid totp_code") return "invalid_2fa";
-        } catch { /* fall through */ }
+        } catch {
+          /* fall through */
+        }
         return "invalid";
       }
       return "network";
@@ -118,7 +131,10 @@ class AuthStore {
   }
 
   /** Change own password. Returns null on success or an error key. */
-  async changePassword(old_password: string, new_password: string): Promise<"wrong" | "weak" | "network" | null> {
+  async changePassword(
+    old_password: string,
+    new_password: string,
+  ): Promise<"wrong" | "weak" | "network" | null> {
     if (new_password.length < 8) return "weak";
     try {
       const r = await request("/auth/change-password", {

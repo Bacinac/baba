@@ -18,23 +18,23 @@
 -- consensus, recorded for audit rather than as a gate — agreement measures how
 -- consistent the viewpoint was, not how right the reading is.
 ALTER TABLE tracks
-    ADD COLUMN IF NOT EXISTS plate_text  text,
-    ADD COLUMN IF NOT EXISTS plate_score real,
-    ADD COLUMN IF NOT EXISTS plate_crop_path text;
+ADD COLUMN IF NOT EXISTS plate_text text,
+ADD COLUMN IF NOT EXISTS plate_score real,
+ADD COLUMN IF NOT EXISTS plate_crop_path text;
 
 COMMENT ON COLUMN tracks.plate_text IS
-    'Consensus plate reading over this track''s frames, normalised to A-Z0-9. '
-    'NULL = no plate was read.';
+'Consensus plate reading over this track''s frames, normalised to A-Z0-9. '
+'NULL = no plate was read.';
 COMMENT ON COLUMN tracks.plate_score IS
-    'Mean per-character OCR confidence of the winning consensus. Audit signal, '
-    'not a gate.';
+'Mean per-character OCR confidence of the winning consensus. Audit signal, '
+'not a gate.';
 COMMENT ON COLUMN tracks.plate_crop_path IS
-    'Media-relative path to the plate crop the consensus came from, so an '
-    'operator can see what was actually read.';
+'Media-relative path to the plate crop the consensus came from, so an '
+'operator can see what was actually read.';
 
 -- The gallery lookup goes the other way: given a reading, which enrolled plate
 -- is it. That is a scan over a handful of labelled vehicles, so it needs no
 -- index — but finding whether a plate is already enrolled, on every enrolment
 -- and every rename, does.
 CREATE INDEX IF NOT EXISTS identity_labels_plate_idx
-    ON identity_labels (plate) WHERE plate IS NOT NULL;
+ON identity_labels (plate) WHERE plate IS NOT NULL;

@@ -21,16 +21,20 @@ from baba_recorder.worker import _REPAIR_TS, CameraRecorder
 
 
 def _dts(previous: int, current: int) -> str:
-    return (f"[segment @ 0x5e0] [warning] Non-monotonic DTS in output stream 0:0; previous: {previous}, "
-            f"current: {current}; changing to {previous + 1}. This may result in incorrect timestamps")
+    return (
+        f"[segment @ 0x5e0] [warning] Non-monotonic DTS in output stream 0:0; previous: {previous}, "
+        f"current: {current}; changing to {previous + 1}. This may result in incorrect timestamps"
+    )
 
 
 SAME_TICK = _dts(931687, 931687)
 BURST = [_dts(931688, 931687), _dts(931689, 931688), _dts(931690, 931690)]
 STEP_BACK = _dts(931691, 900000)
 BACKWARDS = _dts(931800, 931600)
-PROBE = ("[rtsp @ 0x5e0] [warning] DTS discontinuity in stream 0: packet 3 with DTS 161123158764567, "
-         "packet 4 with DTS 161123158771001")
+PROBE = (
+    "[rtsp @ 0x5e0] [warning] DTS discontinuity in stream 0: packet 3 with DTS 161123158764567, "
+    "packet 4 with DTS 161123158771001"
+)
 UNSET = "[segment @ 0x5e0] [warning] Timestamps are unset in a packet for stream 0."
 OTHER = "[hevc @ 0x5e0] [error] Error constructing the frame RPS."
 QUIET = [
@@ -47,9 +51,15 @@ def _forward(*lines: str) -> CameraRecorder:
         stderr.feed_eof()
         worker = CameraRecorder(
             CameraSpec(id="0", slug="west", stream_url="rtsp://go2rtc/west"),
-            RecorderConfig(dsn="", media_path=Path("/nonexistent"), segment_seconds=60,
-                           rtsp_timeout_us=1, poll_seconds=1, retention_check_seconds=1,
-                           go2rtc_rtsp_base="rtsp://go2rtc:8554"),
+            RecorderConfig(
+                dsn="",
+                media_path=Path("/nonexistent"),
+                segment_seconds=60,
+                rtsp_timeout_us=1,
+                poll_seconds=1,
+                retention_check_seconds=1,
+                go2rtc_rtsp_base="rtsp://go2rtc:8554",
+            ),
             pool=None,
         )
         await worker._forward_stderr(SimpleNamespace(stderr=stderr))
@@ -84,8 +94,10 @@ def test_what_ffmpeg_says_below_a_warning_is_not_repeated(caplog):
 # The muxer counts in its own tick: 90000 a second on ffmpeg 7, 12800 on 6.1
 # at 25 fps, as production's recorder image has it.
 def _starts(name: str, arrived: float, hz: int) -> str:
-    return (f"[segment @ 0x5e0] [verbose] segment:'/media/segments/west/{name}' starts with packet "
-            f"stream:0 pts:{round(arrived * hz)} pts_time:1.79699e+09 frame:250")
+    return (
+        f"[segment @ 0x5e0] [verbose] segment:'/media/segments/west/{name}' starts with packet "
+        f"stream:0 pts:{round(arrived * hz)} pts_time:1.79699e+09 frame:250"
+    )
 
 
 def test_a_segment_starts_when_ffmpeg_says_its_first_frame_arrived(caplog):
@@ -112,13 +124,45 @@ def test_a_first_packet_without_the_wall_clock_is_put_just_ahead_of_the_next(tmp
     first packet missed the wall-clock stamp, as a real camera's does."""
     quiet = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error"]
     source = tmp_path / "source.mkv"
-    subprocess.run([*quiet, "-f", "lavfi", "-i", "testsrc=size=16x16:rate=25", "-frames:v", "4",
-                    "-c:v", "mjpeg", str(source)], check=True, timeout=60)
+    subprocess.run(
+        [
+            *quiet,
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=16x16:rate=25",
+            "-frames:v",
+            "4",
+            "-c:v",
+            "mjpeg",
+            str(source),
+        ],
+        check=True,
+        timeout=60,
+    )
     epoch_ms = 1_796_990_000_000
     broken = rf"setts=ts=if(eq(N\,0)\,{unstamped}\,PTS+{epoch_ms})"
     out = subprocess.run(
-        [*quiet, "-i", str(source), "-c", "copy", "-bsf:v", f"{broken},{_REPAIR_TS}", "-f", "framecrc", "-"],
-        capture_output=True, text=True, check=True, timeout=60,
+        [
+            *quiet,
+            "-i",
+            str(source),
+            "-c",
+            "copy",
+            "-bsf:v",
+            f"{broken},{_REPAIR_TS}",
+            "-f",
+            "framecrc",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
     ).stdout
-    stamps = [tuple(int(v) for v in ln.split(",")[1:3]) for ln in out.splitlines() if not ln.startswith("#")]
+    stamps = [
+        tuple(int(v) for v in ln.split(",")[1:3])
+        for ln in out.splitlines()
+        if not ln.startswith("#")
+    ]
     assert stamps == [(epoch_ms + ms, epoch_ms + ms) for ms in (39, 40, 80, 120)]

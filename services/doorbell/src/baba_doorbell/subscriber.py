@@ -144,10 +144,17 @@ class DoorbellSubscriber:
                     pushing = True
                     log.info("doorbell: watching %s (%s) via Baichuan push", slug, host)
                 except (ReolinkError, OSError) as exc:
-                    log.warning("doorbell %s: Baichuan push unavailable (%s); polling only", slug, exc)
+                    log.warning(
+                        "doorbell %s: Baichuan push unavailable (%s); polling only", slug, exc
+                    )
 
                 if not pushing:
-                    log.info("doorbell: watching %s (%s) via %.0fs poll", slug, host, self._cfg.poll_seconds)
+                    log.info(
+                        "doorbell: watching %s (%s) via %.0fs poll",
+                        slug,
+                        host,
+                        self._cfg.poll_seconds,
+                    )
 
                 # Keep the session alive; poll as a liveness probe + backstop
                 # edge-detect for a ring that a push may have missed.
@@ -163,7 +170,7 @@ class DoorbellSubscriber:
                     if cur and not state["last"]:
                         await self._insert_ring(camera_id, slug, "poll")
                     state["last"] = cur
-            except (asyncio.CancelledError, DoorbellConfigError):
+            except asyncio.CancelledError, DoorbellConfigError:
                 raise
             except (ReolinkError, OSError) as exc:
                 log.warning(
@@ -171,7 +178,9 @@ class DoorbellSubscriber:
                 )
             except Exception:
                 log.exception(
-                    "doorbell %s: unexpected failure; reconnecting in %.0fs", slug, self._cfg.reconnect_seconds
+                    "doorbell %s: unexpected failure; reconnecting in %.0fs",
+                    slug,
+                    self._cfg.reconnect_seconds,
                 )
             finally:
                 with contextlib.suppress(Exception):

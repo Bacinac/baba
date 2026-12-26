@@ -1,0 +1,20 @@
+# Follow every `source`, resolving it beside the script that names it.
+external-sources=true
+source-path=SCRIPTDIR
+
+# Every default check stays on. Of the optional ones, those that name a defect:
+enable=avoid-nullary-conditions
+enable=deprecate-which
+enable=useless-use-of-cat
+# Left off, each for its reason:
+#   check-unassigned-uppercase   these scripts take their inputs from the
+#                                environment (.env, compose, deploy.sh), which
+#                                the check reads as never assigned.
+#   add-default-case             `case` is used here as a pattern test with no
+#                                "otherwise"; an empty `*) ;;` says nothing.
+#   check-set-e-suppressed,      they flag every `if func` and every `$(…)`
+#   check-extra-masked-returns   inside an argument, which is how these scripts
+#                                test and report on purpose.
+#   require-variable-braces, quote-safe-variables, require-double-brackets,
+#   require-double-equals, avoid-negated-conditions
+#                                spelling preferences; none names a defect.

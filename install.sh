@@ -126,7 +126,7 @@ detect_variant() {
         # presence is the second signal — without it OpenVINO falls back
         # to CPU anyway, but we still pick `intel` so the right base
         # image is built.
-        if lspci 2>/dev/null | grep -qiE '(Intel.*(Arc|Xe|UHD|Iris)|VGA.*Intel)'; then
+        if grep -qiE '(Intel.*(Arc|Xe|UHD|Iris)|VGA.*Intel)' < <(lspci 2>/dev/null); then
             echo "intel"
             return
         fi
@@ -191,7 +191,7 @@ detect_gpu_tier() {
     # are integrated.
     local name
     name=$(lspci 2>/dev/null | grep -iE 'VGA|Display|3D' | grep -i intel | head -1)
-    if echo "$name" | grep -qiE '\bArc\b|\bFlex\b|DG2|Data Center GPU'; then
+    if grep -qiE '\bArc\b|\bFlex\b|DG2|Data Center GPU' <<<"$name"; then
         echo "dgpu-arc"
     else
         echo "igpu"

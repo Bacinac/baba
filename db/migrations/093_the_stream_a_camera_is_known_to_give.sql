@@ -23,6 +23,6 @@ ALTER TABLE cameras ADD COLUMN IF NOT EXISTS stream_width int;
 ALTER TABLE cameras ADD COLUMN IF NOT EXISTS stream_height int;
 
 COMMENT ON COLUMN cameras.stream_width IS
-    'Widest video this camera has been seen to deliver. Learned by the '
-    'recorder from its own segments; a session that comes in materially '
-    'smaller is the substream and is refused.';
+'Widest video this camera has been seen to deliver. Learned by the '
+'recorder from its own segments; a session that comes in materially '
+'smaller is the substream and is refused.';

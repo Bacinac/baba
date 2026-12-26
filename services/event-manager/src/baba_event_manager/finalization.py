@@ -5,7 +5,7 @@ import copy
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from baba_core.stats import StatsCollector
 
@@ -40,11 +40,7 @@ class FinalizationQueue:
         pending = self._pending.get(rec.db_track_id)
         return rec.parked_finalized or (pending is not None and pending.parked)
 
-    def enqueue(
-        self, camera: str, local_id: int, rec: TrackState, *, parked: bool = False
-    ) -> UUID:
-        if rec.db_track_id is None:
-            rec.db_track_id = uuid4()
+    def enqueue(self, camera: str, local_id: int, rec: TrackState, *, parked: bool = False) -> UUID:
         if rec.db_track_id not in self._pending:
             self._pending[rec.db_track_id] = _PendingTrack(
                 camera, local_id, copy.deepcopy(rec), rec, parked
@@ -58,9 +54,7 @@ class FinalizationQueue:
                 try:
                     await finalize(item.camera, item.local_id, item.record)
                 except Exception:
-                    log.exception(
-                        "finalization pending cam=%s tid=%s", item.camera, item.local_id
-                    )
+                    log.exception("finalization pending cam=%s tid=%s", item.camera, item.local_id)
                     continue
                 if item.parked:
                     item.source.parked_finalized = True
@@ -80,9 +74,7 @@ class FinalizationQueue:
                     if self._pending:
                         await asyncio.sleep(retry_s)
         except TimeoutError as exc:
-            raise RuntimeError(
-                f"shutdown has {len(self._pending)} uncommitted tracks"
-            ) from exc
+            raise RuntimeError(f"shutdown has {len(self._pending)} uncommitted tracks") from exc
 
     def _update_gauge(self) -> None:
         self._stats.set_gauge("finalization_pending", len(self._pending))

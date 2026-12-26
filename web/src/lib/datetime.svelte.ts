@@ -44,14 +44,25 @@ class DateTimeStore {
   full(when: When): string {
     return this._format(
       when,
-      { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" },
+      {
+        year: "numeric",
+        month: "short",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      },
       "—",
     );
   }
 
   /** "14 May 17:23" — short, useful for lists. */
   short(when: When): string {
-    return this._format(when, { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" }, "—");
+    return this._format(
+      when,
+      { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" },
+      "—",
+    );
   }
 
   /** "17:23" — wall clock only, for the end of a range whose start already

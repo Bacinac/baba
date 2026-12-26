@@ -55,7 +55,7 @@ afterEach(() => {
 describe("liveFeed", () => {
   it("hands over each message decoded and skips one that is not JSON", () => {
     const message = vi.fn();
-    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const feed = liveFeed("/api/sse/events", { message });
     last().open();
     last().send('{"kind":"track_finalized"}');
@@ -68,7 +68,7 @@ describe("liveFeed", () => {
 
   it("asks for what was missed when the feed comes back, not when it first opens", () => {
     const resync = vi.fn();
-    const feed = liveFeed("/api/sse/events", { message: () => {}, resync });
+    const feed = liveFeed("/api/sse/events", { message: vi.fn(), resync });
     last().open();
     expect(resync).not.toHaveBeenCalled();
     last().drop();
@@ -79,7 +79,7 @@ describe("liveFeed", () => {
 
   it("opens again after a refused reply, waiting longer each time", () => {
     const resync = vi.fn();
-    const feed = liveFeed("/api/sse/identities", { message: () => {}, resync });
+    const feed = liveFeed("/api/sse/identities", { message: vi.fn(), resync });
     last().open();
     last().refuse();
     expect(FakeSource.made).toHaveLength(1);
@@ -97,7 +97,7 @@ describe("liveFeed", () => {
   });
 
   it("says the connection is lost only once a drop outlasts a reconnect", () => {
-    const feed = liveFeed("/api/sse/tracks", { message: () => {} });
+    const feed = liveFeed("/api/sse/tracks", { message: vi.fn() });
     last().open();
     last().drop();
     vi.advanceTimersByTime(1000);
@@ -110,7 +110,7 @@ describe("liveFeed", () => {
   });
 
   it("stops retrying and stops counting as lost once closed", () => {
-    const feed = liveFeed("/api/sse/detections", { message: () => {} });
+    const feed = liveFeed("/api/sse/detections", { message: vi.fn() });
     const first = last();
     first.refuse();
     feed.close();

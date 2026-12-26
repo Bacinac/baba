@@ -12,14 +12,14 @@
 -- HNSW) rather than an aggregation across multiple photo rows.
 
 CREATE TABLE IF NOT EXISTS identity_reference_photos (
-    id            uuid         PRIMARY KEY DEFAULT gen_random_uuid(),
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     -- The identity this photo enrolls. Not a hard FK to identity_labels
     -- because labels can be created/deleted independently; we manage
     -- referential integrity at the app level.
-    global_id     uuid         NOT NULL,
+    global_id uuid NOT NULL,
     -- Original upload, served via /api/reference-photos/<id>.jpg.
     -- Path stored relative to the media root.
-    photo_path    text         NOT NULL,
+    photo_path text NOT NULL,
     -- Per-photo embeddings. Body always populated (DINOv2 runs on every
     -- crop unconditionally); face populated only when YuNet detected a
     -- face in this specific photo. When the label's aggregates are
@@ -28,12 +28,12 @@ CREATE TABLE IF NOT EXISTS identity_reference_photos (
     body_embedding vector(384) NOT NULL,
     face_embedding vector(512),
     -- Bookkeeping.
-    uploaded_by    uuid                  REFERENCES users(id) ON DELETE SET NULL,
-    uploaded_at    timestamptz  NOT NULL DEFAULT now()
+    uploaded_by uuid REFERENCES users (id) ON DELETE SET NULL,
+    uploaded_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS identity_reference_photos_gid_idx
-    ON identity_reference_photos (global_id, uploaded_at DESC);
+ON identity_reference_photos (global_id, uploaded_at DESC);
 
 -- One-shot backfill: turn the old `reference_count` integer (which we
 -- don't have originals for) into a single synthetic row per labelled
@@ -41,8 +41,14 @@ CREATE INDEX IF NOT EXISTS identity_reference_photos_gid_idx
 -- Photo path is empty (UI will render a "(original lost)" placeholder);
 -- the embedding itself is what matters for matching, and the operator
 -- can re-upload originals to replace this row.
-INSERT INTO identity_reference_photos (global_id, photo_path, body_embedding, face_embedding, uploaded_at)
-SELECT global_id, '', reference_embedding, face_embedding, COALESCE(updated_at, now())
+INSERT INTO
+    identity_reference_photos (global_id, photo_path, body_embedding, face_embedding, uploaded_at)
+SELECT
+    global_id,
+    '' AS photo_path,
+    reference_embedding,
+    face_embedding,
+    coalesce(updated_at, now()) AS uploaded_at
 FROM identity_labels
 WHERE reference_embedding IS NOT NULL
 ON CONFLICT DO NOTHING;

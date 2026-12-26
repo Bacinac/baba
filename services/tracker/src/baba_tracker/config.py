@@ -162,17 +162,13 @@ class TrackerConfig:
             ),
             anchor_classes=tuple(
                 int(c.strip())
-                for c in os.environ.get(
-                    "BABA_TRACKER_ANCHOR_CLASSES", "0,2,3,5,7"
-                ).split(",")
+                for c in os.environ.get("BABA_TRACKER_ANCHOR_CLASSES", "0,2,3,5,7").split(",")
                 if c.strip()
             ),
             identity_pet_threshold=float(
                 os.environ.get("BABA_TRACKER_IDENTITY_PET_THRESHOLD", "0.30")
             ),
-            identity_margin=float(
-                os.environ.get("BABA_TRACKER_IDENTITY_MARGIN", "0.08")
-            ),
+            identity_margin=float(os.environ.get("BABA_TRACKER_IDENTITY_MARGIN", "0.08")),
             emit_stale_s=float(os.environ.get("BABA_TRACKER_EMIT_STALE_S", "10")),
             camera_idle_s=int(os.environ.get("BABA_TRACKER_CAMERA_IDLE_S", "120")),
         )

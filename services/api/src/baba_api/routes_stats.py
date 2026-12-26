@@ -15,6 +15,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from baba_api.auth import COOKIE_SECURE
+from baba_api.stats_aggregator import StatsAggregator
 
 log = logging.getLogger(__name__)
 
@@ -239,8 +240,9 @@ def _gpu_name_from_smi() -> str | None:
             capture_output=True,
             text=True,
             timeout=4,
+            check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         return None  # no driver here — an Intel or CPU host, not an error
     if out.returncode != 0:
         return None
@@ -307,15 +309,14 @@ async def get_system_info(request: Request) -> SystemInfoOut:
     # env is only a fallback for the window before its first snapshot arrives.
     # They diverge whenever the model is swapped without recreating the api.
     detector_path = os.environ.get("BABA_DETECTOR_MODEL", "")
-    aggregator = getattr(request.app.state, "stats_aggregator", None)
-    reported = getattr(aggregator, "labels_for", None)
+    aggregator: StatsAggregator | None = getattr(request.app.state, "stats_aggregator", None)
     detector_family = os.environ.get("BABA_DETECTOR_MODEL_FAMILY") or None
     plate_reading = None
-    if callable(reported):
-        labels = reported("detector") or {}
+    if aggregator is not None:
+        labels = aggregator.labels_for("detector")
         detector_path = labels.get("model") or detector_path
         detector_family = labels.get("family") or detector_family
-        plates = (reported("plate-reader") or {}).get("plates")
+        plates = aggregator.labels_for("plate-reader").get("plates")
         plate_reading = None if plates is None else plates == "on"
     return SystemInfoOut(
         api_version=version_string(),

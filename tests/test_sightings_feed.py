@@ -47,9 +47,7 @@ def track(n, start, end, *, cam=PATIO, cls=PERSON, name=None, obs=10, gid=None):
 
 
 def spans(sightings):
-    return sorted(
-        (s["camera"]["id"], s["class_name"], s["track_ids"]) for s in sightings
-    )
+    return sorted((s["camera"]["id"], s["class_name"], s["track_ids"]) for s in sightings)
 
 
 def test_tracks_close_in_time_on_one_camera_are_one_visit():
@@ -78,22 +76,28 @@ def test_a_visit_is_split_by_camera_and_by_class_group_never_by_identity():
 
 
 def test_dwell_sums_the_time_inside_not_the_span():
-    first, last, dwell = _zone_dwell([
-        (at(0), "zone_enter"),
-        (at(10), "zone_enter"),
-        (at(30), "zone_exit"),
-        (at(40), "zone_exit"),
-        (at(280), "zone_enter"),
-        (at(281), "zone_exit"),
-    ])
+    first, last, dwell = _zone_dwell(
+        [
+            (at(0), "zone_enter"),
+            (at(10), "zone_enter"),
+            (at(30), "zone_exit"),
+            (at(40), "zone_exit"),
+            (at(280), "zone_enter"),
+            (at(281), "zone_exit"),
+        ]
+    )
     assert (first, last, dwell) == (at(0), at(281), 31 * 60.0)
 
 
 def test_zone_events_are_grouped_per_sighting_and_zone():
     s = {"id": "s1"}
     rows = [
-        {"track_id": 1, "payload": '{"zone_id": "z", "zone_name": "Carport", "zone_kind": "watch"}',
-         "kind": "zone_enter", "at": at(0)},
+        {
+            "track_id": 1,
+            "payload": '{"zone_id": "z", "zone_name": "Carport", "zone_kind": "watch"}',
+            "kind": "zone_enter",
+            "at": at(0),
+        },
         {"track_id": 2, "payload": {"zone_id": "z"}, "kind": "zone_dwell", "at": at(1)},
         {"track_id": 2, "payload": {"zone_id": "z"}, "kind": "zone_exit", "at": at(2)},
         {"track_id": 1, "payload": {}, "kind": "zone_enter", "at": at(3)},
@@ -183,13 +187,19 @@ def test_unwitnessed_departures_obey_the_feeds_filters():
     assert places(class_name=["person"]) == []
     assert places(class_name=["truck"]) == ["P1", "P3", "P4"]
     assert places(class_name=["person", "car"]) == ["P1", "P3", "P4"]
-    (patio,) = _unclaimed_departures(eps, claimed, want_cam=PATIO, until=None, identity=None, class_name=None)
+    (patio,) = _unclaimed_departures(
+        eps, claimed, want_cam=PATIO, until=None, identity=None, class_name=None
+    )
     assert patio["camera"]["id"] == PATIO
 
 
 def test_a_departure_no_camera_can_play_is_no_row():
-    assert _unclaimed_departures([episode(views=[])], set(), want_cam=None, until=None,
-                                 identity=None, class_name=None) == []
+    assert (
+        _unclaimed_departures(
+            [episode(views=[])], set(), want_cam=None, until=None, identity=None, class_name=None
+        )
+        == []
+    )
 
 
 def test_a_person_leaving_by_car_rides_on_the_cars_row():

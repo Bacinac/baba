@@ -14,21 +14,21 @@
 -- everything it finds, because a row surviving a restart is exactly the crash
 -- this table exists for.
 CREATE TABLE IF NOT EXISTS camera_profile_override (
-    camera_id  uuid PRIMARY KEY REFERENCES cameras(id) ON DELETE CASCADE,
+    camera_id uuid PRIMARY KEY REFERENCES cameras (id) ON DELETE CASCADE,
     -- The FULL settings object read off the device immediately before the
     -- override. Full, because the vendor API rejects a partial one, and read
     -- off the DEVICE rather than from our own idea of it: the camera can be
     -- changed from the vendor's app without telling us.
-    baseline   jsonb       NOT NULL,
-    reason     text        NOT NULL,
+    baseline jsonb NOT NULL,
+    reason text NOT NULL,
     applied_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL
 );
 
 COMMENT ON TABLE camera_profile_override IS
-    'Cameras currently held in a temporary profile, with what to put back and '
-    'by when. Empty in steady state; a row that survives a restart is a crash '
-    'to be repaired, not a state to be tolerated.';
+'Cameras currently held in a temporary profile, with what to put back and '
+'by when. Empty in steady state; a row that survives a restart is a crash '
+'to be repaired, not a state to be tolerated.';
 
 CREATE INDEX IF NOT EXISTS camera_profile_override_expiry_idx
-    ON camera_profile_override (expires_at);
+ON camera_profile_override (expires_at);

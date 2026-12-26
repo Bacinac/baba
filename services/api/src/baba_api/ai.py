@@ -27,7 +27,9 @@ def ai_settings(pool: asyncpg.Pool, secret_key: str) -> AiSettings:
         try:
             return decrypt_secret(sealed, secret_key)
         except ValueError:
-            log.error("the stored AI key will not decrypt (BABA_SECRET_KEY changed or value corrupt)")
+            log.error(
+                "the stored AI key will not decrypt (BABA_SECRET_KEY changed or value corrupt)"
+            )
             return None
 
     return AiSettings(pool, providers=PROVIDERS, roles=ROLES, encrypt=seal, decrypt=open_)

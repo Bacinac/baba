@@ -62,7 +62,7 @@ class SnapshotBaker:
         live snapshot."""
         try:
             rf = self._reader(slug).get_by_sequence(sequence)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             log.debug("snapshot ring fetch failed for %s seq=%s", slug, sequence)
             return None
         if rf is None:

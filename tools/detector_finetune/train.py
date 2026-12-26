@@ -14,7 +14,7 @@ epoch 11 of round three.
 
 import argparse
 
-from rfdetr import RFDETRNano
+from rfdetr import RFDETRNano  # pyright: ignore[reportMissingImports] — installed only in the detector_finetune image
 
 
 def main() -> None:

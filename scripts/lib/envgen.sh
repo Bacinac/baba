@@ -180,7 +180,7 @@ NATS_PASSWORD=${NATS_PASSWORD}
 # lives in the same config as the service account, so an empty password here
 # would be an account with no password rather than no account — the bus refuses
 # to start instead. Generated with the service credentials and handed to a
-# mirror when one is set up; its replies come back under `_INBOX.dida`.
+# mirror when one is set up; its replies come back under _INBOX.dida.
 BABA_PEER_NATS_PASSWORD=${BABA_PEER_NATS_PASSWORD}
 
 # =========================================================================
@@ -465,7 +465,7 @@ envgen_read() {
     # Strip "KEY=", optional surrounding quotes, optional trailing
     # whitespace. Don't strip in-value spaces — passwords may legit
     # contain them, even if we don't generate ones that do.
-    local val="${line#${key}=}"
+    local val="${line#"${key}"=}"
     val="${val%\"}"; val="${val#\"}"
     val="${val%\'}"; val="${val#\'}"
     printf '%s' "$val"

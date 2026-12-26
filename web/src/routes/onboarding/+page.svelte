@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { Button, Tag } from "#lib/kit/index.js";
   import { onMount } from "svelte";
   import { api } from "#lib/api/index.js";
@@ -7,13 +8,13 @@
   // Done = a single derived boolean per card, recomputed when the
   // underlying data loads. We deliberately don't persist a separate
   // "dismissed" flag — the data is the source of truth.
-  type Step = {
+  interface Step {
     titleKey: MessageKey;
     descKey: MessageKey;
     ctaKey: MessageKey;
     href: string;
     done: boolean;
-  };
+  }
 
   let loading = $state(true);
   let cameraCount = $state<number>(0);
@@ -32,6 +33,7 @@
         api.totpStatus().catch(() => ({ enabled: false, enrolling: false })),
       ]);
       cameraCount = stats?.cameras_total ?? 0;
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- the kit declares the setting's type in a .svelte file, which the linter's TypeScript cannot read
       aiConfigured = !!ai?.settings.some((s) => s.enabled && !!s.api_key_masked);
       // "Notifications ready" = at least one channel AND at least one
       // rule that references at least one of those channels. The strict
@@ -39,7 +41,7 @@
       // for the wizard a coarse check (any channel + any rule) is
       // enough operator signal.
       notificationsReady = channels.length > 0 && rules.length > 0;
-      twoFaEnabled = !!totp.enabled;
+      twoFaEnabled = totp.enabled;
     } finally {
       loading = false;
     }
@@ -51,28 +53,28 @@
       titleKey: "onboarding_cameras_title",
       descKey: "onboarding_cameras_desc",
       ctaKey: "onboarding_cameras_cta",
-      href: "/settings/cameras",
+      href: resolve("/settings/cameras"),
       done: cameraCount > 0,
     },
     {
       titleKey: "onboarding_ai_title",
       descKey: "onboarding_ai_desc",
       ctaKey: "onboarding_ai_cta",
-      href: "/settings/ai",
+      href: resolve("/settings/ai"),
       done: aiConfigured,
     },
     {
       titleKey: "onboarding_notif_title",
       descKey: "onboarding_notif_desc",
       ctaKey: "onboarding_notif_cta",
-      href: "/settings/notifications",
+      href: resolve("/settings/notifications"),
       done: notificationsReady,
     },
     {
       titleKey: "onboarding_2fa_title",
       descKey: "onboarding_2fa_desc",
       ctaKey: "onboarding_2fa_cta",
-      href: "/account",
+      href: resolve("/account"),
       done: twoFaEnabled,
     },
   ]);
@@ -81,7 +83,6 @@
 </script>
 
 <div class="space-y-6 max-w-3xl">
-
   {#if loading}
     <p class="text-m text-baba-text-muted">{t("dashboard_loading")}</p>
   {:else}

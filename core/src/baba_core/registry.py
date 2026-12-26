@@ -17,8 +17,10 @@ from baba_core.backend import InferenceBackend
 from baba_core.video import VideoDecoder
 
 BACKENDS: Plugins[InferenceBackend] = Plugins(
-    "baba.backends", "backend", lambda cls: issubclass(cls, InferenceBackend)
+    "baba.backends",
+    "backend",
+    lambda cls: isinstance(cls, type) and issubclass(cls, InferenceBackend),
 )
 DECODERS: Plugins[VideoDecoder] = Plugins(
-    "baba.decoders", "decoder", lambda cls: issubclass(cls, VideoDecoder)
+    "baba.decoders", "decoder", lambda cls: isinstance(cls, type) and issubclass(cls, VideoDecoder)
 )

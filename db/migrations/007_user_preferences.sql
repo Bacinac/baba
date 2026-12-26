@@ -7,4 +7,4 @@
 -- browser defaults at format time.
 
 ALTER TABLE users
-    ADD COLUMN IF NOT EXISTS preferences jsonb NOT NULL DEFAULT '{}'::jsonb;
+ADD COLUMN IF NOT EXISTS preferences jsonb NOT NULL DEFAULT '{}'::jsonb;

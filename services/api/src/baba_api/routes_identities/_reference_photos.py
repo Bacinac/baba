@@ -328,9 +328,7 @@ async def _face_only_candidates(
         # These crops ARE the aligned face, so the box is the whole photo.
         c.face_bbox = [[0.0, 0.0, 1.0, 1.0] if v is not None else None for v in c.face]
     else:
-        c.face, c.face_px, c.face_bbox = await run_native(
-            _embed_faces, face_stack, c.crops
-        )
+        c.face, c.face_px, c.face_bbox = await run_native(_embed_faces, face_stack, c.crops)
     skipped = [
         f"{c.labels[i]}: no face found by BABA's detector"
         for i, v in enumerate(c.face)
@@ -406,9 +404,7 @@ async def _faces_on_bodies(
     condition. Pets and vehicles are exempt by nature: they have no face, body
     IS their only signal, and their references are enrolled deliberately per
     subject."""
-    c.face, c.face_px, c.face_bbox = await run_native(
-        _embed_faces, face_stack, c.crops
-    )
+    c.face, c.face_px, c.face_bbox = await run_native(_embed_faces, face_stack, c.crops)
     for i in c.small_faces():
         log.info(
             "reference photo %s: face %.0f px below the %.0f px floor — "
@@ -429,7 +425,9 @@ async def _faces_on_bodies(
     return c.keep(i for i, v in enumerate(c.face) if v is not None), skipped
 
 
-def _write_reference_jpegs(media_root: Path, crops: list[np.ndarray]) -> list[tuple[int, UUID, str]]:
+def _write_reference_jpegs(
+    media_root: Path, crops: list[np.ndarray]
+) -> list[tuple[int, UUID, str]]:
     """Persist originals to media/reference_photos/<photo_id>.jpg so the
     operator can review them and delete individual photos later. The
     native-aspect processed crop is what the embedder saw; full-res original
@@ -614,7 +612,9 @@ async def _persist_reference_photos(
     n = len(crops)
     c = _Candidates(
         crops=crops,
-        labels=candidate_labels if candidate_labels is not None else [f"crop {i + 1}" for i in range(n)],
+        labels=candidate_labels
+        if candidate_labels is not None
+        else [f"crop {i + 1}" for i in range(n)],
         origin_refs=origin_refs if origin_refs is not None else [None] * n,
         body=[None] * n,
         face=[None] * n,
@@ -629,7 +629,9 @@ async def _persist_reference_photos(
         # getattr, not attribute access: a face_only import never touches the
         # body embedder, so an instance whose OSNet failed to load can still
         # enroll from an external library.
-        c.body = await _body_vectors(getattr(state, "embedder_backend", None), crops, pre_embeddings)
+        c.body = await _body_vectors(
+            getattr(state, "embedder_backend", None), crops, pre_embeddings
+        )
     if not c.crops:
         return await _no_op_result(pool, global_id, user, source, skipped)
 
@@ -659,9 +661,7 @@ async def _persist_reference_photos(
 
     saved = await run_native(_write_reference_jpegs, state.config.media_path, c.crops)
     async with pool.acquire() as conn, conn.transaction():
-        row = await _insert_reference_rows(
-            conn, global_id, user, source, c, saved, face_model_key
-        )
+        row = await _insert_reference_rows(conn, global_id, user, source, c, saved, face_model_key)
 
     log.info(
         "reference photos added: gid=%s source=%s saved=%d faces=%d skipped=%d by %s",
@@ -892,16 +892,15 @@ async def reference_photos_auto_select(
     # Parse all embeddings up front so the farthest-point loop is pure
     # numpy. Vectors come back from asyncpg as text; backend.embed() and
     # the embedder service both L2-normalise so dot product = cosine sim.
-    candidates: list[dict[str, Any]] = []
-    for r in rows:
-        candidates.append(
-            {
-                "track_id": r["id"],
-                "crop_path": r["crop_path"],
-                "embedding": _parse_pg_vector(r["emb_text"]),
-                "n_observations": int(r["n_observations"]),
-            }
-        )
+    candidates: list[dict[str, Any]] = [
+        {
+            "track_id": r["id"],
+            "crop_path": r["crop_path"],
+            "embedding": _parse_pg_vector(r["emb_text"]),
+            "n_observations": int(r["n_observations"]),
+        }
+        for r in rows
+    ]
 
     # Pre-filter against the existing reference set. Without this, a
     # re-run of auto-pick spends the whole `count` budget on tracks
@@ -952,8 +951,10 @@ async def reference_photos_auto_select(
                 "used": 0,
                 "faces_detected": 0,
                 "skipped": [
-                    f"all {n_pruned} candidate track(s) already enrolled "
-                    f"as reference photos — nothing new to add",
+                    (
+                        f"all {n_pruned} candidate track(s) already enrolled "
+                        f"as reference photos — nothing new to add"
+                    ),
                 ],
             }
 

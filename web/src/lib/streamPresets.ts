@@ -54,12 +54,18 @@ const FIELD: Record<string, string> = {
 export function readStreamUrl(template: string, url: string): StreamParts | null {
   const pattern = template
     .split(/(\{ip\}|\{user\}|\{pass\}|\{path\})/)
-    .map(part => FIELD[part] ?? part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .map((part) => FIELD[part] ?? part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
     .join("");
-  const g = new RegExp(`^${pattern}$`).exec(url)?.groups;
+  const g: Partial<Record<string, string>> | undefined = new RegExp(`^${pattern}$`).exec(
+    url,
+  )?.groups;
   if (!g) return null;
   const dec = (s: string) => {
-    try { return decodeURIComponent(s); } catch { return s; }
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
   };
   return { ip: g.ip ?? "", user: dec(g.user ?? ""), pass: dec(g.pass ?? ""), path: g.path ?? "" };
 }
@@ -83,14 +89,15 @@ export function recogniseStreams(
     const main = readStreamUrl(p.main, streamUrl);
     if (substreamUrl) {
       const sub = p.sub ? readStreamUrl(p.sub, substreamUrl) : null;
-      if (main && sub && main.ip === sub.ip && main.user === sub.user && main.pass === sub.pass) {
+      if (main && sub?.ip === main.ip && sub.user === main.user && sub.pass === main.pass) {
         return { presetId: p.id, parts: main, subPath: sub.path, choice: "both" };
       }
       continue;
     }
     if (main) return { presetId: p.id, parts: main, subPath: "", choice: "main" };
     const sub = p.sub ? readStreamUrl(p.sub, streamUrl) : null;
-    if (sub) return { presetId: p.id, parts: { ...sub, path: "" }, subPath: sub.path, choice: "sub" };
+    if (sub)
+      return { presetId: p.id, parts: { ...sub, path: "" }, subPath: sub.path, choice: "sub" };
   }
   return null;
 }
@@ -106,7 +113,9 @@ export function streamsFor(
 ): CameraStreams {
   const main = assembleStreamUrl(preset.main, parts);
   const sub = preset.sub ? assembleStreamUrl(preset.sub, { ...parts, path: subPath }) : null;
-  if (choice === "sub" && sub) return { stream_url: sub, substream_url: null, analysis_stream: "main" };
-  if (choice === "both" && sub) return { stream_url: main, substream_url: sub, analysis_stream: analysis };
+  if (choice === "sub" && sub)
+    return { stream_url: sub, substream_url: null, analysis_stream: "main" };
+  if (choice === "both" && sub)
+    return { stream_url: main, substream_url: sub, analysis_stream: analysis };
   return { stream_url: main, substream_url: null, analysis_stream: "main" };
 }

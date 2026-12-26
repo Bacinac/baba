@@ -2,7 +2,7 @@
 
 **Next-generation NVR built on modern ML models.**
 
-*Baba* is Dalmatian for grandma: the one at the window who sees everything,
+_Baba_ is Dalmatian for grandma: the one at the window who sees everything,
 hears everything and remembers everyone. BABA gives a house the same attention.
 It follows people and vehicles on every camera, knows them when they come back
 and keeps a record of what happened where.
@@ -72,20 +72,20 @@ a slow stage does not stall the others.
 The whole stack runs one hardware variant, chosen by the installer from the GPU
 it finds (override with `--variant=`):
 
-| Variant | Inference | Decode | When |
-|---|---|---|---|
-| `nvidia` | TensorRT + CUDA | NVDEC | NVIDIA host with `nvidia-container-toolkit` |
-| `intel` | OpenVINO (Arc, iGPU, NPU) | software | Intel Arc or iGPU, with `docker-compose.intel.yml` |
-| `cpu` | ONNX Runtime | software | anywhere, slowly; for trying it out |
+| Variant  | Inference                 | Decode   | When                                               |
+| -------- | ------------------------- | -------- | -------------------------------------------------- |
+| `nvidia` | TensorRT + CUDA           | NVDEC    | NVIDIA host with `nvidia-container-toolkit`        |
+| `intel`  | OpenVINO (Arc, iGPU, NPU) | software | Intel Arc or iGPU, with `docker-compose.intel.yml` |
+| `cpu`    | ONNX Runtime              | software | anywhere, slowly; for trying it out                |
 
 Storage is split by speed:
 
-| Container path | Host variable | Tier | Contents |
-|---|---|---|---|
-| `/models` | `BABA_MODELS_HOST` | fast (SSD/NVMe) | ONNX models and compiled engine caches |
-| `/state` | `BABA_STATE_HOST` | fast (SSD/NVMe) | Postgres data, API secret key |
-| `/logs` | `BABA_LOGS_HOST` | fast (SSD/NVMe) | application logs |
-| `/media` | `BABA_MEDIA_HOST` | slow (HDD) | recordings, event clips, thumbnails |
+| Container path | Host variable      | Tier            | Contents                               |
+| -------------- | ------------------ | --------------- | -------------------------------------- |
+| `/models`      | `BABA_MODELS_HOST` | fast (SSD/NVMe) | ONNX models and compiled engine caches |
+| `/state`       | `BABA_STATE_HOST`  | fast (SSD/NVMe) | Postgres data, API secret key          |
+| `/logs`        | `BABA_LOGS_HOST`   | fast (SSD/NVMe) | application logs                       |
+| `/media`       | `BABA_MEDIA_HOST`  | slow (HDD)      | recordings, event clips, thumbnails    |
 
 `/media` grows to terabytes and belongs on its own disk or array; the installer
 warns when it lands on the same filesystem as the fast tier. The system map is

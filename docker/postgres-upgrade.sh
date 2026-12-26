@@ -36,14 +36,14 @@ if [ -s "$new/PG_VERSION" ]; then
     exit 0
 fi
 
-old=()
+found=()
 for d in "$legacy" "$root"/*/docker; do
-    if [ "$d" != "$new" ] && [ -s "$d/PG_VERSION" ]; then old+=("$d"); fi
+    if [ "$d" != "$new" ] && [ -s "$d/PG_VERSION" ]; then found+=("$d"); fi
 done
-case ${#old[@]} in
+case ${#found[@]} in
     0) log "no cluster to upgrade — the server will initialise a new one"; exit 0 ;;
-    1) old=${old[0]} ;;
-    *) die "more than one old cluster (${old[*]}) — refusing to guess which holds the data" ;;
+    1) old=${found[0]} ;;
+    *) die "more than one old cluster (${found[*]}) — refusing to guess which holds the data" ;;
 esac
 
 old_major=$(cat "$old/PG_VERSION")
@@ -67,7 +67,8 @@ chmod 700 "$old"
 # The new cluster must match what pg_upgrade copies into it; the one setting
 # that differs by default is checksums, which initdb turns on from 18.
 init_args=()
-if "$old_bin/pg_controldata" "$old" | grep -q '^Data page checksum version: *0$'; then
+controldata=$("$old_bin/pg_controldata" "$old")
+if grep -q '^Data page checksum version: *0$' <<<"$controldata"; then
     init_args+=(--no-data-checksums)
 fi
 gosu postgres "$new_bin/initdb" -D "$stage" -U "$user" --auth=trust "${init_args[@]}" >/dev/null

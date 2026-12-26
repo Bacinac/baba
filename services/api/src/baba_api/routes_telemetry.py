@@ -257,7 +257,13 @@ def _summarize_buckets(rows) -> dict[str, Any]:
     det_pub: dict[str, dict[str, Any]] = {}
     det_drop: dict[str, dict[str, int]] = {}
     tracker = {"births": 0, "flips": 0, "max_active": 0, "max_stationary": 0, "max_parked": 0}
-    ingest = {"active_s": 0.0, "idle_s": 0.0, "transitions": 0, "frames_out": 0, "frames_dropped_idle": 0}
+    ingest = {
+        "active_s": 0.0,
+        "idle_s": 0.0,
+        "transitions": 0,
+        "frames_out": 0,
+        "frames_dropped_idle": 0,
+    }
     luma: list[float] = []
     ir: list[float] = []
     n_minutes = 0
@@ -369,7 +375,9 @@ async def _build_context(pool, incident) -> dict[str, Any]:
     def _rules(rows):
         return {
             r["class_name"]: {
-                "min_confidence": float(r["min_confidence"]) if r["min_confidence"] is not None else None,
+                "min_confidence": float(r["min_confidence"])
+                if r["min_confidence"] is not None
+                else None,
                 "enabled": r["enabled"],
                 "min_box_pct": float(r["min_box_pct"]) if r["min_box_pct"] is not None else None,
             }
@@ -568,7 +576,8 @@ async def analyze_incident(
 ) -> IncidentAnalyzeOut:
     pool = _pool(request)
     incident = await pool.fetchrow(
-        f"SELECT {_INCIDENT_COLS} FROM telemetry_incidents WHERE id = $1", incident_id  # noqa: S608
+        f"SELECT {_INCIDENT_COLS} FROM telemetry_incidents WHERE id = $1",  # noqa: S608
+        incident_id,
     )
     if incident is None:
         raise HTTPException(404, "incident not found")
@@ -607,7 +616,8 @@ async def replay_incident(
     """
     pool = _pool(request)
     incident = await pool.fetchrow(
-        f"SELECT {_INCIDENT_COLS} FROM telemetry_incidents WHERE id = $1", incident_id  # noqa: S608
+        f"SELECT {_INCIDENT_COLS} FROM telemetry_incidents WHERE id = $1",  # noqa: S608
+        incident_id,
     )
     if incident is None:
         raise HTTPException(404, "incident not found")
@@ -695,7 +705,8 @@ async def apply_incident(
 ) -> IncidentOut:
     pool = _pool(request)
     incident = await pool.fetchrow(
-        f"SELECT {_INCIDENT_COLS} FROM telemetry_incidents WHERE id = $1", incident_id  # noqa: S608
+        f"SELECT {_INCIDENT_COLS} FROM telemetry_incidents WHERE id = $1",  # noqa: S608
+        incident_id,
     )
     if incident is None:
         raise HTTPException(404, "incident not found")
@@ -813,7 +824,8 @@ async def revert_incident(
     band, and journal the revert itself."""
     pool = _pool(request)
     incident = await pool.fetchrow(
-        f"SELECT {_INCIDENT_COLS} FROM telemetry_incidents WHERE id = $1", incident_id  # noqa: S608
+        f"SELECT {_INCIDENT_COLS} FROM telemetry_incidents WHERE id = $1",  # noqa: S608
+        incident_id,
     )
     if incident is None:
         raise HTTPException(404, "incident not found")

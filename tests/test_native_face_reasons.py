@@ -41,6 +41,7 @@ def answering(*answers):
 
     async def read_face(*_a, **_k):
         return next(it)
+
     return read_face
 
 
@@ -55,8 +56,7 @@ def test_every_silent_exit_of_the_reader_names_itself():
     # Every way out of the reader carries a name. Counting occurrences would
     # break the moment one of them gains a second call site, so assert what
     # actually matters: no exit is anonymous.
-    for name in ("_NO_FILE", "_NO_OPEN", "_NO_TIMEBASE", "_NO_FRAME",
-                 "_NO_CROP", "_NO_FACE"):
+    for name in ("_NO_FILE", "_NO_OPEN", "_NO_TIMEBASE", "_NO_FRAME", "_NO_CROP", "_NO_FACE"):
         assert name in src, name
 
 
@@ -69,10 +69,22 @@ def test_a_track_with_no_footage_left_says_so():
 
 def test_a_missing_segment_is_told_apart_from_a_faceless_crop():
     samples = [
-        {"id": "s1", "captured_at": None, "bbox": [0, 0, 1, 1], "face_px": 41.0,
-         "path": "segments/patio/a.mp4", "started_at": None},
-        {"id": "s2", "captured_at": None, "bbox": [0, 0, 1, 1], "face_px": 41.0,
-         "path": "segments/patio/b.mp4", "started_at": None},
+        {
+            "id": "s1",
+            "captured_at": None,
+            "bbox": [0, 0, 1, 1],
+            "face_px": 41.0,
+            "path": "segments/patio/a.mp4",
+            "started_at": None,
+        },
+        {
+            "id": "s2",
+            "captured_at": None,
+            "bbox": [0, 0, 1, 1],
+            "face_px": 41.0,
+            "path": "segments/patio/b.mp4",
+            "started_at": None,
+        },
     ]
     r = reader(samples)
     r._read_face = answering(nf._NO_FILE, nf._NO_FACE)
@@ -83,8 +95,14 @@ def test_a_missing_segment_is_told_apart_from_a_faceless_crop():
 
 def test_a_face_no_bigger_than_the_ring_is_not_a_rescue():
     samples = [
-        {"id": "s1", "captured_at": None, "bbox": [0, 0, 1, 1], "face_px": 41.0,
-         "path": "segments/patio/a.mp4", "started_at": None},
+        {
+            "id": "s1",
+            "captured_at": None,
+            "bbox": [0, 0, 1, 1],
+            "face_px": 41.0,
+            "path": "segments/patio/a.mp4",
+            "started_at": None,
+        },
     ]
     r = reader(samples)
     # The recording gave a face, but no more of it than the ring already had.

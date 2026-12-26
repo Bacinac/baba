@@ -46,7 +46,6 @@ from typing import Any
 
 import cv2
 import msgspec
-import norfair
 import numpy as np
 from baba_core import StatsCollector, drain_quietly, mask_credentials, setup_logging
 from baba_core.detection_gate import bbox_iou
@@ -73,8 +72,8 @@ from baba_core.wire import (
 )
 from home_core.health import HealthMarker
 from home_core.tasks import spawn
-from norfair import Detection, Tracker
 from norfair.distances import VectorizedDistance
+from norfair.tracker import Detection, TrackedObject, Tracker
 
 from baba_tracker.anchor_hold import AnchorHold
 from baba_tracker.camera_settings import CameraSettings
@@ -139,10 +138,16 @@ class ClassStabilizer:
         self._tracks: dict[int, dict[str, Any]] = {}
 
     def stable(
-        self, track_id: int, class_id: int, class_name: str, confidence: float, ts_ns: int,
-        *, fresh: bool = True,
+        self,
+        track_id: int,
+        class_id: int,
+        class_name: str,
+        confidence: float,
+        ts_ns: int,
+        *,
+        fresh: bool = True,
     ) -> tuple[int, str]:
-        st = self._tracks.get(track_id)
+        st: dict[str, Any] | None = self._tracks.get(track_id)
         if st is None:
             st = {"votes": {}, "names": {}, "last_ns": ts_ns}
             self._tracks[track_id] = st
@@ -216,7 +221,7 @@ class BoxHold:
         if motion_state == MOTION_ACTIVE:
             self._tracks.pop(track_id, None)
             return bbox, confidence
-        st = self._tracks.get(track_id)
+        st: dict[str, Any] | None = self._tracks.get(track_id)
         if st is None or confidence > st["conf"]:
             st = {"bbox": bbox, "conf": confidence}
             self._tracks[track_id] = st
@@ -427,9 +432,9 @@ class MotionTracker:
         what it said.
         """
         gone = [
-            tid for tid, g in self._ghosts.items()
-            if tid == track_id
-            or (g[1] == class_name and bbox_iou(bbox, g[0]) >= self._GHOST_IOU)
+            tid
+            for tid, g in self._ghosts.items()
+            if tid == track_id or (g[1] == class_name and bbox_iou(bbox, g[0]) >= self._GHOST_IOU)
         ]
         for tid in gone:
             del self._ghosts[tid]
@@ -545,7 +550,10 @@ class MotionTracker:
         # the object genuinely stayed motionless through the flicker.
         if st["state"] in (MOTION_STATIONARY, MOTION_PARKED):
             self._ghosts[track_id] = (
-                bbox, class_name, st["state_since_ns"], ts_ns,
+                bbox,
+                class_name,
+                st["state_since_ns"],
+                ts_ns,
                 st["mover_earned_ns"],
             )
 
@@ -561,7 +569,7 @@ class MotionTracker:
         cy: float,
     ) -> dict[str, Any]:
         ghost = self._match_ghost(bbox, class_name, ts_ns)
-        st = {
+        st: dict[str, Any] = {
             "history": [(ts_ns, cx, cy)],
             "state": MOTION_PARKED if ghost is not None else MOTION_ACTIVE,
             # Inherit the ghost's stillness timer so the operator-visible
@@ -589,7 +597,10 @@ class MotionTracker:
         self._tracks[track_id] = st
         if st["state"] == MOTION_PARKED:
             self._ghosts[track_id] = (
-                bbox, class_name, st["state_since_ns"], ts_ns,
+                bbox,
+                class_name,
+                st["state_since_ns"],
+                ts_ns,
                 st["mover_earned_ns"],
             )
         return st
@@ -838,9 +849,9 @@ def _iou_distance(candidates: np.ndarray, objects: np.ndarray) -> np.ndarray:
     and every track's estimate, each raveled as [x1, y1, x2, y2]."""
     c = candidates[:, None, :]
     o = objects[None, :, :]
-    inter = np.clip(np.minimum(c[..., 2], o[..., 2]) - np.maximum(c[..., 0], o[..., 0]), 0.0, None) * np.clip(
-        np.minimum(c[..., 3], o[..., 3]) - np.maximum(c[..., 1], o[..., 1]), 0.0, None
-    )
+    inter = np.clip(
+        np.minimum(c[..., 2], o[..., 2]) - np.maximum(c[..., 0], o[..., 0]), 0.0, None
+    ) * np.clip(np.minimum(c[..., 3], o[..., 3]) - np.maximum(c[..., 1], o[..., 1]), 0.0, None)
     area_c = np.clip(c[..., 2] - c[..., 0], 0.0, None) * np.clip(c[..., 3] - c[..., 1], 0.0, None)
     area_o = np.clip(o[..., 2] - o[..., 0], 0.0, None) * np.clip(o[..., 3] - o[..., 1], 0.0, None)
     iou = np.divide(inter, area_c + area_o - inter, out=np.zeros_like(inter), where=inter > 0.0)
@@ -855,7 +866,7 @@ def _norfair_tracker(**kwargs: Any) -> Tracker:
     # Norfair's constructor takes a metric by name or a per-pair callable.
     # Its own "iou" divides 0 by 0 for a pair with no area between them, and
     # a NaN in the matrix raises out of `update`; ours scores it no overlap.
-    t.distance_function = _IOU
+    t.distance_function = _IOU  # pyright: ignore[reportAttributeAccessIssue] — norfair types the attribute as its constructor argument; it holds a Distance
     return t
 
 
@@ -975,7 +986,7 @@ def _advance(
     dt_s: float,
     frame_rate: int,
     reid_threshold: float | None = None,
-) -> list[norfair.TrackedObject]:
+) -> list[TrackedObject]:
     """Advance a Norfair tracker by `dt_s` seconds of wall time, then feed it
     this tick's detections.
 
@@ -1196,19 +1207,19 @@ def _dedup_wire_tracks(tracks: list[TrackWire]) -> list[TrackWire]:
     return kept
 
 
-def _matched_detection(to: norfair.TrackedObject) -> tuple[int, Any, _DetData] | None:
+def _matched_detection(to: TrackedObject) -> tuple[int, Any, _DetData] | None:
     """(track id, Norfair detection, our payload) for a tracked object that
     carries one of our detections; None for anything else."""
     if to.id is None:
         return None
     det = to.last_detection
-    if det is None or not isinstance(det.data, _DetData):
+    if not isinstance(det.data, _DetData):
         return None
     return int(to.id), det, det.data
 
 
 def _tracked_to_wire(
-    tracked_objects: list[norfair.TrackedObject],
+    tracked_objects: list[TrackedObject],
     motion: MotionTracker,
     classes: ClassStabilizer,
     box_hold: BoxHold,
@@ -1274,7 +1285,7 @@ def _tracked_to_wire(
         det_key = id(det)
         prev = last_matched.get(tid)
         fresh = prev is None or prev[0] != det_key
-        if fresh:
+        if prev is None or fresh:
             last_matched[tid] = (det_key, ts_ns)
         elif ts_ns - prev[1] > emit_stale_ns:
             continue
@@ -1303,7 +1314,7 @@ def _tracked_to_wire(
         # keys spots by the majority-vote class so a one-frame class flip
         # can't dodge (or wrongly claim) a ghost match at birth.
         s_class_id, s_class_name = classes.stable(
-            int(to.id), data.class_id, data.class_name, data.confidence, ts_ns, fresh=fresh
+            tid, data.class_id, data.class_name, data.confidence, ts_ns, fresh=fresh
         )
         if s_class_id != data.class_id:
             flips += 1
@@ -1317,11 +1328,11 @@ def _tracked_to_wire(
         # `fresh` is what makes that true.
         if fresh:
             m_state, m_since, m_ever_moved, m_arrived = motion.update(
-                int(to.id), (x1, y1, x2, y2), s_class_name, ts_ns
+                tid, (x1, y1, x2, y2), s_class_name, ts_ns
             )
         else:
-            m_state, m_since, m_ever_moved, m_arrived = motion.peek(int(to.id))
-        arrived[int(to.id)] = m_arrived
+            m_state, m_since, m_ever_moved, m_arrived = motion.peek(tid)
+        arrived[tid] = m_arrived
         # Learned static clutter. `observe` both records the evidence and
         # returns the verdict — see its ordering contract. A spot inside a
         # parking zone is EXEMPT: a vehicle that sits in its designated spot
@@ -1337,7 +1348,7 @@ def _tracked_to_wire(
         )
         if suppressed and s_class_id == _PERSON_CLASS_ID and m_arrived:
             suppressed = False
-        if suppressed and zones is not None and zones.in_parking(slug, nbox):
+        if suppressed and nbox is not None and zones is not None and zones.in_parking(slug, nbox):
             suppressed = False
         if suppressed:
             continue
@@ -1345,11 +1356,11 @@ def _tracked_to_wire(
         # hold only rewrites what we EMIT — a parked track keeps its
         # established whole-object box + score instead of a degraded fragment.
         (hx1, hy1, hx2, hy2), h_conf = box_hold.resolve(
-            int(to.id), (x1, y1, x2, y2), data.confidence, m_state, ts_ns
+            tid, (x1, y1, x2, y2), data.confidence, m_state, ts_ns
         )
         out.append(
             TrackWire(
-                track_id=int(to.id),
+                track_id=tid,
                 x1=hx1,
                 y1=hy1,
                 x2=hx2,
@@ -1802,7 +1813,7 @@ class TrackerService:
         # object instead of leaking or colliding).
         for to in tracker.tracked_objects:
             if getattr(to, "_baba_first_ns", None) is None:
-                to._baba_first_ns = wire.timestamp_ns
+                to._baba_first_ns = wire.timestamp_ns  # pyright: ignore[reportAttributeAccessIssue] — our own stamp on norfair's object
         tracks_out, flips, arrived = _tracked_to_wire(
             tracked,
             ts.motion,
@@ -1973,7 +1984,8 @@ class TrackerService:
                     "it but BABA_TRACKER_CLASSES does not list it, so it can "
                     "never become a track. Enabling a class in Settings is "
                     "not enough on its own; this list has to agree.",
-                    wire.camera_id, cname,
+                    wire.camera_id,
+                    cname,
                 )
         if n_no_crop:
             # Tracking continues without appearance (IoU only), but re-ID is
@@ -1999,7 +2011,7 @@ class TrackerService:
             return (wire.timestamp_ns - prev) / 1e9
         return 1.0 / self._cfg.frame_rate
 
-    def _appearances(self, tracked: list[norfair.TrackedObject]) -> dict[int, np.ndarray]:
+    def _appearances(self, tracked: list[TrackedObject]) -> dict[int, np.ndarray]:
         """This tick's OSNet appearance per live track — shared by the anchor
         (settled-subject snapshot) and the identity stamp."""
         if not (self._anchor_hold.enabled or self._ident_stamp.enabled):
@@ -2015,6 +2027,7 @@ class TrackerService:
 
     async def _embed(self, crops: list[np.ndarray]) -> np.ndarray:
         reid = self._reid
+        assert reid is not None
 
         def run() -> np.ndarray:
             with self.stats.timer("reid_ms"):
@@ -2148,7 +2161,7 @@ class TrackerService:
             if not getattr(to, "is_initializing", False) or not to.hit_counter_is_positive:
                 continue
             det = to.last_detection
-            data = det.data if det is not None else None
+            data = det.data
             if not isinstance(data, _DetData):
                 continue
             if data.class_id != _PERSON_CLASS_ID and not data.birth_eligible:
@@ -2160,7 +2173,9 @@ class TrackerService:
             if self._spots is not None and wire.frame_width > 0 and wire.frame_height > 0:
                 fw, fh = wire.frame_width, wire.frame_height
                 nbox = (det_bbox[0] / fw, det_bbox[1] / fh, det_bbox[2] / fw, det_bbox[3] / fh)
-                if self._spots.suppresses_at(wire.camera_id, data.class_name, nbox, data.confidence):
+                if self._spots.suppresses_at(
+                    wire.camera_id, data.class_name, nbox, data.confidence
+                ):
                     continue
             incoming += 1
         n_parked = sum(1 for t in tracks_out if t.motion_state == MOTION_PARKED)
@@ -2241,7 +2256,6 @@ class TrackerService:
                 await self._spots.prune()
                 total, sup = self._spots.stats()
                 log.info("phantom spots: %d tracked, %d suppressing", total, sup)
-
 
     async def _flush_views(self, stop: asyncio.Event) -> None:
         # Which reference a view last matched decides which one a full bank

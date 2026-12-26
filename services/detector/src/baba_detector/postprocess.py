@@ -20,6 +20,7 @@ Postprocessing reduces to:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -44,7 +45,7 @@ class Postprocessor(ABC):
         raw_output: np.ndarray | list[np.ndarray],
         ctx: PostprocessContext,
         conf_threshold: float,
-        class_names: list[str],
+        class_names: Sequence[str],
     ) -> list[Detection]: ...
 
 
@@ -65,7 +66,7 @@ class HFDetrPostprocessor(Postprocessor):
         raw_output: np.ndarray | list[np.ndarray],
         ctx: PostprocessContext,
         conf_threshold: float,
-        class_names: list[str],
+        class_names: Sequence[str],
     ) -> list[Detection]:
         if not isinstance(raw_output, list) or len(raw_output) != 2:
             raise ValueError(
@@ -169,6 +170,7 @@ class HFDetrPostprocessor(Postprocessor):
 # 80-logit tensor whose argmax is already a valid 80-class id — so the whole
 # HF decode (sigmoid → argmax → box → letterbox-undo → size-gate) is reused
 # verbatim, and the 91→80 remap can never drift (car@91=3 → car@80=2, etc.).
+# fmt: off
 _RFDETR_91_TO_80_COLS = (
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21,
     22, 23, 24, 25, 27, 28, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
@@ -176,6 +178,7 @@ _RFDETR_91_TO_80_COLS = (
     62, 63, 64, 65, 67, 70, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 84,
     85, 86, 87, 88, 89, 90,
 )
+# fmt: on
 
 
 class RFDetrPostprocessor(Postprocessor):
@@ -203,7 +206,7 @@ class RFDetrPostprocessor(Postprocessor):
         raw_output: np.ndarray | list[np.ndarray],
         ctx: PostprocessContext,
         conf_threshold: float,
-        class_names: list[str],
+        class_names: Sequence[str],
     ) -> list[Detection]:
         if not isinstance(raw_output, list) or len(raw_output) != 2:
             raise ValueError(
@@ -243,8 +246,13 @@ class RFDetrPostprocessor(Postprocessor):
 
         detections: list[Detection] = []
         for xa, ya, xb, yb, cid, sc in zip(
-            x1.tolist(), y1.tolist(), x2.tolist(), y2.tolist(),
-            class_ids.tolist(), scores.tolist(), strict=True,
+            x1.tolist(),
+            y1.tolist(),
+            x2.tolist(),
+            y2.tolist(),
+            class_ids.tolist(),
+            scores.tolist(),
+            strict=True,
         ):
             cid_i = int(cid)
             name = class_names[cid_i] if 0 <= cid_i < len(class_names) else f"class_{cid_i}"

@@ -30,11 +30,12 @@ def test_the_centroid_averages_only_the_active_models_faces(pg):
                 "UPDATE face_recognition_settings SET active_model_key = 'active', model_key = 'pending' WHERE id = 1"
             )
 
-            async def identity(*photos) -> object:
+            async def identity(*photos) -> asyncpg.Record:
                 gid = uuid4()
                 await conn.execute(
                     "INSERT INTO identity_labels (global_id, name, kind) VALUES ($1, $2, 'person')",
-                    gid, str(gid),
+                    gid,
+                    str(gid),
                 )
                 for face, model in photos:
                     await conn.execute(
@@ -43,7 +44,10 @@ def test_the_centroid_averages_only_the_active_models_faces(pg):
                             (global_id, photo_path, face_embedding, face_embedding_model, body_embedding)
                         VALUES ($1, 'reference_photos/x.jpg', $2::text::vector, $3, $4::text::vector)
                         """,
-                        gid, face, model, vec(0),
+                        gid,
+                        face,
+                        model,
+                        vec(0),
                     )
                 await _recompute_label_aggregates(conn, gid)
                 return await conn.fetchrow(
@@ -57,7 +61,11 @@ def test_the_centroid_averages_only_the_active_models_faces(pg):
             assert (mixed["face_embedding_model"], mixed["reference_count"]) == ("active", 3)
 
             stale = await identity((vec(20), "old"), (vec(30), None))
-            assert (stale["face"], stale["face_embedding_model"], stale["reference_count"]) == (None, None, 2)
+            assert (stale["face"], stale["face_embedding_model"], stale["reference_count"]) == (
+                None,
+                None,
+                2,
+            )
         finally:
             await conn.close()
 

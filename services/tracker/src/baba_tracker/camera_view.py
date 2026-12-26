@@ -247,7 +247,9 @@ class CameraViews:
                 cam.novel.clear()
                 log.info(
                     "view: camera=%s same view under a new light (agree=%d whole=%.2f), learned",
-                    slug, agree, whole,
+                    slug,
+                    agree,
+                    whole,
                 )
                 return self._learn(cam, cells, ts_ns)
             return Learned()
@@ -260,7 +262,9 @@ class CameraViews:
                 or textured < MOVED_MIN_CELLS
                 or compare(cells, norms, held)[0] < SAME_VIEW_CELLS
             ):
-                cam.settling = Reference(ts_ns, ts_ns, cells) if textured >= MOVED_MIN_CELLS else None
+                cam.settling = (
+                    Reference(ts_ns, ts_ns, cells) if textured >= MOVED_MIN_CELLS else None
+                )
             elif ts_ns - held.learned_ns >= MOVED_AFTER_NS:
                 cam.settling = None
                 log.info("view: camera=%s learning day, a look that held is learned", slug)
@@ -275,15 +279,19 @@ class CameraViews:
             cam.moved_ns = cam.away.since_ns
             log.warning(
                 "view: camera=%s moved — %d of %d cells agree with its best reference for %d s",
-                slug, agree, textured, (ts_ns - cam.away.since_ns) // 1_000_000_000,
+                slug,
+                agree,
+                textured,
+                (ts_ns - cam.away.since_ns) // 1_000_000_000,
             )
         return Learned()
 
     def _learn(self, cam: _Camera, cells: np.ndarray, ts_ns: int) -> Learned:
         # The moment is the reference's key in Postgres, which keeps microseconds.
         ts_ns -= ts_ns % 1000
-        out = Learned(added=Reference(ts_ns, ts_ns, cells.astype(np.float16).astype(np.float32)))
-        cam.refs.append(out.added)
+        ref = Reference(ts_ns, ts_ns, cells.astype(np.float16).astype(np.float32))
+        out = Learned(added=ref)
+        cam.refs.append(ref)
         while len(cam.refs) > MAX_REFERENCES:
             # The first reference dates the learning day and stays.
             oldest = min(cam.refs[1:], key=lambda r: r.matched_ns)

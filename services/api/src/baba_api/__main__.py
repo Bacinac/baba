@@ -199,7 +199,9 @@ async def _recover_camera_overrides(pool) -> None:
         log.exception("camera override recovery failed — continuing")
         return
     if recovered:
-        log.warning("restored %d camera(s) left in a temporary profile by a previous run", recovered)
+        log.warning(
+            "restored %d camera(s) left in a temporary profile by a previous run", recovered
+        )
 
 
 @asynccontextmanager
@@ -222,7 +224,8 @@ async def lifespan(app: FastAPI):
     face_recompute_stop = asyncio.Event()
     face_recompute_task = spawn(
         run_recompute_queue(pool, face_recompute_stop, _run_recompute),
-        name="face-recompute-queue", log=log,
+        name="face-recompute-queue",
+        log=log,
     )
 
     # Live mirror of cameras → go2rtc. Failures are logged + retried; we never
@@ -463,9 +466,7 @@ def build_app(config: ApiConfig) -> FastAPI:
     # and this turns the camera's floodlight on for it; every other peer request
     # stays read-only. See `peer_or_operator_writes` for why that is its own
     # dependency and not a flag.
-    app.include_router(
-        camera_light_router, dependencies=[Depends(peer_or_operator_writes())]
-    )
+    app.include_router(camera_light_router, dependencies=[Depends(peer_or_operator_writes())])
     app.include_router(events_router, dependencies=op_writes)
     app.include_router(sightings_router, dependencies=op_writes)
     app.include_router(face_recognition_router, dependencies=op_writes)

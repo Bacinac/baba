@@ -118,7 +118,6 @@ lock_instance() {
         say "$name: another deploy is on it — waiting"
         flock "$fd"
     fi
-    LOCK_FD="$fd"
     # `exec {fd}>` opens at PROCESS scope, so the fd (and its flock) outlives
     # deploy_one and is inherited by the background half spawned below — which
     # then holds a foreground instance's lock for its whole run. That is how a
@@ -200,8 +199,8 @@ rollback_verdict() {
     fi
     while read -r m; do
         [[ -n "$m" ]] || continue
-        git -C "$REPO_ROOT" show "HEAD:$m" 2>/dev/null \
-            | grep -qiE '\bDROP[[:space:]]+(COLUMN|TABLE|TYPE)\b|\bDELETE[[:space:]]+FROM\b|\bTRUNCATE\b' \
+        grep -qiE '\bDROP[[:space:]]+(COLUMN|TABLE|TYPE)\b|\bDELETE[[:space:]]+FROM\b|\bTRUNCATE\b' \
+            < <(git -C "$REPO_ROOT" show "HEAD:$m" 2>/dev/null) \
             && destructive+="$m "
     done < <(git -C "$REPO_ROOT" diff --name-only "$host_rev" HEAD -- db/migrations/ 2>/dev/null || true)
     retired=$(comm -13 \
@@ -219,7 +218,7 @@ rollback_verdict() {
 # --- one instance ---------------------------------------------------------
 
 deploy_one() {
-    local name="$1" row ssh variant path flags LOCK_FD=
+    local name="$1" row ssh variant path flags
     row="$(row_for "$name")" || die "unknown instance '$name' (see --list)"
     IFS=$'\t' read -r ssh variant path flags <<<"$row"
     [[ "$flags" == "-" ]] && flags=""   # inventory placeholder for "none"
@@ -273,7 +272,7 @@ deploy_one() {
             say "$name — the tree at ${host_rev:0:8} cannot be listed, so files the repo dropped since stay on the host"
         elif [[ -n "$retired" ]]; then
             say "$name — removing $(wc -l <<<"$retired") file(s) the repo no longer ships"
-            sed 's/^/   /' <<<"$retired"
+            printf '   %s\n' "${retired//$'\n'/$'\n'   }"
             ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "cd '$path' && while IFS= read -r f; do
                     rm -f -- \"\$f\" || exit 1
                     d=\$(dirname -- \"\$f\"); [ \"\$d\" = . ] || rmdir -p --ignore-fail-on-non-empty -- \"\$d\" 2>/dev/null || true
@@ -298,10 +297,12 @@ deploy_one() {
         # the containers are not running yet, and keep claiming it forever if
         # the deploy then fails. The remote half moves it into place only once
         # everything is healthy.
-        bash "$REPO_ROOT/scripts/gen-revision.sh" \
-            && sed 's/"dirty": true/"dirty": false/' "$REPO_ROOT/revision.json" \
-               | ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "cat > '$path/revision.json.pending'" \
-            || { printf '\033[31m✗ %s: could not stamp revision.json\033[0m\n' "$name" >&2; return 1; }
+        if ! { bash "$REPO_ROOT/scripts/gen-revision.sh" \
+               && sed 's/"dirty": true/"dirty": false/' "$REPO_ROOT/revision.json" \
+                  | ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "cat > '$path/revision.json.pending'"; }; then
+            printf '\033[31m✗ %s: could not stamp revision.json\033[0m\n' "$name" >&2
+            return 1
+        fi
     }
 
     # --- run the remote half DETACHED, then watch it ----------------------
@@ -317,6 +318,7 @@ deploy_one() {
     # The marker line is how the watcher below knows the run ended, and with what.
     # It is echoed by this wrapper rather than by remote.sh, so it is written even
     # when remote.sh dies on `set -e` half way through.
+    # shellcheck disable=SC2087  # expanded here on purpose: the launcher carries this run's values
     if ! ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "rm -f '$log'; cat > '$launcher'" <<EOF
 #!/bin/sh
 export VARIANT='$variant' TARGET_PATH='$path' FLAGS='$flags' PULL='$PULL'

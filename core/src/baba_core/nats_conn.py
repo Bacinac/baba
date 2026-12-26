@@ -34,6 +34,7 @@ import signal
 import weakref
 
 import nats
+import nats.errors
 
 log = logging.getLogger(__name__)
 

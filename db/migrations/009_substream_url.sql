@@ -11,4 +11,4 @@
 -- pick up the second URL only when it's present.
 
 ALTER TABLE cameras
-    ADD COLUMN IF NOT EXISTS substream_url text NULL;
+ADD COLUMN IF NOT EXISTS substream_url text NULL;

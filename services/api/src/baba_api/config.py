@@ -70,7 +70,8 @@ class ApiConfig:
             )
 
         return cls(
-            host=os.environ.get("BABA_API_HOST", "0.0.0.0"),
+            # The container's own interface; compose decides what the host publishes.
+            host=os.environ.get("BABA_API_HOST", "0.0.0.0"),  # noqa: S104
             port=int(os.environ.get("BABA_API_PORT", "8080")),
             dsn=dsn,
             nats_url=os.environ.get("BABA_NATS_URL", "nats://nats:4222"),
@@ -93,4 +94,3 @@ class ApiConfig:
             auto_describe_batch=int(os.environ.get("BABA_AI_AUTO_DESCRIBE_BATCH", "5")),
             cors_origins=cors_origins,
         )
-

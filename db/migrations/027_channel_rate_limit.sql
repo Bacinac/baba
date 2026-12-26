@@ -12,4 +12,4 @@
 -- email batches, 1000 for webhook integrations that handle volume.
 
 ALTER TABLE notification_channels
-    ADD COLUMN IF NOT EXISTS rate_limit_per_min integer NOT NULL DEFAULT 0;
+ADD COLUMN IF NOT EXISTS rate_limit_per_min integer NOT NULL DEFAULT 0;

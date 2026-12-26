@@ -74,6 +74,7 @@ CMD ["python", "-m", "baba_ingestor"]
 
 # LLVM 23 supports CUDA through 13.2; the runtime stays on CUDA 13.5.
 FROM nvidia/cuda:13.2.1-devel-ubuntu24.04 AS nvidia-ffmpeg-builder
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG LLVM_VERSION
 ARG LLVM_SHA256
 ARG FFMPEG_VERSION
@@ -135,14 +136,13 @@ RUN curl -fsSL -o /tmp/nvch.tar.gz \
 # pinned source recompiles the libav* C files from cache instead of cold —
 # the CUDA objects aren't cached, but the gcc bulk is, so a repeat build
 # drops from ~10 min to ~1-2 min.
+WORKDIR /tmp/ffmpeg
 RUN --mount=type=cache,target=/root/.cache/ccache \
     curl -fsSL -o /tmp/ffmpeg.tar.xz \
         "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
  && echo "${FFMPEG_SHA256}  /tmp/ffmpeg.tar.xz" | sha256sum -c - \
- && mkdir /tmp/ffmpeg \
- && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1 \
+ && tar -xJf /tmp/ffmpeg.tar.xz --strip-components=1 \
  && rm /tmp/ffmpeg.tar.xz \
- && cd /tmp/ffmpeg \
  && ./configure \
         --prefix=/usr/local \
         --cc="ccache gcc" \
@@ -172,7 +172,8 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
         --disable-txtpages \
  && make -j"$(nproc)" \
  && make install \
- && rm -rf /tmp/ffmpeg
+ && find . -mindepth 1 -delete
+WORKDIR /
 
 
 FROM nvidia/cuda:13.5.1-runtime-ubuntu24.04 AS nvidia
@@ -231,6 +232,7 @@ CMD ["python", "-m", "baba_ingestor"]
 # BABA_DECODER_BACKEND names; is_available() says whether this ffmpeg built it.
 
 FROM ubuntu:24.04 AS intel-ffmpeg-builder
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG FFMPEG_VERSION
 ARG FFMPEG_SHA256
 
@@ -250,14 +252,13 @@ RUN apt-sources && apt-get update && apt-get install -y --no-install-recommends 
 # surface minimal for a commercial product.
 # ccache (cached across builds via the mount) wraps gcc; with no nvcc here the
 # whole compile is cached, so a repeat build drops from ~10 min to ~1 min.
+WORKDIR /tmp/ffmpeg
 RUN --mount=type=cache,target=/root/.cache/ccache \
     curl -fsSL -o /tmp/ffmpeg.tar.xz \
         "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
  && echo "${FFMPEG_SHA256}  /tmp/ffmpeg.tar.xz" | sha256sum -c - \
- && mkdir /tmp/ffmpeg \
- && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1 \
+ && tar -xJf /tmp/ffmpeg.tar.xz --strip-components=1 \
  && rm /tmp/ffmpeg.tar.xz \
- && cd /tmp/ffmpeg \
  && ./configure \
         --prefix=/usr/local \
         --cc="ccache gcc" \
@@ -273,7 +274,8 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
         --disable-txtpages \
  && make -j"$(nproc)" \
  && make install \
- && rm -rf /tmp/ffmpeg
+ && find . -mindepth 1 -delete
+WORKDIR /
 
 
 FROM ubuntu:24.04 AS intel

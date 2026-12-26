@@ -6,4 +6,5 @@
 -- keepalive fed nobody; the Events feed and the notification dispatcher only
 -- carried filters to hide it. Without the filters the old rows would surface
 -- as loiter alerts, so they go.
-DELETE FROM events WHERE kind = 'zone_dwell' AND payload ? 'hold';
+DELETE FROM events
+WHERE kind = 'zone_dwell' AND payload ? 'hold';

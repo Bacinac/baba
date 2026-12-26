@@ -116,8 +116,7 @@ def zone_luma(frame: Any, box: tuple[float, float, float, float]) -> float | Non
 
 
 def decide(
-    luma: float, baseline: float | None, *, is_night: bool,
-    in_cooldown: bool = False
+    luma: float, baseline: float | None, *, is_night: bool, in_cooldown: bool = False
 ) -> bool:
     """Whether this sample is a headlight. Pure, so the rule can be measured."""
     if baseline is None or not is_night or in_cooldown:
@@ -156,9 +155,7 @@ class HeadlightWatcher:
             "release": release,
         }
         try:
-            msg = await self._nc.request(
-                PROFILE_SUBJECT, json.dumps(body).encode(), timeout=8
-            )
+            msg = await self._nc.request(PROFILE_SUBJECT, json.dumps(body).encode(), timeout=8)
             answer = json.loads(msg.data)
         except (nats.errors.Error, TimeoutError, ValueError) as e:
             # Loud, and not retried in a tight loop. A camera that kept its own
@@ -211,7 +208,9 @@ class HeadlightWatcher:
         is_night = row["light_condition"] == _NIGHT_BAND
         self._note_gate(slug, is_night, baseline)
         fires = decide(
-            luma, baseline, is_night=is_night,
+            luma,
+            baseline,
+            is_night=is_night,
             in_cooldown=self._cooldown_until.get(slug, 0.0) > now,
         )
         if not fires:
@@ -222,7 +221,11 @@ class HeadlightWatcher:
             self._cooldown_until[slug] = now + _HOLD_S + _COOLDOWN_S
             log.info(
                 "%s: headlight — plate zone at %.0f against a %.0f baseline, "
-                "camera in plate profile for %.0fs", slug, luma, baseline, _HOLD_S,
+                "camera in plate profile for %.0fs",
+                slug,
+                luma,
+                baseline,
+                _HOLD_S,
             )
 
     def _note_gate(self, slug: str, night: bool, baseline: float | None) -> None:
@@ -234,11 +237,11 @@ class HeadlightWatcher:
             return
         self._is_night[slug] = night
         log.info(
-            "%s: camera on %s, plate zone at %s — %s", slug,
+            "%s: camera on %s, plate zone at %s — %s",
+            slug,
             _NIGHT_BAND if night else "a daylight band",
             f"{baseline:.0f}" if baseline is not None else "no baseline yet",
-            "watching for headlights" if night
-            else "headlight rule stood down",
+            "watching for headlights" if night else "headlight rule stood down",
         )
 
     async def _tick(self) -> None:

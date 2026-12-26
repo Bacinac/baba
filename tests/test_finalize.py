@@ -57,12 +57,16 @@ class World:
             for name, poly in (("drive", LEFT), ("porch", RIGHT)):
                 self.zone[name] = await conn.fetchval(
                     "INSERT INTO zones (camera_id, name, polygon) VALUES ($1, $2, $3::jsonb) RETURNING id",
-                    self.cam["gate"], name, json.dumps(poly),
+                    self.cam["gate"],
+                    name,
+                    json.dumps(poly),
                 )
             await self.em._resolver.refresh(conn)
             await self.em._zones.refresh(conn)
 
-    def rec(self, cls=PERSON, *, life_s=10.0, n=10, travel=300.0, thumb=True, votes=None, **fields) -> TrackState:
+    def rec(
+        self, cls=PERSON, *, life_s=10.0, n=10, travel=300.0, thumb=True, votes=None, **fields
+    ) -> TrackState:
         r = TrackState(
             first_seen_ns=self.end_ns - int(life_s * S),
             last_seen_ns=self.end_ns + 2 * S,
@@ -85,9 +89,26 @@ class World:
             setattr(r, k, v)
         return r
 
-    async def sample(self, r: TrackState, *, cam="yard", local=1, at_s=-5.0, conf=0.8, body=None,
-                     crop=None, face=None, face_crop=None, face_px=None, face_score=None,
-                     realigned=None, frontality=None, at_rest=None, model=MODEL, track=None):
+    async def sample(
+        self,
+        r: TrackState,
+        *,
+        cam="yard",
+        local=1,
+        at_s=-5.0,
+        conf=0.8,
+        body=None,
+        crop=None,
+        face=None,
+        face_crop=None,
+        face_px=None,
+        face_score=None,
+        realigned=None,
+        frontality=None,
+        at_rest=None,
+        model=MODEL,
+        track=None,
+    ):
         return await self.pool.fetchval(
             """
             INSERT INTO track_embedding_samples
@@ -98,12 +119,36 @@ class World:
                     $7::text::vector, $8::text::vector, $9, $10, $11, $12, $13, $14, $15)
             RETURNING id
             """,
-            self.cam[cam], local, track, self.end_ns / S + at_s, conf, crop, body, face,
-            model if face else None, face_crop, face_score, face_px, realigned, frontality, at_rest,
+            self.cam[cam],
+            local,
+            track,
+            self.end_ns / S + at_s,
+            conf,
+            crop,
+            body,
+            face,
+            model if face else None,
+            face_crop,
+            face_score,
+            face_px,
+            realigned,
+            frontality,
+            at_rest,
         )
 
-    async def past_track(self, cls=PERSON, *, cam="yard", hours_ago=1.0, body=None, face=None,
-                         face_px=None, gid=None, face_verified=False, face_model=MODEL):
+    async def past_track(
+        self,
+        cls=PERSON,
+        *,
+        cam="yard",
+        hours_ago=1.0,
+        body=None,
+        face=None,
+        face_px=None,
+        gid=None,
+        face_verified=False,
+        face_model=MODEL,
+    ):
         tid = uuid4()
         await self.pool.execute(
             """
@@ -114,15 +159,27 @@ class World:
                     now() - $5::float8 * interval '1 hour', 10, $6, $7::text::vector,
                     $8::text::vector, $9, $10, $11)
             """,
-            tid, self.cam[cam], cls[0], cls[1], hours_ago, gid or tid, body, face,
-            face_model if face else None, face_px, face_verified,
+            tid,
+            self.cam[cam],
+            cls[0],
+            cls[1],
+            hours_ago,
+            gid or tid,
+            body,
+            face,
+            face_model if face else None,
+            face_px,
+            face_verified,
         )
         return tid
 
     async def identity(self, name, kind="person", *, face=None, body=None, face_model=MODEL):
         gid = uuid4()
         await self.pool.execute(
-            "INSERT INTO identity_labels (global_id, name, kind) VALUES ($1, $2, $3)", gid, name, kind
+            "INSERT INTO identity_labels (global_id, name, kind) VALUES ($1, $2, $3)",
+            gid,
+            name,
+            kind,
         )
         if face or body:
             await self.pool.execute(
@@ -131,7 +188,10 @@ class World:
                     (global_id, photo_path, face_embedding, face_embedding_model, body_embedding)
                 VALUES ($1, 'reference_photos/x.jpg', $2::text::vector, $3, $4::text::vector)
                 """,
-                gid, face, face_model if face else None, body,
+                gid,
+                face,
+                face_model if face else None,
+                body,
             )
         return gid
 
@@ -151,7 +211,9 @@ class World:
         return dict(row) if row else None
 
     async def events(self) -> list[tuple]:
-        rows = await self.pool.fetch("SELECT kind, track_id, at, payload FROM events ORDER BY at, kind")
+        rows = await self.pool.fetch(
+            "SELECT kind, track_id, at, payload FROM events ORDER BY at, kind"
+        )
         return [(x["kind"], x["track_id"], x["at"], json.loads(x["payload"])) for x in rows]
 
     async def audit(self) -> list[dict]:
@@ -168,12 +230,22 @@ class World:
 def _run(pg, media, body) -> None:
     config = dataclasses.replace(
         EventManagerConfig.from_env(),
-        dsn=pg, media_path=str(media), go2rtc_url="http://127.0.0.1:9", go2rtc_auth=("baba", "test"),
-        min_track_lifetime_ms=1500, min_observations=5, static_move_ratio=0.5,
-        reid_window_days=7, face_embedding_model=MODEL,
-        reid_face_cosine_threshold=0.5, reid_face_sample_min_score=0.3, reid_confident_face_score=0.6,
-        reid_body_cluster_window_hours=24, reid_body_cluster_threshold=0.2,
-        reid_body_reference_pet_threshold=0.3, reid_body_reference_margin=0.05,
+        dsn=pg,
+        media_path=str(media),
+        go2rtc_url="http://127.0.0.1:9",
+        go2rtc_auth=("baba", "test"),
+        min_track_lifetime_ms=1500,
+        min_observations=5,
+        static_move_ratio=0.5,
+        reid_window_days=7,
+        face_embedding_model=MODEL,
+        reid_face_cosine_threshold=0.5,
+        reid_face_sample_min_score=0.3,
+        reid_confident_face_score=0.6,
+        reid_body_cluster_window_hours=24,
+        reid_body_cluster_threshold=0.2,
+        reid_body_reference_pet_threshold=0.3,
+        reid_body_reference_margin=0.05,
     )
 
     async def main():
@@ -226,7 +298,12 @@ def test_a_plain_visit_is_filed_under_its_own_identity(pg, tmp_path):
         await w.finalize(r)
         t = await w.filed(r)
         assert t["visible"] and t["suppressed_reason"] is None
-        assert (t["class_id"], t["class_name"], t["local_track_id"], t["n_observations"]) == (0, "person", 1, 10)
+        assert (t["class_id"], t["class_name"], t["local_track_id"], t["n_observations"]) == (
+            0,
+            "person",
+            1,
+            10,
+        )
         assert t["global_id"] == r.db_track_id
         assert t["identity_source"] == "body"
         assert t["face_verified"] is False
@@ -239,10 +316,16 @@ def test_a_plain_visit_is_filed_under_its_own_identity(pg, tmp_path):
         assert (tmp_path / t["thumbnail_path"]).read_bytes() == b"\xff\xd8thumb"
         assert await w.events() == [
             (
-                "track_finalized", r.db_track_id, t["ended_at"],
+                "track_finalized",
+                r.db_track_id,
+                t["ended_at"],
                 {
-                    "class_id": 0, "class_name": "person", "duration_ms": 10000,
-                    "n_observations": 10, "max_confidence": 0.9, "movement_px": 300.0,
+                    "class_id": 0,
+                    "class_name": "person",
+                    "duration_ms": 10000,
+                    "n_observations": 10,
+                    "max_confidence": 0.9,
+                    "movement_px": 300.0,
                     "class_votes": {"person": 10},
                     "last_bbox": {"x1": 100.0, "y1": 100.0, "x2": 200.0, "y2": 300.0},
                 },
@@ -283,18 +366,26 @@ def test_zone_exits_close_only_the_zones_that_were_entered(pg, tmp_path):
         drive, porch = w.zone["drive"], w.zone["porch"]
         r = w.rec(
             inside_zones={drive: w.end_ns - 5 * S, porch: w.end_ns - 5 * S},
-            enter_emitted={drive}, touched_zone=True, ever_enter_fired=True,
+            enter_emitted={drive},
+            touched_zone=True,
+            ever_enter_fired=True,
         )
         await w.finalize(r, cam="gate")
         events = await w.events()
         assert [(k, tid) for k, tid, _, _ in events] == [
-            ("track_finalized", r.db_track_id), ("zone_exit", r.db_track_id),
+            ("track_finalized", r.db_track_id),
+            ("zone_exit", r.db_track_id),
         ]
         _, _, at, payload = events[1]
         assert at.timestamp() == near(r.last_seen_ns / S)
         assert payload == {
-            "zone_id": str(drive), "zone_name": "drive", "zone_kind": "generic",
-            "bbox": [100.0, 100.0, 200.0, 300.0], "class_name": "person", "class_id": 0, "track_id": "1",
+            "zone_id": str(drive),
+            "zone_name": "drive",
+            "zone_kind": "generic",
+            "bbox": [100.0, 100.0, 200.0, 300.0],
+            "class_name": "person",
+            "class_id": 0,
+            "track_id": "1",
         }
         assert (r.inside_zones, r.enter_emitted, r.dwell_emitted) == ({}, set(), set())
 
@@ -308,7 +399,9 @@ def test_a_vehicle_that_touched_no_zone_is_kept_and_hidden(pg, tmp_path):
         t = await w.filed(r)
         assert not t["visible"] and t["suppressed_reason"] == "off-zone"
         assert t["keep_days"] == 30
-        assert t["thumbnail_path"] is None and t["global_id"] is None and t["identity_source"] is None
+        assert (
+            t["thumbnail_path"] is None and t["global_id"] is None and t["identity_source"] is None
+        )
         assert t["ended_at"].timestamp() == near(r.last_evidence_ns / S)
         assert await w.events() == []
         assert w.stat("tracks_suppressed") == 1
@@ -324,8 +417,11 @@ def test_a_vehicle_under_the_dwell_is_hidden_and_releases_nothing(pg, tmp_path):
     async def body(w):
         drive = w.zone["drive"]
         r = w.rec(
-            CAR, touched_zone=True, ever_enter_fired=False,
-            inside_zones={drive: w.end_ns - 40 * S}, dwell_emitted={drive},
+            CAR,
+            touched_zone=True,
+            ever_enter_fired=False,
+            inside_zones={drive: w.end_ns - 40 * S},
+            dwell_emitted={drive},
         )
         await w.finalize(r, cam="gate")
         t = await w.filed(r)
@@ -398,18 +494,34 @@ def test_a_vehicle_speaks_through_a_moving_sample_a_person_through_its_best(pg, 
     async def body(w):
         car = w.rec(CAR)
         await w.sample(car, conf=0.95, body=vec(10), crop="crops/beside.jpg", at_rest=True)
-        await w.sample(car, at_s=-3, conf=0.6, body=vec(11), crop="crops/driving.jpg", at_rest=False)
+        await w.sample(
+            car, at_s=-3, conf=0.6, body=vec(11), crop="crops/driving.jpg", at_rest=False
+        )
         await w.finalize(car)
         still = w.rec(CAR)
         await w.sample(still, local=2, conf=0.9, body=vec(12), crop="crops/still.jpg", at_rest=True)
-        await w.sample(still, local=2, at_s=-3, conf=0.5, body=vec(13), crop="crops/dim.jpg", at_rest=True)
+        await w.sample(
+            still, local=2, at_s=-3, conf=0.5, body=vec(13), crop="crops/dim.jpg", at_rest=True
+        )
         await w.finalize(still, local=2)
         person = w.rec(PERSON)
-        await w.sample(person, local=3, conf=0.9, body=vec(14), crop="crops/seated.jpg", at_rest=True)
-        await w.sample(person, local=3, at_s=-3, conf=0.5, body=vec(15), crop="crops/walking.jpg", at_rest=False)
+        await w.sample(
+            person, local=3, conf=0.9, body=vec(14), crop="crops/seated.jpg", at_rest=True
+        )
+        await w.sample(
+            person,
+            local=3,
+            at_s=-3,
+            conf=0.5,
+            body=vec(15),
+            crop="crops/walking.jpg",
+            at_rest=False,
+        )
         await w.finalize(person, local=3)
         assert (await w.filed(car))["crop_path"] == "crops/driving.jpg"
-        assert (await w.filed(car))["body_vec"] == await w.pool.fetchval("SELECT $1::text::vector::text", vec(11))
+        assert (await w.filed(car))["body_vec"] == await w.pool.fetchval(
+            "SELECT $1::text::vector::text", vec(11)
+        )
         assert (await w.filed(still))["crop_path"] == "crops/still.jpg"
         assert (await w.filed(person))["crop_path"] == "crops/seated.jpg"
 
@@ -421,32 +533,89 @@ def test_the_face_that_speaks_is_the_one_that_survived_alignment(pg, tmp_path):
 
     async def body(w):
         mixed = w.rec()
-        await w.sample(mixed, conf=0.8, body=vec(10), crop="crops/ear-body.jpg", face=vec(50),
-                       face_crop="face_crops/ear.jpg", face_px=150, face_score=0.99, realigned=False)
-        await w.sample(mixed, conf=0.7, body=vec(11), crop="crops/side-body.jpg", face=vec(51),
-                       face_crop="face_crops/side.jpg", face_px=100, face_score=0.9, realigned=True,
-                       frontality=front_bad)
-        await w.sample(mixed, conf=0.6, body=vec(12), crop="crops/front-body.jpg", face=vec(52),
-                       face_crop="face_crops/front.jpg", face_px=80, face_score=0.7, realigned=True,
-                       frontality=front_ok)
+        await w.sample(
+            mixed,
+            conf=0.8,
+            body=vec(10),
+            crop="crops/ear-body.jpg",
+            face=vec(50),
+            face_crop="face_crops/ear.jpg",
+            face_px=150,
+            face_score=0.99,
+            realigned=False,
+        )
+        await w.sample(
+            mixed,
+            conf=0.7,
+            body=vec(11),
+            crop="crops/side-body.jpg",
+            face=vec(51),
+            face_crop="face_crops/side.jpg",
+            face_px=100,
+            face_score=0.9,
+            realigned=True,
+            frontality=front_bad,
+        )
+        await w.sample(
+            mixed,
+            conf=0.6,
+            body=vec(12),
+            crop="crops/front-body.jpg",
+            face=vec(52),
+            face_crop="face_crops/front.jpg",
+            face_px=80,
+            face_score=0.7,
+            realigned=True,
+            frontality=front_ok,
+        )
         await w.finalize(mixed)
 
         turned = w.rec()
-        await w.sample(turned, local=2, conf=0.8, body=vec(20), face=vec(53),
-                       face_crop="face_crops/turned.jpg", face_px=90, face_score=0.9, realigned=True,
-                       frontality=front_bad)
-        await w.sample(turned, local=2, conf=0.7, body=vec(21), face=vec(54),
-                       face_crop="face_crops/ear2.jpg", face_px=150, face_score=0.99, realigned=False)
+        await w.sample(
+            turned,
+            local=2,
+            conf=0.8,
+            body=vec(20),
+            face=vec(53),
+            face_crop="face_crops/turned.jpg",
+            face_px=90,
+            face_score=0.9,
+            realigned=True,
+            frontality=front_bad,
+        )
+        await w.sample(
+            turned,
+            local=2,
+            conf=0.7,
+            body=vec(21),
+            face=vec(54),
+            face_crop="face_crops/ear2.jpg",
+            face_px=150,
+            face_score=0.99,
+            realigned=False,
+        )
         await w.finalize(turned, local=2)
 
         ears = w.rec()
-        await w.sample(ears, local=3, conf=0.8, body=vec(30), face=vec(55),
-                       face_crop="face_crops/ear3.jpg", face_px=150, face_score=0.99, realigned=False)
+        await w.sample(
+            ears,
+            local=3,
+            conf=0.8,
+            body=vec(30),
+            face=vec(55),
+            face_crop="face_crops/ear3.jpg",
+            face_px=150,
+            face_score=0.99,
+            realigned=False,
+        )
         await w.finalize(ears, local=3)
 
         t = await w.filed(mixed)
         assert (t["crop_path"], t["face_crop_path"], t["face_px"]) == (
-            "crops/ear-body.jpg", "face_crops/front.jpg", 80.0)
+            "crops/ear-body.jpg",
+            "face_crops/front.jpg",
+            80.0,
+        )
         t = await w.filed(turned)
         assert (t["face_crop_path"], t["face_px"]) == ("face_crops/turned.jpg", 90.0)
         t = await w.filed(ears)
@@ -459,17 +628,33 @@ def test_an_enrolled_face_names_the_track(pg, tmp_path):
     async def body(w):
         marko = await w.identity("Marko", face=vec(60))
         r = w.rec()
-        await w.sample(r, body=vec(10), crop="crops/a.jpg", face=vec(60, 0.1, 61), face_crop="face_crops/a.jpg",
-                       face_px=120, face_score=0.8, realigned=True, frontality=0.1)
+        await w.sample(
+            r,
+            body=vec(10),
+            crop="crops/a.jpg",
+            face=vec(60, 0.1, 61),
+            face_crop="face_crops/a.jpg",
+            face_px=120,
+            face_score=0.8,
+            realigned=True,
+            frontality=0.1,
+        )
         await w.finalize(r)
         t = await w.filed(r)
         assert t["global_id"] == marko
         assert t["identity_source"] == "face" and t["face_verified"] is True
         assert t["keep_days"] == 90
-        assert await w.audit() == [{
-            "op": "auto_match", "gid": str(marko), "track_id": str(r.db_track_id), "dist": 0.1,
-            "threshold": 0.5, "source": "reference", "modality": "face",
-        }]
+        assert await w.audit() == [
+            {
+                "op": "auto_match",
+                "gid": str(marko),
+                "track_id": str(r.db_track_id),
+                "dist": 0.1,
+                "threshold": 0.5,
+                "source": "reference",
+                "modality": "face",
+            }
+        ]
         assert (w.stat("reid_match"), w.stat("reid_body_cluster")) == (1, 0)
 
     _run(pg, tmp_path, body)
@@ -480,12 +665,27 @@ def test_a_small_face_or_another_models_face_names_nobody(pg, tmp_path):
         await w.identity("Marko", face=vec(60))
         await w.identity("Ana", face=vec(70), face_model="other")
         small = w.rec()
-        await w.sample(small, body=vec(10), face=vec(60, 0.1, 61), face_px=40, face_score=0.8,
-                       realigned=True, frontality=0.1)
+        await w.sample(
+            small,
+            body=vec(10),
+            face=vec(60, 0.1, 61),
+            face_px=40,
+            face_score=0.8,
+            realigned=True,
+            frontality=0.1,
+        )
         await w.finalize(small)
         foreign = w.rec()
-        await w.sample(foreign, local=2, body=vec(20), face=vec(70, 0.1, 71), face_px=120,
-                       face_score=0.8, realigned=True, frontality=0.1)
+        await w.sample(
+            foreign,
+            local=2,
+            body=vec(20),
+            face=vec(70, 0.1, 71),
+            face_px=120,
+            face_score=0.8,
+            realigned=True,
+            frontality=0.1,
+        )
         await w.finalize(foreign, local=2)
         for r in (small, foreign):
             t = await w.filed(r)
@@ -505,23 +705,60 @@ def test_a_face_only_speaks_in_the_active_models_space(pg, tmp_path):
         await w.past_track(face=vec(80), face_px=120, body=vec(91), face_model="other")
 
         r = w.rec()
-        await w.sample(r, body=vec(10), face=vec(80, 0.1, 81), face_crop="face_crops/foreign.jpg",
-                       face_px=150, face_score=0.99, realigned=True, frontality=0.1, model="other")
-        await w.sample(r, body=vec(11), face=vec(80, 0.1, 82), face_crop="face_crops/ours.jpg",
-                       face_px=90, face_score=0.8, realigned=True, frontality=0.1)
-        await w.sample(r, body=vec(12), face=vec(70, 0.1, 71), face_px=120, face_score=0.9,
-                       realigned=True, frontality=0.1, model="other")
+        await w.sample(
+            r,
+            body=vec(10),
+            face=vec(80, 0.1, 81),
+            face_crop="face_crops/foreign.jpg",
+            face_px=150,
+            face_score=0.99,
+            realigned=True,
+            frontality=0.1,
+            model="other",
+        )
+        await w.sample(
+            r,
+            body=vec(11),
+            face=vec(80, 0.1, 82),
+            face_crop="face_crops/ours.jpg",
+            face_px=90,
+            face_score=0.8,
+            realigned=True,
+            frontality=0.1,
+        )
+        await w.sample(
+            r,
+            body=vec(12),
+            face=vec(70, 0.1, 71),
+            face_px=120,
+            face_score=0.9,
+            realigned=True,
+            frontality=0.1,
+            model="other",
+        )
         await w.finalize(r)
 
         only_foreign = w.rec()
-        await w.sample(only_foreign, local=2, body=vec(20), face=vec(80, 0.1, 83), face_px=150,
-                       face_score=0.99, realigned=True, frontality=0.1, model="other")
+        await w.sample(
+            only_foreign,
+            local=2,
+            body=vec(20),
+            face=vec(80, 0.1, 83),
+            face_px=150,
+            face_score=0.99,
+            realigned=True,
+            frontality=0.1,
+            model="other",
+        )
         await w.finalize(only_foreign, local=2)
 
         t = await w.filed(r)
         assert t["global_id"] == r.db_track_id and t["identity_source"] == "body"
         assert (t["face_crop_path"], t["face_px"], t["face_embedding_model"]) == (
-            "face_crops/ours.jpg", 90.0, MODEL)
+            "face_crops/ours.jpg",
+            90.0,
+            MODEL,
+        )
         t = await w.filed(only_foreign)
         assert (t["face_embedding"], t["face_px"], t["face_embedding_model"]) == (None, None, None)
         assert await w.audit() == []
@@ -533,24 +770,48 @@ def test_a_past_face_joins_its_anonymous_cluster_only_off_a_confident_crop(pg, t
     async def body(w):
         past = await w.past_track(face=vec(70), face_px=120, body=vec(80))
         sure = w.rec()
-        await w.sample(sure, body=vec(10), face=vec(70, 0.1, 71), face_px=120, face_score=0.8,
-                       realigned=True, frontality=0.1)
+        await w.sample(
+            sure,
+            body=vec(10),
+            face=vec(70, 0.1, 71),
+            face_px=120,
+            face_score=0.8,
+            realigned=True,
+            frontality=0.1,
+        )
         await w.finalize(sure)
         unsure = w.rec()
-        await w.sample(unsure, local=2, body=vec(20), face=vec(70, 0.1, 72), face_px=120,
-                       face_score=0.4, realigned=True, frontality=0.1)
+        await w.sample(
+            unsure,
+            local=2,
+            body=vec(20),
+            face=vec(70, 0.1, 72),
+            face_px=120,
+            face_score=0.4,
+            realigned=True,
+            frontality=0.1,
+        )
         await w.finalize(unsure, local=2)
 
         t = await w.filed(sure)
         assert t["global_id"] == past
-        assert t["identity_source"] == "face" and t["face_verified"] is True and t["keep_days"] == 30
+        assert (
+            t["identity_source"] == "face" and t["face_verified"] is True and t["keep_days"] == 30
+        )
         t = await w.filed(unsure)
         assert t["global_id"] == unsure.db_track_id
         assert t["identity_source"] == "body" and t["face_verified"] is False
-        assert await w.audit() == [{
-            "op": "auto_match", "gid": str(past), "track_id": str(sure.db_track_id), "dist": 0.1,
-            "threshold": 0.5, "source": "track", "modality": "face",
-        }]
+        assert await w.audit() == [
+            {
+                "op": "auto_match",
+                "gid": str(past),
+                "track_id": str(sure.db_track_id),
+                "dist": 0.1,
+                "threshold": 0.5,
+                "source": "track",
+                "modality": "face",
+            }
+        ]
 
     _run(pg, tmp_path, body)
 
@@ -560,10 +821,14 @@ def test_only_the_visits_own_eligible_vectors_can_name_it(pg, tmp_path):
         gid = await w.identity("Ada", face=vec(70))
         r = w.rec()
         for px, aligned, score, when in [
-            (30, True, 0.9, -6), (90, False, 0.9, -4), (90, True, 0.1, -3),
+            (30, True, 0.9, -6),
+            (90, False, 0.9, -4),
+            (90, True, 0.1, -3),
             (90, True, 0.9, -50),
         ]:
-            await w.sample(r, face=vec(70), face_score=score, face_px=px, realigned=aligned, at_s=when)
+            await w.sample(
+                r, face=vec(70), face_score=score, face_px=px, realigned=aligned, at_s=when
+            )
         await w.sample(r, face=vec(71), face_px=90, face_score=0.9, realigned=True)
         assert not await w.em._live_identity.resolve(w.pool, "yard", w.cam["yard"], {1: r})
         await w.finalize(r)
@@ -588,9 +853,12 @@ def test_an_earlier_segment_of_the_same_visit_can_supply_the_face(pg, tmp_path):
         await w.finalize(r, local=5)
         t = await w.filed(r)
         assert t["global_id"] == gid and t["face_verified"]
-        assert await w.pool.fetchval(
-            "SELECT count(*) FROM track_embedding_samples WHERE track_id=$1", r.db_track_id
-        ) == 3
+        assert (
+            await w.pool.fetchval(
+                "SELECT count(*) FROM track_embedding_samples WHERE track_id=$1", r.db_track_id
+            )
+            == 3
+        )
 
     _run(pg, tmp_path, body)
 
@@ -599,7 +867,9 @@ def test_late_enrollment_requires_a_usable_face(pg, tmp_path):
     async def body(w):
         for tid, valid in [(1, True), (2, False)]:
             visit = w.rec()
-            await w.sample(visit, local=tid, face=vec(76), face_score=0.8, face_px=110, realigned=valid)
+            await w.sample(
+                visit, local=tid, face=vec(76), face_score=0.8, face_px=110, realigned=valid
+            )
             await w.finalize(visit, local=tid)
         await w.identity("Ada", face=vec(76))
         assert await w.em._reid_resweep_once() == 1
@@ -641,10 +911,17 @@ def test_the_same_day_body_cluster_folds_an_anonymous_repeat_on_its_own_camera(p
         t = await w.filed(here)
         assert t["global_id"] == past and t["identity_source"] == "body" and t["keep_days"] == 30
         assert (await w.filed(there))["global_id"] == there.db_track_id
-        assert await w.audit() == [{
-            "op": "auto_match", "gid": str(past), "track_id": str(here.db_track_id), "dist": 0.1,
-            "threshold": 0.2, "source": "body-cluster", "modality": "body",
-        }]
+        assert await w.audit() == [
+            {
+                "op": "auto_match",
+                "gid": str(past),
+                "track_id": str(here.db_track_id),
+                "dist": 0.1,
+                "threshold": 0.2,
+                "source": "body-cluster",
+                "modality": "body",
+            }
+        ]
         assert (w.stat("reid_match"), w.stat("reid_body_cluster"), w.stat("reid_new")) == (1, 1, 1)
 
     _run(pg, tmp_path, body)

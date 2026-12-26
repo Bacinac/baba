@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dependsOn } from "#lib/depends.js";
   import { byLabel } from "#lib/order.js";
   import { onMount } from "svelte";
   import { dialog, Button, Tag, Toggle } from "#lib/kit/index.js";
@@ -34,7 +35,18 @@
 
   let ruleName = $state("");
   let ruleEnabled = $state(true);
-  const RULE_KINDS = ["track_finalized", "zone_enter", "zone_exit", "zone_dwell", "lens_obstructed", "lens_cleared", "camera_offline", "camera_online", "camera_moved", "camera_returned"];
+  const RULE_KINDS = [
+    "track_finalized",
+    "zone_enter",
+    "zone_exit",
+    "zone_dwell",
+    "lens_obstructed",
+    "lens_cleared",
+    "camera_offline",
+    "camera_online",
+    "camera_moved",
+    "camera_returned",
+  ];
   const eventKindLabel = (kind: string) => t(`events_kind_${kind}` as MessageKey);
   let ruleEventKind = $state<string>("track_finalized");
   let ruleCameraIds = $state<string[]>([]);
@@ -49,21 +61,45 @@
   // Rule form presets. Each maps to a single applyPreset() call that
   // pre-fills the form. New presets land here without backend changes;
   // operator can always tweak the populated form before saving.
-  type RulePreset = {
+  interface RulePreset {
     id: string;
     labelKey: MessageKey;
     name: string;
     event_kind: string;
-    class_ids: string;   // raw, comma-separated for the input
-  };
+    class_ids: string; // raw, comma-separated for the input
+  }
   const RULE_PRESETS: RulePreset[] = [
     // 0 = COCO person
-    { id: "person_zone",      labelKey: "rules_preset_person_zone",   name: "Osoba ulazi u zonu",        event_kind: "zone_enter",      class_ids: "0" },
+    {
+      id: "person_zone",
+      labelKey: "rules_preset_person_zone",
+      name: "Osoba ulazi u zonu",
+      event_kind: "zone_enter",
+      class_ids: "0",
+    },
     // 2,3,5,7 = car, motorcycle, bus, truck
-    { id: "vehicle_zone",     labelKey: "rules_preset_vehicle_zone",  name: "Vozilo ulazi u zonu",       event_kind: "zone_enter",      class_ids: "2,3,5,7" },
+    {
+      id: "vehicle_zone",
+      labelKey: "rules_preset_vehicle_zone",
+      name: "Vozilo ulazi u zonu",
+      event_kind: "zone_enter",
+      class_ids: "2,3,5,7",
+    },
     // dwell event fires once after >= dwell_threshold_ms in zone (default 30s)
-    { id: "dwell",            labelKey: "rules_preset_dwell",         name: "Zadržavanje u zoni",        event_kind: "zone_dwell",      class_ids: "" },
-    { id: "any_finalized",    labelKey: "rules_preset_any_finalized", name: "Bilo koji završen track",   event_kind: "track_finalized", class_ids: "" },
+    {
+      id: "dwell",
+      labelKey: "rules_preset_dwell",
+      name: "Zadržavanje u zoni",
+      event_kind: "zone_dwell",
+      class_ids: "",
+    },
+    {
+      id: "any_finalized",
+      labelKey: "rules_preset_any_finalized",
+      name: "Bilo koji završen track",
+      event_kind: "track_finalized",
+      class_ids: "",
+    },
   ];
 
   function applyPreset(presetId: string) {
@@ -113,10 +149,10 @@
   let saveError = $state<string | null>(null);
 
   const KINDS: { id: NotificationKind; key: MessageKey }[] = [
-    { id: "webhook",  key: "notifications_kind_webhook" },
-    { id: "slack",    key: "notifications_kind_slack" },
+    { id: "webhook", key: "notifications_kind_webhook" },
+    { id: "slack", key: "notifications_kind_slack" },
     { id: "telegram", key: "notifications_kind_telegram" },
-    { id: "smtp",     key: "notifications_kind_smtp" },
+    { id: "smtp", key: "notifications_kind_smtp" },
   ];
 
   function kindLabel(k: NotificationKind): string {
@@ -147,7 +183,7 @@
   onMount(() => {
     // refreshDeliveries() is owned by the $effect below (runs once on mount);
     // calling it here too fetched the deliveries list twice on first paint.
-    load();
+    void load();
   });
 
   async function refreshDeliveries() {
@@ -190,9 +226,9 @@
   }
 
   $effect(() => {
-    deliveriesOnlyFailed;     // dependency
+    dependsOn(deliveriesOnlyFailed);
     deliveriesHasMore = true;
-    refreshDeliveries();
+    void refreshDeliveries();
   });
 
   function resetRuleForm() {
@@ -351,7 +387,10 @@
     } catch (e) {
       // Revert UI on next refresh and surface the failure (fail-loud).
       await load();
-      await dialog.alert({ title: t("settings_notifications_title"), message: (e as Error).message });
+      await dialog.alert({
+        title: t("settings_notifications_title"),
+        message: (e as Error).message,
+      });
     }
   }
 
@@ -385,13 +424,15 @@
       await api.deleteNotificationChannel(c.id);
       channels = channels.filter((x) => x.id !== c.id);
     } catch (e) {
-      await dialog.alert({ title: t("notifications_confirm_delete"), message: (e as Error).message });
+      await dialog.alert({
+        title: t("notifications_confirm_delete"),
+        message: (e as Error).message,
+      });
     }
   }
 </script>
 
 <div class="space-y-6">
-
   {#if loading}
     <p class="text-m text-baba-text-muted">{t("notifications_loading")}</p>
   {:else if error}
@@ -401,7 +442,9 @@
     {#if channels.length === 0}
       <p class="text-m text-baba-text-faint">{t("notifications_empty")}</p>
     {:else}
-      <ul class="divide-y divide-baba-border overflow-hidden rounded-lg border border-baba-border bg-baba-panel">
+      <ul
+        class="divide-y divide-baba-border overflow-hidden rounded-lg border border-baba-border bg-baba-panel"
+      >
         {#each channels as c (c.id)}
           {@const tr = testResult[c.id]}
           <li class="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -437,7 +480,9 @@
               {/if}
               {#if tr}
                 <div class="text-s" class:text-emerald-400={tr.ok} class:text-red-400={!tr.ok}>
-                  {tr.ok ? t("notifications_test_ok") : `${t("notifications_test_failed")}: ${tr.error ?? ""}`}
+                  {tr.ok
+                    ? t("notifications_test_ok")
+                    : `${t("notifications_test_failed")}: ${tr.error ?? ""}`}
                 </div>
               {/if}
             </div>
@@ -538,7 +583,7 @@
               />
             </label>
           </div>
-        {:else if formKind === "smtp"}
+        {:else}
           <div class="grid gap-3 sm:grid-cols-2">
             <label class="block text-s">
               <span class="text-baba-text-faint">{t("notifications_field_smtp_host")}</span>
@@ -551,7 +596,9 @@
             <label class="block text-s">
               <span class="text-baba-text-faint">{t("notifications_field_smtp_port")}</span>
               <input
-                type="number" min="1" max="65535"
+                type="number"
+                min="1"
+                max="65535"
                 bind:value={formSmtpPort}
                 class="mt-1 w-full rounded border border-baba-border bg-baba-bg px-2 py-1.5 text-m"
               />
@@ -644,7 +691,9 @@
     {#if rules.length === 0}
       <p class="text-m text-baba-text-faint">{t("rules_empty")}</p>
     {:else}
-      <ul class="divide-y divide-baba-border overflow-hidden rounded-lg border border-baba-border bg-baba-panel">
+      <ul
+        class="divide-y divide-baba-border overflow-hidden rounded-lg border border-baba-border bg-baba-panel"
+      >
         {#each rules as r (r.id)}
           <li class="flex flex-wrap items-center gap-3 px-4 py-3">
             <div class="min-w-0 flex-1">
@@ -716,7 +765,9 @@
             <span class="text-baba-text-faint">{t("rules_preset_label")}</span>
             <select
               value={rulePreset}
-              onchange={(e) => applyPreset((e.currentTarget as HTMLSelectElement).value)}
+              onchange={(e) => {
+                applyPreset(e.currentTarget.value);
+              }}
               class="mt-1 rounded border border-baba-border bg-baba-bg px-2 py-1.5 text-m"
             >
               <option value="">{t("rules_preset_blank")}</option>
@@ -816,7 +867,11 @@
 
     <div class="flex items-center gap-3">
       <label class="flex items-center gap-2 text-s">
-        <Toggle size="small" checked={deliveriesOnlyFailed} onclick={() => (deliveriesOnlyFailed = !deliveriesOnlyFailed)} />
+        <Toggle
+          size="small"
+          checked={deliveriesOnlyFailed}
+          onclick={() => (deliveriesOnlyFailed = !deliveriesOnlyFailed)}
+        />
         {t("deliveries_filter_only_failed")}
       </label>
     </div>
@@ -841,7 +896,10 @@
           <tbody class="divide-y divide-baba-border">
             {#each deliveries as d (d.id)}
               <tr>
-                <td class="whitespace-nowrap px-3 py-2 text-s text-baba-text-muted" title={dt.full(d.at)}>
+                <td
+                  class="whitespace-nowrap px-3 py-2 text-s text-baba-text-muted"
+                  title={dt.full(d.at)}
+                >
                   {dt.short(d.at)}
                 </td>
                 <td class="px-3 py-2 text-s">
@@ -855,11 +913,15 @@
                   {#if d.channel_name}
                     {d.channel_name}
                   {:else}
-                    <span class="text-baba-text-faint italic">{t("deliveries_deleted_channel")}</span>
+                    <span class="text-baba-text-faint italic">
+                      {t("deliveries_deleted_channel")}
+                    </span>
                   {/if}
-                  <span class="ml-1"><Tag tone="quiet">
-                    {d.channel_kind}
-                  </Tag></span>
+                  <span class="ml-1">
+                    <Tag tone="quiet">
+                      {d.channel_kind}
+                    </Tag>
+                  </span>
                 </td>
                 <td class="px-3 py-2 text-s">{eventKindLabel(d.event_kind)}</td>
                 <td class="px-3 py-2">
@@ -876,7 +938,9 @@
                     {/if}
                   {/if}
                 </td>
-                <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-s text-baba-text-muted">
+                <td
+                  class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-s text-baba-text-muted"
+                >
                   {d.duration_ms != null ? `${d.duration_ms} ms` : "—"}
                 </td>
               </tr>

@@ -214,10 +214,11 @@ class CameraWorker:
         ref_ns = pts_ns
         if self._last_kept_ref_ns and ref_ns < self._last_kept_ref_ns:
             self._last_kept_ref_ns = 0
-        if not idle:
+        idle_fps = self.spec.idle_fps
+        if not idle or idle_fps is None:
             self._last_kept_ref_ns = ref_ns
             return True
-        interval_ns = int(1e9 // self.spec.idle_fps)
+        interval_ns = int(1e9 // idle_fps)
         # Half a source-frame of tolerance so decoder jitter can't push every
         # keep-decision one frame late and drift the idle cadence below spec.
         tol_ns = int(5e8 // self.spec.target_fps)
@@ -323,7 +324,9 @@ class CameraWorker:
             await publisher.close()
             log.info("worker stopped: camera=%s frames=%d", self.spec.slug, self._sequence)
 
-    async def _stream_once(self, publisher: NATSFramePublisher, adaptive: bool, fail_streak: int) -> int:
+    async def _stream_once(
+        self, publisher: NATSFramePublisher, adaptive: bool, fail_streak: int
+    ) -> int:
         """One decoder session, from open to the stream ending or failing; returns
         how many frames it published."""
         frames = 0
@@ -352,7 +355,9 @@ class CameraWorker:
                     if self._stats is not None:
                         self._stats.incr("frames_dropped_idle")
                     continue
-                await self._emit(publisher, decoder.capabilities.output_pixel_format, frame_array, pts_ns)
+                await self._emit(
+                    publisher, decoder.capabilities.output_pixel_format, frame_array, pts_ns
+                )
                 frames += 1
         except asyncio.CancelledError:
             raise

@@ -17,7 +17,9 @@ class Stats:
 
 
 def batcher(size: int, wait_ms: int, stats: Stats | None = None) -> FrameBatcher:
-    return FrameBatcher(SimpleNamespace(max_batch_size=size, max_batch_wait_ms=wait_ms), stats=stats)
+    return FrameBatcher(
+        SimpleNamespace(max_batch_size=size, max_batch_wait_ms=wait_ms), stats=stats
+    )
 
 
 def frame(cam: str, seq: int) -> PendingFrame:

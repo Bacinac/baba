@@ -93,8 +93,11 @@ def normalise_plate(text: str) -> str:
     """
     folded = (
         text.upper()
-        .replace("Č", "C").replace("Ć", "C").replace("Ž", "Z")
-        .replace("Š", "S").replace("Đ", "DJ")
+        .replace("Č", "C")
+        .replace("Ć", "C")
+        .replace("Ž", "Z")
+        .replace("Š", "S")
+        .replace("Đ", "DJ")
     )
     return re.sub(r"[^A-Z0-9]", "", folded)
 
@@ -466,9 +469,8 @@ def match_gallery(
     margin = runner_d - best_d
     if best_d > max_distance or margin < min_margin:
         return None
-    return PlateMatch(
-        key=best_key, plate=best_plate, distance=best_d, margin=margin, reading=text
-    )
+    return PlateMatch(key=best_key, plate=best_plate, distance=best_d, margin=margin, reading=text)
+
 
 # --- which moments of a track are worth decoding ----------------------------
 
@@ -514,9 +516,7 @@ def moving_samples(samples: list[Any]) -> list[Any]:
     return out
 
 
-def _step(
-    before: Any, after: Any
-) -> tuple[tuple[float, float, float], float]:
+def _step(before: Any, after: Any) -> tuple[tuple[float, float, float], float]:
     """Centre and width displacement from one box to the next, and the scale."""
     ax1, ay1, ax2, ay2 = (float(v) for v in before)
     bx1, by1, bx2, by2 = (float(v) for v in after)

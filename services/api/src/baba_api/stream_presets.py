@@ -25,7 +25,8 @@ class StreamPreset:
 
 
 STREAM_PRESETS: tuple[StreamPreset, ...] = tuple(
-    StreamPreset(**p) for p in json.loads(Path(__file__).with_name("stream_presets.json").read_text())
+    StreamPreset(**p)
+    for p in json.loads(Path(__file__).with_name("stream_presets.json").read_text())
 )
 
 

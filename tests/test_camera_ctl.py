@@ -15,9 +15,9 @@ from baba_api.camera_ctl import apply_profile, creds_for, restore, set_light
 
 class FakePool:
     def __init__(self, held=None):
-        self.held = held          # the row a camera is already held by, or None
+        self.held = held  # the row a camera is already held by, or None
         self.writes = []
-        self.journal = []         # rows written to camera_setting_changes
+        self.journal = []  # rows written to camera_setting_changes
 
     async def fetchval(self, sql, *_args):
         if "light_condition" in sql:
@@ -70,13 +70,15 @@ def test_the_way_back_is_written_down_only_after_the_camera_took_the_change(monk
 
     monkeypatch.setattr(mod, "write_settings", _write)
     pool = FakePool()
-    asyncio.run(apply_profile(pool, "cam", CREDS, {"dayNight": "Black&White"},
-                              reason="plate", seconds=30))
+    asyncio.run(
+        apply_profile(pool, "cam", CREDS, {"dayNight": "Black&White"}, reason="plate", seconds=30)
+    )
     assert order and order[0][0] == "device"
     kind, args = pool.writes[0]
     assert kind == "insert"
-    assert json.loads(args[1]) == {"dayNight": "Color", "exposure": "Auto"}, \
+    assert json.loads(args[1]) == {"dayNight": "Color", "exposure": "Auto"}, (
         "the baseline is what the DEVICE had, not what we believed it had"
+    )
 
 
 def test_a_camera_already_held_is_left_alone(monkeypatch):
@@ -89,8 +91,10 @@ def test_a_camera_already_held_is_left_alone(monkeypatch):
 
     monkeypatch.setattr(mod, "write_settings", _write)
     pool = FakePool(held={"reason": "plate", "baseline": {}})
-    assert asyncio.run(apply_profile(pool, "cam", CREDS, {"x": 1},
-                                     reason="light", seconds=30)) is False
+    assert (
+        asyncio.run(apply_profile(pool, "cam", CREDS, {"x": 1}, reason="light", seconds=30))
+        is False
+    )
 
 
 def test_the_row_goes_only_after_the_camera_is_back(monkeypatch):
@@ -105,8 +109,7 @@ def test_the_row_goes_only_after_the_camera_is_back(monkeypatch):
         return {}
 
     monkeypatch.setattr(mod, "_call", _call)
-    pool = FakePool(held={"baseline": json.dumps({"dayNight": "Color"}),
-                          "reason": "plate"})
+    pool = FakePool(held={"baseline": json.dumps({"dayNight": "Color"}), "reason": "plate"})
     assert asyncio.run(restore(pool, "cam", CREDS)) is True
     assert order == ["SetIsp"]
     assert pool.writes and pool.writes[0][0] == "delete"
@@ -138,8 +141,14 @@ def test_on_and_off_are_the_field_that_persists(monkeypatch):
 
     async def _call(_creds, cmd, body):
         if cmd == "GetWhiteLed":
-            return {"WhiteLed": {"mode": 3, "state": 0, "bright": 10,
-                                 "LightingSchedule": {"StartHour": 21}}}
+            return {
+                "WhiteLed": {
+                    "mode": 3,
+                    "state": 0,
+                    "bright": 10,
+                    "LightingSchedule": {"StartHour": 21},
+                }
+            }
         sent["body"] = body[0]["param"]["WhiteLed"]
         return {}
 
@@ -147,13 +156,15 @@ def test_on_and_off_are_the_field_that_persists(monkeypatch):
     asyncio.run(set_light(CREDS, on=False))
     assert sent["body"]["mode"] == 0
     assert "state" in sent["body"], "the rest of the object goes back untouched"
-    assert sent["body"]["LightingSchedule"] == {"StartHour": 21}, \
+    assert sent["body"]["LightingSchedule"] == {"StartHour": 21}, (
         "switching off changes nothing but the mode"
+    )
     asyncio.run(set_light(CREDS, on=True, bright=250, site=ZAGREB))
     assert sent["body"]["mode"] == 3
     assert sent["body"]["bright"] == 100, "brightness is clamped, not passed through"
-    assert sent["body"]["LightingSchedule"] == mod.lamp_rail(ZAGREB), \
+    assert sent["body"]["LightingSchedule"] == mod.lamp_rail(ZAGREB), (
         "arming sets the device's own timer to tonight"
+    )
 
 
 ZAGREB = (45.81, 15.98)
@@ -172,13 +183,16 @@ def test_the_device_timer_is_the_night_at_the_site():
     import baba_api.camera_ctl as mod
 
     # Zagreb, by the almanac: 11.12. 07:27-16:10 CET, 21.06. 05:05-20:50 CEST.
-    for day, rise, sset in ((date(2026, 12, 11), 7 * 60 + 27, 16 * 60 + 10),
-                            (date(2026, 6, 21), 5 * 60 + 5, 20 * 60 + 50)):
+    for day, rise, sset in (
+        (date(2026, 12, 11), 7 * 60 + 27, 16 * 60 + 10),
+        (date(2026, 6, 21), 5 * 60 + 5, 20 * 60 + 50),
+    ):
         rail = mod.lamp_rail(ZAGREB, day)
         assert abs(_minutes(rail, "Start") - sset) <= 4, (day, rail)
         assert abs(_minutes(rail, "End") - rise) <= 4, (day, rail)
-        assert _minutes(rail, "Start") > _minutes(rail, "End"), \
+        assert _minutes(rail, "Start") > _minutes(rail, "End"), (
             "the window crosses midnight, so the minute the device cannot cover is never at night"
+        )
 
 
 def test_a_site_without_a_position_keeps_the_lamp_usable():
@@ -248,8 +262,9 @@ def test_an_armed_lamp_is_kept_on_tonights_window(monkeypatch):
 
     monkeypatch.setattr(mod, "_call", _call)
     pool = LampPool([f"rtsp://admin:pw@10.0.0.{n}:554/x" for n in (4, 1, 2, 3)])
-    assert asyncio.run(mod.keep_lamp_rails(pool)) == 1, \
+    assert asyncio.run(mod.keep_lamp_rails(pool)) == 1, (
         "a camera that is away does not stop the others"
+    )
     assert list(sent) == ["10.0.0.1"]
     assert sent["10.0.0.1"] == {**leds["10.0.0.1"], "channel": 0, "LightingSchedule": tonight}
 
@@ -270,7 +285,7 @@ def test_the_login_is_found_in_the_query_string_too():
 
 
 def test_a_lamp_goes_back_into_the_mode_IT_was_armed_in(monkeypatch):
-    """"On" is not one value across this yard: west is armed in the vendor's AI
+    """ "On" is not one value across this yard: west is armed in the vendor's AI
     mode and the camera over the gate in its night mode (3 and 1, read off both
     devices 29.08). Writing one of them everywhere converts the other camera's
     behaviour the first time the house turns its light back on — silently, since
@@ -389,7 +404,7 @@ def test_a_temporary_hold_is_written_into_the_journal_at_both_ends(monkeypatch):
     import baba_api.camera_ctl as mod
 
     async def _write(_creds, _changes):
-        return {"exposure": "auto"}          # the baseline the device had
+        return {"exposure": "auto"}  # the baseline the device had
 
     async def _call(_creds, _cmd, _body):
         return {}
@@ -398,8 +413,9 @@ def test_a_temporary_hold_is_written_into_the_journal_at_both_ends(monkeypatch):
     monkeypatch.setattr(mod, "_call", _call)
 
     pool = FakePool()
-    asyncio.run(apply_profile(pool, "cam-1", CREDS, {"exposure": "1/2000"},
-                              reason="headlight", seconds=45))
+    asyncio.run(
+        apply_profile(pool, "cam-1", CREDS, {"exposure": "1/2000"}, reason="headlight", seconds=45)
+    )
     assert len(pool.journal) == 1, "the hold is written down"
     _cam, source, _incident, band, before, after = pool.journal[0]
     assert source == "hold", "under a source the journal allows"
@@ -407,8 +423,9 @@ def test_a_temporary_hold_is_written_into_the_journal_at_both_ends(monkeypatch):
     # The payload is the reason the row exists. `source` says a hold happened;
     # only `after` says WHICH profile, now that the reason is a log line and
     # this table has no column for it.
-    assert json.loads(before) == {"exposure": "auto"}, \
+    assert json.loads(before) == {"exposure": "auto"}, (
         "the baseline is what the DEVICE had, not what we believed it had"
+    )
     assert json.loads(after) == {"exposure": "1/2000"}, "and the profile written over it"
 
     held = FakePool(held={"baseline": {"exposure": "auto"}, "reason": "headlight"})
@@ -450,9 +467,15 @@ def test_a_journal_that_will_not_write_still_leaves_the_camera_held(monkeypatch)
             return await FakePool.execute(self, sql, *args)
 
     pool = Hostile()
-    assert asyncio.run(apply_profile(pool, "cam-1", CREDS, {"exposure": "1/2000"},
-                                     reason="headlight", seconds=45)) is True
-    assert (pool.writes[0][0], ) == ("insert", ), "the override was still written"
+    assert (
+        asyncio.run(
+            apply_profile(
+                pool, "cam-1", CREDS, {"exposure": "1/2000"}, reason="headlight", seconds=45
+            )
+        )
+        is True
+    )
+    assert (pool.writes[0][0],) == ("insert",), "the override was still written"
 
     held = Hostile(held={"baseline": {"exposure": "auto"}, "reason": "headlight"})
     assert asyncio.run(restore(held, "cam-1", CREDS)) is True
@@ -471,11 +494,18 @@ def test_the_tracking_card_merges_the_row_it_shares(monkeypatch):
 
     from baba_api.models import TrackingDefaults
 
-    before = {"stillness_ratio": 0.08, "park_seconds": 60, "lost_seconds": 10,
-              "reid_lost_seconds": 20, "identity_margin": 0.12,
-              "phantom_min_births": 20, "phantom_min_span_s": 86400}
-    payload = TrackingDefaults(stillness_ratio=0.2, park_seconds=90,
-                               lost_seconds=10, reid_lost_seconds=20)
+    before = {
+        "stillness_ratio": 0.08,
+        "park_seconds": 60,
+        "lost_seconds": 10,
+        "reid_lost_seconds": 20,
+        "identity_margin": 0.12,
+        "phantom_min_births": 20,
+        "phantom_min_span_s": 86400,
+    }
+    payload = TrackingDefaults(
+        stillness_ratio=0.2, park_seconds=90, lost_seconds=10, reid_lost_seconds=20
+    )
 
     after = {**before, **payload.model_dump()}
     assert after["park_seconds"] == 90, "the card's own value is written"
