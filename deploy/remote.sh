@@ -2,11 +2,11 @@
 # The half of a deploy that runs ON the instance. deploy/deploy.sh ships this
 # file and starts it detached; nothing here reaches back to the deploying host.
 #
-# Shipped as a FILE and run under setsid rather than streamed into `ssh bash -s`,
-# because an instance may be reached over ssh through a Cloudflare tunnel that a
-# deploy can itself restart: the connection dies mid-recreate, SIGHUP kills docker
+# Shipped as a FILE and run as a unit of the instance's systemd rather than
+# streamed into a shell there, because a deploy can itself restart what it
+# arrives through: the connection dies mid-recreate, the hangup kills docker
 # compose, and the stack is left half-up with no way back in. A DIDA instance was
-# lost exactly that way on 2026-08-07, over the same kind of ssh route.
+# lost exactly that way on 2026-08-07.
 #
 # What it will not do: build without a verified backup to fall back on, restore
 # previous images on top of a schema a destructive migration already changed, or

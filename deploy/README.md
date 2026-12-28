@@ -49,6 +49,15 @@ tar never carries `.env`, `models/`, `media/`, `state/`, `logs/` or the runtime
 `go2rtc.yaml`: **code** comes from here, **config and data** belong to the
 instance.
 
+An instance is reached through its Docker and nothing else. `hosts.conf` names
+the Docker of each one, so a deploy needs no shell account there:
+`ponistra://<machine>/<guest>` for a guest on Ponistra OS, reached over the
+machine's link from a chat's shell in Ponistra, or anything `docker -H` takes,
+such as `ssh://user@host` for a plain machine. The half of a deploy that
+runs on the instance (`remote.sh`) is started as a unit of the instance's own
+systemd, so it finishes, health gate and rollback included, when the
+connection it was started over is gone.
+
 Hot-patching a file into a running container is not a deploy. `docker compose
 up --force-recreate` (and anything that recreates a dependency, such as
 rebuilding `web`) replaces the container from its image and silently discards

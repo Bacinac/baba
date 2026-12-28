@@ -6,7 +6,12 @@
 # `#` comments are ignored.
 #
 #   name      short handle you pass to deploy.sh
-#   ssh       ssh target (user@host, or an alias from ~/.ssh/config)
+#   docker    the instance's Docker, which a deploy goes through alone, so it
+#             needs no shell account there:
+#               ponistra://<machine>/<guest> — a guest on Ponistra OS, reached
+#                 over the machine's link from a chat's shell in Ponistra
+#               anything `docker -H` takes — ssh://user@host (or an alias
+#                 from ~/.ssh/config) for a plain machine
 #   variant   nvidia | intel | cpu — picks the base image + compose override
 #   path      BABA checkout on that host
 #   flags     comma-separated, or `-` for none:
@@ -37,6 +42,6 @@
 # box that exists to prove the variant still builds can catch up on its own
 # time. Naming instances explicitly keeps them all in the foreground.
 #
-# name    ssh                     variant  path              flags
-home      root@192.0.2.10         nvidia   /srv/baba         -
-cabin     cabin-baba              intel    /srv/baba         recreate_shm
+# name    docker                  variant  path              flags
+home      ssh://root@192.0.2.10   nvidia   /srv/baba         -
+cabin     ponistra://cabin/baba   intel    /srv/baba         recreate_shm

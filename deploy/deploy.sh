@@ -37,14 +37,45 @@ ok()  { printf '\033[32m✓ %s\033[0m\n' "$*"; }
 
 [[ -f "$INVENTORY" ]] || die "inventory not found: $INVENTORY (start from hosts.conf.example)"
 
+# --- the way onto an instance ---------------------------------------------
+# An instance is reached through its Docker and nothing else: the inventory
+# names a Docker endpoint, and a deploy needs no shell account there.
+#
+# The Engine API cannot run a command AS the instance, and a deploy has to: the
+# checkout at its real path, the instance's own docker compose, its systemd.
+# A privileged container in the instance's PID namespace may join the
+# namespaces of PID 1, and what runs there is the instance's own root shell.
+# The image is the one the stack already pins, so nothing new is pulled.
+ENTER_IMAGE="$(sed -n 's/^ *image: *\(busybox:[^ ]*\) *$/\1/p' "$REPO_ROOT/docker-compose.yml" | head -n1)"
+[[ -n "$ENTER_IMAGE" ]] || die "docker-compose.yml no longer pins a busybox image to enter an instance with"
+
+# $1 = Docker endpoint, $2 = command for the instance's sh. Stdin passes
+# through, so a caller with nothing to send redirects from /dev/null or the
+# loop it runs in is drained. GUEST_WITHIN bounds a call that only asks.
+guest() {
+    ${GUEST_WITHIN:+timeout "$GUEST_WITHIN"} docker -H "$1" run --rm -i --privileged --pid=host --network none \
+        "$ENTER_IMAGE" nsenter -t 1 -m -u -i -n -- sh -c "$2"
+}
+
+# What the inventory says of an instance, as the endpoint `guest` takes. A
+# guest on Ponistra OS is named, not addressed: Ponistra checks the right to it
+# and says where its Docker answers until the workspace restarts, so that is
+# asked at every run and never written down.
+endpoint_of() {
+    case "$1" in
+        ponistra://*) ponistra-docker "${1#ponistra://}";;
+        *) printf '%s\n' "$1";;
+    esac
+}
+
 # --- inventory ------------------------------------------------------------
 
 inventory_rows() { grep -vE '^\s*(#|$)' "$INVENTORY"; }
 
 list_hosts() {
-    printf '%-10s %-24s %-8s %-18s %s\n' NAME SSH VARIANT PATH FLAGS
-    inventory_rows | while read -r name ssh variant path flags; do
-        printf '%-10s %-24s %-8s %-18s %s\n' "$name" "$ssh" "$variant" "$path" "$flags"
+    printf '%-10s %-24s %-8s %-18s %s\n' NAME DOCKER VARIANT PATH FLAGS
+    inventory_rows | while read -r name where variant path flags; do
+        printf '%-10s %-24s %-8s %-18s %s\n' "$name" "$where" "$variant" "$path" "$flags"
     done
 }
 
@@ -53,17 +84,19 @@ list_hosts() {
 # ask, and the one a first clone left behind named a commit unrelated to the
 # code in its containers.
 status_hosts() {
-    local here rev
+    local here rev endpoint
     here=$(git -C "$REPO_ROOT" rev-parse --short=8 HEAD 2>/dev/null || echo '?')
     printf '%-10s %-12s %s\n' NAME RUNNING STATE
-    while read -r name ssh variant path flags; do
-        # -n: without it ssh drains the loop's stdin and only the first host is
-        # ever reported — which would make this command lie by omission.
+    while read -r name where variant path flags; do
+        # </dev/null: without it the call drains the loop's stdin and only the
+        # first host is ever reported — which would make this command lie by
+        # omission.
         # `|| true`: under `set -e` a failed command substitution in an assignment
         # ends the script, so one unreachable box used to truncate the table after
-        # it — the exact lie by omission the -n above is there to prevent.
-        rev=$(ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$ssh" \
-              "sed -n 's/.*\"sha\": *\"\([^\"]*\)\".*/\1/p' '$path/revision.json' 2>/dev/null" 2>/dev/null || true)
+        # it — the exact lie by omission the redirect above is there to prevent.
+        endpoint=$(endpoint_of "$where" </dev/null 2>/dev/null || true)
+        rev=$([[ -n "$endpoint" ]] && GUEST_WITHIN=30 guest "$endpoint" \
+              "sed -n 's/.*\"sha\": *\"\([^\"]*\)\".*/\1/p' '$path/revision.json' 2>/dev/null" </dev/null 2>/dev/null || true)
         [[ -n "$rev" ]] || rev='unreachable'
         printf '%-10s %-12s %s\n' "$name" "$rev" \
             "$(if [[ "$rev" == unreachable ]]; then echo 'could not be asked'
@@ -73,9 +106,9 @@ status_hosts() {
 }
 
 row_for() {
-    local want="$1" name ssh variant path flags
-    while read -r name ssh variant path flags; do
-        [[ "$name" == "$want" ]] && { printf '%s\t%s\t%s\t%s\n' "$ssh" "$variant" "$path" "$flags"; return 0; }
+    local want="$1" name where variant path flags
+    while read -r name where variant path flags; do
+        [[ "$name" == "$want" ]] && { printf '%s\t%s\t%s\t%s\n' "$where" "$variant" "$path" "$flags"; return 0; }
     done < <(inventory_rows)
     return 1
 }
@@ -167,9 +200,9 @@ retired_env_keys() {
 }
 
 host_revision() {
-    local ssh="$1" path="$2" rev
-    rev=$(ssh -n -o BatchMode=yes -o ConnectTimeout=15 "$ssh" \
-        "sed -n 's/.*\"sha\": *\"\([^\"]*\)\".*/\1/p' '$path/revision.json' 2>/dev/null" 2>/dev/null || true)
+    local endpoint="$1" path="$2" rev
+    rev=$(GUEST_WITHIN=30 guest "$endpoint" \
+        "sed -n 's/.*\"sha\": *\"\([^\"]*\)\".*/\1/p' '$path/revision.json' 2>/dev/null" </dev/null 2>/dev/null || true)
     if [[ -n "$rev" ]] && git -C "$REPO_ROOT" cat-file -e "${rev}^{commit}" 2>/dev/null; then
         printf '%s\n' "$rev"
     fi
@@ -218,12 +251,12 @@ rollback_verdict() {
 # --- one instance ---------------------------------------------------------
 
 deploy_one() {
-    local name="$1" row ssh variant path flags
+    local name="$1" row where endpoint variant path flags
     row="$(row_for "$name")" || die "unknown instance '$name' (see --list)"
-    IFS=$'\t' read -r ssh variant path flags <<<"$row"
+    IFS=$'\t' read -r where variant path flags <<<"$row"
     [[ "$flags" == "-" ]] && flags=""   # inventory placeholder for "none"
 
-    say "$name — $ssh ($variant${flags:+, flags=$flags})"
+    say "$name — $where ($variant${flags:+, flags=$flags})"
     if (( DRY_RUN )); then
         if (( PULL )); then
             echo "   would: ship committed tree → remove files the repo dropped → back up + verify the database → snapshot images → pull published images → up → health-gate → roll back on failure → prune"
@@ -235,11 +268,22 @@ deploy_one() {
     fi
     lock_instance "$name"
 
-    ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "test -d '$path'" \
-        || { printf '\033[31m✗ %s: cannot reach %s, or %s does not exist there\033[0m\n' "$name" "$ssh" "$path" >&2; return 1; }
+    endpoint="$(endpoint_of "$where")" \
+        || { printf '\033[31m✗ %s: no way onto %s\033[0m\n' "$name" "$where" >&2; return 1; }
+
+    # 1 is the test's own answer; anything else is Docker failing to ask it.
+    local reached=0
+    GUEST_WITHIN=120 guest "$endpoint" "test -d '$path'" </dev/null || reached=$?
+    if (( reached == 1 )); then
+        printf '\033[31m✗ %s: %s does not exist on the instance\033[0m\n' "$name" "$path" >&2
+        return 1
+    elif (( reached )); then
+        printf '\033[31m✗ %s: the Docker at %s did not answer (%s)\033[0m\n' "$name" "$endpoint" "$reached" >&2
+        return 1
+    fi
 
     local destructive no_rollback verdict host_rev retired
-    host_rev="$(host_revision "$ssh" "$path")"
+    host_rev="$(host_revision "$endpoint" "$path")"
     verdict="$(rollback_verdict "$host_rev")"
     IFS=$'\t' read -r destructive no_rollback <<<"$verdict"
     [[ -n "$no_rollback" ]] && say "$name — image rollback disabled: $no_rollback"
@@ -263,7 +307,7 @@ deploy_one() {
         # reads it, and its `git log` names a commit unrelated to the one the
         # containers run.
         bash "$REPO_ROOT/scripts/export-tree.sh" HEAD \
-            | ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "tar -x -C '$path' && rm -rf -- '$path/.git'" \
+            | guest "$endpoint" "tar -x -C '$path' && rm -rf -- '$path/.git'" \
             || { printf '\033[31m✗ %s: source sync failed\033[0m\n' "$name" >&2; return 1; }
 
         if [[ -z "$host_rev" ]]; then
@@ -273,7 +317,7 @@ deploy_one() {
         elif [[ -n "$retired" ]]; then
             say "$name — removing $(wc -l <<<"$retired") file(s) the repo no longer ships"
             printf '   %s\n' "${retired//$'\n'/$'\n'   }"
-            ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "cd '$path' && while IFS= read -r f; do
+            guest "$endpoint" "cd '$path' && while IFS= read -r f; do
                     rm -f -- \"\$f\" || exit 1
                     d=\$(dirname -- \"\$f\"); [ \"\$d\" = . ] || rmdir -p --ignore-fail-on-non-empty -- \"\$d\" 2>/dev/null || true
                 done" <<<"$retired" \
@@ -299,27 +343,29 @@ deploy_one() {
         # everything is healthy.
         if ! { bash "$REPO_ROOT/scripts/gen-revision.sh" \
                && sed 's/"dirty": true/"dirty": false/' "$REPO_ROOT/revision.json" \
-                  | ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "cat > '$path/revision.json.pending'"; }; then
+                  | guest "$endpoint" "cat > '$path/revision.json.pending'"; }; then
             printf '\033[31m✗ %s: could not stamp revision.json\033[0m\n' "$name" >&2
             return 1
         fi
     }
 
     # --- run the remote half DETACHED, then watch it ----------------------
-    # Not `ssh … bash -s`. cabin is reached by ProxyJump through a host that falls
-    # back to `cloudflared access ssh`, and a deploy restarts the very tunnel it
-    # is arriving through: the connection dies mid-recreate, SIGHUP kills docker
-    # compose, and the stack is left half-up with no way back in. That is how
-    # DIDA lost the same box on 2026-08-07. Under setsid the deploy finishes —
-    # health gate and rollback included — whatever happens to this ssh session,
-    # and losing the watcher below costs only the watching.
+    # A deploy restarts what it arrives through: the stream dies mid-recreate,
+    # and a remote half that hung on it would die with it and leave the stack
+    # half-up. That is how DIDA lost an instance on 2026-08-07. So it runs as a
+    # transient unit of the instance's own systemd, not as a child of the
+    # container that started it, which Docker would end with that container.
+    # It finishes — health gate and rollback included — whatever happens to this
+    # side, and losing the watcher below costs only the watching.
+    # systemd refuses a unit that is still loaded, so a second deploy cannot
+    # start on an instance while one runs there, whoever started it.
+    local unit="baba-deploy.service"
     local log="/tmp/baba-deploy-$name.log"
     local launcher="/tmp/baba-launch-$name.sh"
     # The marker line is how the watcher below knows the run ended, and with what.
     # It is echoed by this wrapper rather than by remote.sh, so it is written even
     # when remote.sh dies on `set -e` half way through.
-    # shellcheck disable=SC2087  # expanded here on purpose: the launcher carries this run's values
-    if ! ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "rm -f '$log'; cat > '$launcher'" <<EOF
+    if ! guest "$endpoint" "rm -f '$log'; cat > '$launcher'" <<EOF
 #!/bin/sh
 export VARIANT='$variant' TARGET_PATH='$path' FLAGS='$flags' PULL='$PULL'
 export DESTRUCTIVE='$destructive' NO_ROLLBACK='$no_rollback'
@@ -331,32 +377,57 @@ EOF
         return 1
     fi
 
-    ssh -o BatchMode=yes -o ConnectTimeout=15 "$ssh" \
-        "setsid sh -c \"sh '$launcher' > '$log' 2>&1\" >/dev/null 2>&1 &" \
-        || { printf '\033[31m✗ %s: could not start the remote half\033[0m\n' "$name" >&2; return 1; }
+    # HOME: a system unit has none, and docker reads its registry sign-in there.
+    guest "$endpoint" "systemd-run --quiet --collect --unit='$unit' --setenv=HOME=/root \
+            sh -c \"sh '$launcher' > '$log' 2>&1\"" </dev/null \
+        || { printf '\033[31m✗ %s: could not start the remote half (is a deploy already running there?)\033[0m\n' "$name" >&2; return 1; }
 
-    say "$name — running detached; watching $ssh:$log"
+    say "$name — running detached as $unit; watching $log"
+    # One stream follows the log until the unit ends; when the stream is lost it
+    # is opened again after the last line read. A line every ten seconds is
+    # shown, as a build prints thousands.
     # Up to ~90 min: a full rebuild over cabin's 0.79 Mbit/s uplink genuinely
     # takes that long, and giving up here loses only the WATCHER — which would
     # otherwise read as a failed deploy that is in fact still running.
-    local rc="" line last=""
-    for _ in $(seq 1 540); do
-        sleep 10
-        line=$(ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$ssh" \
-               "tail -n1 '$log' 2>/dev/null" 2>/dev/null || true)
-        case "$line" in BABA_DEPLOY_DONE_*) rc="${line#BABA_DEPLOY_DONE_}"; break;; esac
-        if [[ -n "$line" && "$line" != "$last" ]]; then
-            printf '   %s\n' "$line"
-            last="$line"
-        fi
+    local rc="" line seen=0 shown=-10 gone=0
+    local -a recent=()
+    local began=$SECONDS
+    while [[ -z "$rc" ]] && (( ! gone && SECONDS - began < 5400 )); do
+        while IFS= read -r line; do
+            case "$line" in
+                BABA_DEPLOY_DONE_*) rc="${line#BABA_DEPLOY_DONE_}"; break;;
+                BABA_DEPLOY_GONE) gone=1; break;;
+            esac
+            seen=$((seen + 1))
+            recent+=("$line")
+            # Sixty, because a failed `up` names its cause before the health
+            # wait, the list of unhealthy containers and the list of migrations
+            # that forbid a rollback: together those run to some forty lines.
+            if (( ${#recent[@]} > 60 )); then recent=("${recent[@]:1}"); fi
+            if (( SECONDS - shown >= 10 )); then
+                printf '   %s\n' "$line"
+                shown=$SECONDS
+            fi
+        done < <(guest "$endpoint" "pid=\$(systemctl show -p MainPID --value '$unit' 2>/dev/null)
+            if [ \"\${pid:-0}\" -gt 0 ]; then
+                exec tail -n +$((seen + 1)) -f --pid=\"\$pid\" '$log'
+            fi
+            tail -n +$((seen + 1)) '$log'
+            echo BABA_DEPLOY_GONE" </dev/null 2>/dev/null || true)
+        [[ -n "$rc" ]] || (( gone )) || sleep 10
     done
+    if (( gone )); then
+        printf '   %s\n' "${recent[@]}"
+        printf '\033[31m✗ %s: the remote half is no longer running and never reported how it ended\033[0m\n' "$name" >&2
+        return 1
+    fi
     if [[ -z "$rc" ]]; then
-        printf '\033[33m⚠ %s: stopped watching after 90 min — the remote half is detached and may still be running (%s: tail -f %s)\033[0m\n' \
-            "$name" "$ssh" "$log" >&2
+        printf '\033[33m⚠ %s: stopped watching after 90 min — the remote half is detached and may still be running (%s on the instance)\033[0m\n' \
+            "$name" "$log" >&2
         return 1
     fi
     if [[ "$rc" != "0" ]]; then
-        ssh -n -o BatchMode=yes -o ConnectTimeout=15 "$ssh" "tail -25 '$log'" 2>/dev/null || true
+        printf '   %s\n' "${recent[@]}"
         printf '\033[31m✗ %s: remote deploy failed (rc=%s)\033[0m\n' "$name" "$rc" >&2
         return 1
     fi
