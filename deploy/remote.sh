@@ -146,6 +146,23 @@ if [ "$RUNNING" = 1 ]; then
     echo "rollback snapshot: $ROLLBACK_TAGGED image(s) tagged :rollback"
 fi
 
+# A parked instance runs nothing between deploys, so there is nothing to roll
+# back to, and BuildKit builds from its own cache, never from the images of the
+# previous deploy. Kept through the build they only double the disk the instance
+# needs: a generation of the nvidia variant is 34 GB, and a rebuild beside the
+# previous one did not fit a guest with 61 GB free.
+case ",$FLAGS," in
+  *,park,*)
+    if [ "$RUNNING" = 0 ]; then
+        echo "== parked: dropping the previous deploy's images before the build =="
+        docker compose down --remove-orphans
+        for ref in $(docker images --format '{{.Repository}}:{{.Tag}}'); do
+            case "$ref" in "$IMAGE_BASE"/*|baba/base:*) docker rmi "$ref" >/dev/null ;; esac
+        done
+    fi
+    ;;
+esac
+
 # --- 4. build ------------------------------------------------------------
 # Retried, because a build over a thin uplink fails for a reason that goes away.
 # cabin reaches this repo over 0.79 Mbit/s: one dropped download aborts the whole

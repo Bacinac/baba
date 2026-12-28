@@ -20,6 +20,8 @@
 #                 comes up, not to serve: it stays current with every deploy
 #                 without holding a GPU it is not using. `restart: unless-stopped`
 #                 keeps it down until the next deploy or an explicit `up`.
+#                 Its next deploy drops its images before building, so it
+#                 needs disk for one generation of them, not two.
 #               recreate_shm — drop the tmpfs SHM volume during the restart.
 #                 Docker's copy-up clobbers its 1777 mode when an older image
 #                 attaches first, and the pipeline then goes blind with
