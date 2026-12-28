@@ -60,10 +60,15 @@
     }
   }
 
-  let site = $state<{ lat: number | null; lon: number | null }>({ lat: null, lon: null });
+  let site = $state<{ lat: number | null; lon: number | null; source: string | null }>({
+    lat: null,
+    lon: null,
+    source: null,
+  });
   let siteBusy = $state(false);
   let siteError = $state<string | null>(null);
   const isAdmin = $derived(auth.user?.role === "admin");
+  const siteLocked = $derived(!isAdmin || siteBusy || site.source !== null);
 
   async function loadSite() {
     try {
@@ -364,7 +369,7 @@
           step="any"
           required
           bind:value={site.lat}
-          disabled={!isAdmin || siteBusy}
+          disabled={siteLocked}
           class="w-40 rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
         />
       </label>
@@ -377,11 +382,11 @@
           step="any"
           required
           bind:value={site.lon}
-          disabled={!isAdmin || siteBusy}
+          disabled={siteLocked}
           class="w-40 rounded border border-baba-border bg-baba-panel-2 px-2 py-1.5 text-m"
         />
       </label>
-      <Button tone="primary" type="submit" disabled={!isAdmin || siteBusy}>
+      <Button tone="primary" type="submit" disabled={siteLocked}>
         {t("system_site_save")}
       </Button>
       {#if siteError}<span class="text-s text-red-400">{siteError}</span>{/if}

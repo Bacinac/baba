@@ -24,7 +24,7 @@ from home_core.tasks import spawn
 from baba_api.ai import settings_of
 from baba_api.auth import (
     COOKIE_SECURE,
-    peer_or_operator_writes,
+    peer_or_role_writes,
     require_role,
     require_role_for_writes,
 )
@@ -462,11 +462,9 @@ def build_app(config: ApiConfig) -> FastAPI:
     admin_only = [Depends(require_role("admin"))]
 
     # Operational data — operator may mutate, viewer read-only.
-    # The one surface a peer key may write to. DIDA measures the light outside
-    # and this turns the camera's floodlight on for it; every other peer request
-    # stays read-only. See `peer_or_operator_writes` for why that is its own
-    # dependency and not a flag.
-    app.include_router(camera_light_router, dependencies=[Depends(peer_or_operator_writes())])
+    # A peer key writes here and to the site's position, nowhere else; see
+    # `peer_or_role_writes` for why.
+    app.include_router(camera_light_router, dependencies=[Depends(peer_or_role_writes("operator"))])
     app.include_router(events_router, dependencies=op_writes)
     app.include_router(sightings_router, dependencies=op_writes)
     app.include_router(face_recognition_router, dependencies=op_writes)
@@ -494,7 +492,7 @@ def build_app(config: ApiConfig) -> FastAPI:
     # admin gate for writes, same policy as the rest of the AI surface.
     app.include_router(telemetry_router, dependencies=admin_writes)
     app.include_router(health_router, dependencies=admin_writes)
-    app.include_router(site_router, dependencies=admin_writes)
+    app.include_router(site_router, dependencies=[Depends(peer_or_role_writes("admin"))])
     app.include_router(notifications_router, dependencies=admin_writes)
     app.include_router(rules_router, dependencies=admin_writes)
 

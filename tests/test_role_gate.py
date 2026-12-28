@@ -184,13 +184,18 @@ def test_an_operator_runs_the_house_but_not_its_configuration(app, client, route
     assert refused == []
 
 
-def test_a_peer_key_reads_and_writes_only_the_floodlight(client, routes, monkeypatch):
+def test_a_peer_key_writes_only_the_floodlight_and_the_site(client, routes, monkeypatch):
     monkeypatch.setenv("BABA_PEER_KEYS", "dida:s3cret")
     key = {"headers": {auth.PEER_HEADER: "s3cret"}}
-    light = {x for x in _router_routes(camera_light_router) if x[0] not in READS}
-    writes = {(m, p) for m, p in routes if m not in READS} - PUBLIC - light
-    assert light
-    assert [x for x in sorted(light) if _status(client, *x, **key) in (401, 403)] == []
+    house = {
+        x
+        for r in (camera_light_router, site_router)
+        for x in _router_routes(r)
+        if x[0] not in READS
+    }
+    writes = {(m, p) for m, p in routes if m not in READS} - PUBLIC - house
+    assert house
+    assert [x for x in sorted(house) if _status(client, *x, **key) in (401, 403)] == []
     assert [x for x in sorted(writes) if _status(client, *x, **key) not in (401, 403)] == []
 
 

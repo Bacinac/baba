@@ -818,7 +818,7 @@ export const api = {
   getSite: (): Promise<Site | null> =>
     request(`/system/site`).then(jsonOrThrow) as Promise<Site | null>,
 
-  putSite: (body: Site): Promise<Site> =>
+  putSite: (body: Pick<Site, "lat" | "lon">): Promise<Site> =>
     request(`/system/site`, {
       method: "PUT",
       headers: { "content-type": "application/json" },

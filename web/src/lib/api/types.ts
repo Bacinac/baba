@@ -1255,6 +1255,8 @@ export interface LampHealth {
 export interface Site {
   lat: number;
   lon: number;
+  /** The peer that keeps it (DIDA), or null when a person entered it. */
+  source: string | null;
 }
 
 export interface SystemHealth {

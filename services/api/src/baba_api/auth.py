@@ -167,26 +167,30 @@ def require_role_for_writes(minimum: str):
     return _dep
 
 
-def peer_or_operator_writes():
-    """Reads for anyone authenticated; writes for an operator OR a peer.
+def peer_or_role_writes(minimum: str):
+    """Reads for anyone authenticated; writes for `minimum` role or higher OR a peer.
 
     Deliberately its own dependency and not a flag on `require_role_for_writes`,
     which would be a thing to sprinkle. A peer is a read-only viewer everywhere
-    else and stays one: this exists for the single surface where the house is
-    the one who knows the answer — DIDA measures the light outside and turns the
-    camera's floodlight on for it — and where letting BABA form a second opinion
-    would give the house two notions of darkness.
+    else and stays one. This exists only for the surfaces where the house is the
+    one who knows the answer, and where letting BABA form a second opinion would
+    give the house two of it:
+
+    - the floodlight (operator): DIDA measures the light outside and turns the
+      camera's lamp on for it, so the house has one notion of darkness;
+    - the site's position (admin): DIDA's zones already say where each install
+      stands, so the sun BABA times its lamps by is the house's sun.
 
     It is not a widening of what a peer key can reach in general. Attach it to
-    that router and nothing else, and if a second such surface ever appears,
-    make the reasoning for it as explicit as this one.
+    those routers and nothing else, and if another such surface ever appears,
+    add it to this list with its reasoning.
     """
 
     async def _dep(request: Request, user: AuthUser = Depends(current_user)) -> AuthUser:
         if request.method in _READ_METHODS:
             return user
-        if user.is_peer or role_at_least(user.role, "operator"):
+        if user.is_peer or role_at_least(user.role, minimum):
             return user
-        raise HTTPException(403, "operator role or a peer key required")
+        raise HTTPException(403, f"{minimum} role or a peer key required")
 
     return _dep

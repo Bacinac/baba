@@ -193,7 +193,7 @@ def test_the_site_is_entered_by_an_admin_and_reaches_the_lamps_at_once(monkeypat
     r = client.put("/system/site", json={"lat": 45.81, "lon": 15.98})
     assert r.status_code == 200, r.text
     assert app.state.lamp_rails_wake.is_set(), "the keeper is woken, not left to its next round"
-    assert client.get("/system/site").json() == {"lat": 45.81, "lon": 15.98}
+    assert client.get("/system/site").json() == {"lat": 45.81, "lon": 15.98, "source": None}
 
 
 def test_an_unreadable_report_counts_as_missing(tmp_path):
