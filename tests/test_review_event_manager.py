@@ -37,7 +37,7 @@ def test_finalization_retries_the_entire_transaction_without_duplicate_events(pg
     async def body(w):
         rec = w.rec()
         rec.inside_zones = {w.zone["drive"]: rec.first_seen_ns}
-        rec.enter_emitted = {w.zone["drive"]}
+        rec.enter_emitted = {w.zone["drive"]: (rec.class_id, rec.class_name)}
         original = w.em._file_naming
         w.em._file_naming = AsyncMock(side_effect=RuntimeError("database transaction failed"))
         with pytest.raises(RuntimeError):

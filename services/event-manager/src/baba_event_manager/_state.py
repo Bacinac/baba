@@ -96,15 +96,18 @@ class TrackState:
     # zone boundary. Real subjects are observed active on arrival, so
     # this never delays their zone events.
     ever_active: bool = False
-    # Zone IDs for which `zone_enter` has already fired this visit.
-    # Used to gate `zone_enter` behind the per-zone `min_dwell_ms`
-    # filter — entry is suppressed until the track has been inside the
-    # zone continuously for that long, which kills the motorcycle-/
-    # pedestrian-flash spam common on through-traffic cameras. The set
-    # also gates `zone_exit`: if `zone_enter` was never emitted we
-    # silently swallow the exit too, so transient passes produce no
-    # events at all. Resets when the track is finalized.
-    enter_emitted: set = field(default_factory=set)
+    # Zones for which `zone_enter` has fired this visit, each with the
+    # (class_id, class_name) that enter carried. Used to gate `zone_enter`
+    # behind the per-zone `min_dwell_ms` filter — entry is suppressed until
+    # the track has been inside the zone continuously for that long, which
+    # kills the motorcycle-/pedestrian-flash spam common on through-traffic
+    # cameras. It also gates `zone_exit` and `zone_dwell` and gives them
+    # their class: with no enter told there is neither, so transient passes
+    # produce no events at all. Resets when the track is finalized.
+    enter_emitted: dict = field(default_factory=dict)
+    # Zones whose enter this visit cleared the dwell gate and was held back
+    # by the zone's cooldown. The visit stays untold until the track leaves.
+    enter_muted: set = field(default_factory=set)
     # A parked VEHICLE ends its visit where it stops, instead of holding the
     # track open for as long as it stands there. Two flags, because the finalize
     # cannot happen inside the message handler that notices the transition:

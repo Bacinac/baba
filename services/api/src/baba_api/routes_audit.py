@@ -76,7 +76,7 @@ async def list_audit(
     sql = f"""
         SELECT
             a.id, a.at, a.user_id, a.resource_type, a.resource_id, a.op, a.payload,
-            u.username AS username
+            coalesce(u.username, a.actor) AS username
         FROM admin_audit a
         LEFT JOIN users u ON u.id = a.user_id
         {where}

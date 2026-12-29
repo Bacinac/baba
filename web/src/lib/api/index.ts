@@ -859,6 +859,9 @@ export const api = {
 
   // --- notification rules (bind events to channels) ---
 
+  listRuleKinds: (): Promise<string[]> =>
+    request(`/notifications/rule-kinds`).then(jsonOrThrow) as Promise<string[]>,
+
   listNotificationRules: (): Promise<NotificationRule[]> =>
     request(`/notifications/rules`).then(jsonOrThrow) as Promise<NotificationRule[]>,
 

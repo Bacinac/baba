@@ -80,22 +80,19 @@ class ImmichConfig:
         never been configured, which callers surface as a 503 with setup
         instructions rather than an error.
 
-        The key is stored Fernet-encrypted (`api_key_encrypted`); a plaintext
-        `api_key` is a legacy row written before encryption and is accepted so
-        an existing deployment keeps working until the operator next saves,
-        which re-writes it encrypted. A ciphertext that won't decrypt raises —
-        a wrong/rotated secret must fail loud, not silently look unconfigured."""
+        The key is stored Fernet-encrypted (`api_key_encrypted`). A ciphertext
+        that won't decrypt raises: a wrong/rotated secret must fail loud, not
+        silently look unconfigured."""
         from baba_api.crypto import decrypt_secret
 
         if not value:
             return None
         base_url = str(value.get("base_url") or "").strip().rstrip("/")
         enc = value.get("api_key_encrypted")
-        if enc:
-            api_key = decrypt_secret(str(enc).encode("ascii"), secret_key).strip()
-        else:
-            api_key = str(value.get("api_key") or "").strip()
-        if not base_url or not api_key:
+        if not base_url or not enc:
+            return None
+        api_key = decrypt_secret(str(enc).encode("ascii"), secret_key).strip()
+        if not api_key:
             return None
         return ImmichConfig(base_url=base_url, api_key=api_key)
 

@@ -47,20 +47,17 @@ class OpusConfig:
 
     @classmethod
     def from_row(cls, value: dict[str, Any] | None, secret_key: str) -> OpusConfig | None:
-        # Token stored Fernet-encrypted (`token_encrypted`); a plaintext `token`
-        # is a legacy row accepted until the operator next saves. A ciphertext
-        # that won't decrypt raises rather than looking unconfigured.
+        # A ciphertext that won't decrypt raises rather than looking unconfigured.
         from baba_api.crypto import decrypt_secret
 
         if not value:
             return None
         base_url = str(value.get("base_url") or "").strip().rstrip("/")
         enc = value.get("token_encrypted")
-        if enc:
-            token = decrypt_secret(str(enc).encode("ascii"), secret_key).strip()
-        else:
-            token = str(value.get("token") or "").strip()
-        if not base_url or not token:
+        if not base_url or not enc:
+            return None
+        token = decrypt_secret(str(enc).encode("ascii"), secret_key).strip()
+        if not token:
             return None
         return cls(base_url=base_url, token=token)
 

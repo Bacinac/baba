@@ -26,6 +26,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT="${BABA_DEMO_PROJECT:-baba-demo}"
 RECORDING="$ROOT/demo/api-fixtures.json"
 CF_TOKEN_FILE="${BABA_CF_TOKEN:-$ROOT/.cf-token}"
+PLAYWRIGHT_VERSION=1.65.2
+PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v$PLAYWRIGHT_VERSION-noble"
 CF_ACCOUNT="${CLOUDFLARE_ACCOUNT_ID:-3e7a41dadfd065fac67c6922c3f3b43e}"
 
 die() { printf '\033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
@@ -46,6 +48,14 @@ BABA_DEMO_WORK="$WORK" "$ROOT/scripts/demo-python.sh" \
 
 echo "== building the demo at $(git -C "$ROOT" rev-parse --short HEAD) =="
 "$ROOT/web/build-demo.sh" "$WORK/fixtures.json" "$WORK/site"
+
+echo "== opening every screen =="
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_update_notifier=false \
+    -v "$ROOT/demo:/demo:ro" -v "$WORK:$WORK:ro" "$PLAYWRIGHT_IMAGE" sh -c \
+    "mkdir /tmp/check && cd /tmp/check && cp /demo/check_site.mjs /demo/record_baba.py . \
+     && npm install --silent --no-fund --no-audit playwright@$PLAYWRIGHT_VERSION \
+     && node check_site.mjs '$WORK/site' '$WORK/site/demo-fixtures.json'" \
+    || die "a demo screen is broken — the demo is not published"
 
 echo "== link card =="
 docker run --rm --user "$(id -u):$(id -g)" -v "$ROOT:$ROOT:ro" -v "$WORK/site:$WORK/site" node:26 \

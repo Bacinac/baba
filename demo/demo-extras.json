@@ -275,9 +275,31 @@
       "away_since": null,
       "tracking": false
     },
+    "/notifications/rule-kinds": [
+      "camera_moved",
+      "camera_offline",
+      "camera_online",
+      "camera_returned",
+      "doorbell_press",
+      "left_with_vehicle",
+      "lens_cleared",
+      "lens_obstructed",
+      "object_parked",
+      "object_unparked",
+      "scene_state_change",
+      "track_finalized",
+      "vehicle_arrived",
+      "vehicle_left",
+      "zone_dwell",
+      "zone_enter",
+      "zone_exit"
+    ],
     "/system/health": {
       "at": "2026-11-23T20:00:00Z",
       "ok": true,
+      "lamps": {
+        "state": "none"
+      },
       "cameras": [
         {
           "id": "c31a20eb-2fe5-47d2-b5ce-44703bcef311",

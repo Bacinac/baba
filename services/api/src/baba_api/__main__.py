@@ -28,8 +28,10 @@ from baba_api.auth import (
     require_role,
     require_role_for_writes,
 )
+from baba_api.body_limit import BodyLimit
 from baba_api.camera_ctl import keep_lamp_rails, serve_profile_requests, sweep_overrides
 from baba_api.config import ApiConfig
+from baba_api.crypto import seal_plaintext_settings
 from baba_api.db import apply_migrations
 from baba_api.deliveries_sweeper import run_sweeper as run_deliveries_sweeper
 from baba_api.events_bridge import EventsNatsBridge
@@ -214,6 +216,8 @@ async def lifespan(app: FastAPI):
         log.warning("Migrations dir %s missing — skipping", config.migrations_dir)
     app.state.pool = pool
     app.state.secret_key = load_or_create_secret(config.state_dir, "BABA_SECRET_KEY")
+    for sealed in await seal_plaintext_settings(pool, app.state.secret_key):
+        log.warning("settings secret %r was stored in the clear, sealed now", sealed)
     await bootstrap_admin_if_empty(pool, config.state_dir, env_prefix="BABA")
     await recover_recomputes(pool)
 
@@ -434,6 +438,7 @@ def build_app(config: ApiConfig) -> FastAPI:
         cors_kwargs["allow_origins"] = cors_origins
     app.add_middleware(CORSMiddleware, **cors_kwargs)
     log.info("CORS origins: %s", cors_origins)
+    app.add_middleware(BodyLimit, secret_key=lambda: getattr(app.state, "secret_key", None))
 
     # Session cookies are HttpOnly + SameSite=Lax. The Secure flag is
     # controlled by BABA_COOKIE_SECURE — required behind any HTTPS

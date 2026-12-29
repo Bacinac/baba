@@ -366,7 +366,7 @@ def test_zone_exits_close_only_the_zones_that_were_entered(pg, tmp_path):
         drive, porch = w.zone["drive"], w.zone["porch"]
         r = w.rec(
             inside_zones={drive: w.end_ns - 5 * S, porch: w.end_ns - 5 * S},
-            enter_emitted={drive},
+            enter_emitted={drive: (0, "person")},
             touched_zone=True,
             ever_enter_fired=True,
         )
@@ -387,7 +387,7 @@ def test_zone_exits_close_only_the_zones_that_were_entered(pg, tmp_path):
             "class_id": 0,
             "track_id": "1",
         }
-        assert (r.inside_zones, r.enter_emitted, r.dwell_emitted) == ({}, set(), set())
+        assert (r.inside_zones, r.enter_emitted, r.dwell_emitted) == ({}, {}, set())
 
     _run(pg, tmp_path, body)
 

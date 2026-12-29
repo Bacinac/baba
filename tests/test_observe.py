@@ -262,6 +262,49 @@ def test_a_zone_rule_admits_only_its_class_its_confidence_and_after_its_dwell(pg
     run(pg, tmp_path, body, zones=[("porch", "generic", RIGHT, rules)])
 
 
+def test_a_visit_the_cooldown_holds_back_files_no_exit_and_no_dwell(pg, tmp_path):
+    rules = {"enabled_classes": {"person": {"min_dwell_ms": 0, "cooldown_s": 60}}}
+
+    async def body(w):
+        await w.tick(track(1, IN))
+        await w.tick(track(1, OUT))
+        await w.tick(track(2, IN))
+        for _ in range(4):
+            await w.tick(track(2, IN))
+        await w.tick(track(2, OUT))
+        await w.tick(track(3, IN))
+        await w.em._close_zones("gate", 3, w.rec(3))
+        assert [e[:4] for e in await w.events()] == [
+            ("zone_enter", "porch", 1, 1.0),
+            ("zone_exit", "porch", 1, 2.0),
+        ]
+        assert w.rec(2).ever_enter_fired and not w.rec(2).enter_muted
+
+    run(pg, tmp_path, body, zones=[("porch", "generic", RIGHT, rules)])
+
+
+def test_an_exit_carries_the_class_its_enter_did(pg, tmp_path):
+    async def body(w):
+        await w.tick(track(1, IN))
+        await w.tick(track(1, IN, cls=DOG))
+        await w.tick(track(1, OUT, cls=DOG))
+        await w.tick(track(2, IN))
+        await w.tick(track(2, IN, cls=DOG))
+        w.rec(2).class_id, w.rec(2).class_name = DOG
+        await w.em._close_zones("gate", 2, w.rec(2))
+        rows = await w.pool.fetch(
+            "SELECT kind, payload->>'class_name' AS cls FROM events ORDER BY at, kind"
+        )
+        assert [(r["kind"], r["cls"]) for r in rows] == [
+            ("zone_enter", "person"),
+            ("zone_exit", "person"),
+            ("zone_enter", "person"),
+            ("zone_exit", "person"),
+        ]
+
+    run(pg, tmp_path, body, zones=[("porch", "generic", RIGHT, None)], dwell_ms=0)
+
+
 def test_a_parking_zone_hears_only_a_moving_vehicle(pg, tmp_path):
     async def body(w):
         await w.tick(

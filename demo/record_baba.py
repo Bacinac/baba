@@ -98,10 +98,15 @@ def main():
             visit(page, r, 0.6)
 
         # 2) dynamic detail pages — pull ids from what we captured
-        idents = fixtures.get("/identities") or fixtures.get("/identities/") or []
-        gids = [i.get("gid") or i.get("id") for i in (idents if isinstance(idents, list) else [])][
-            :4
-        ]
+        idents = next(
+            (
+                v
+                for k, v in fixtures.items()
+                if k.split("?")[0] == "/identities" and isinstance(v, list)
+            ),
+            [],
+        )
+        gids = [i.get("global_id") for i in idents][:4]
         cams = fixtures.get("/cameras") or []
         cids = [c.get("id") or c.get("slug") for c in (cams if isinstance(cams, list) else [])][:2]
         for gid in filter(None, gids):

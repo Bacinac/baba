@@ -60,6 +60,7 @@ class FinalizationQueue:
                     item.source.parked_finalized = True
                     item.source.inside_zones.clear()
                     item.source.enter_emitted.clear()
+                    item.source.enter_muted.clear()
                     item.source.dwell_emitted.clear()
                 self._pending.pop(track_id)
                 self._update_gauge()

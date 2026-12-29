@@ -63,15 +63,13 @@ def test_validation_failure_preserves_potentially_valid_media(tmp_path, monkeypa
         return probe
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
-    error = (
-        FileNotFoundError
-        if failure == "missing"
-        else TimeoutError
-        if failure == "timeout"
-        else RuntimeError
-    )
-    with pytest.raises(error):
+    if failure == "timeout":
+        # A probe a loaded machine starves says nothing about the file.
         asyncio.run(worker._discard_failed_tail(tmp_path))
+    else:
+        error = FileNotFoundError if failure == "missing" else RuntimeError
+        with pytest.raises(error):
+            asyncio.run(worker._discard_failed_tail(tmp_path))
     assert path.read_bytes() == b"possible-valid-data"
     assert not deleted
     assert probe.killed == (failure == "timeout")

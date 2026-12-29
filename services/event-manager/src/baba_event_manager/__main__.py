@@ -283,14 +283,12 @@ class EventManager:
         # during the track — the primary thumbnail source (recording/live
         # snapshot are fallbacks). See snapshot.py.
         self._snapshot_baker = SnapshotBaker(config.thumbnail_max_width)
-        # Per-zone cooldown bookkeeping: maps (zone_id, class_name, kind)
-        # to the wall-clock ns of the last successfully emitted event.
-        # Repeat events of the same shape inside `cooldown_s` are dropped
-        # silently — prevents flooding the timeline when multiple tracks
-        # enter the same area in quick succession (e.g. group of people
-        # crossing a doorway).  Track-scoped state (`dwell_emitted` on
-        # TrackState) handles per-track one-shot dwell separately.
-        self._zone_event_last_ns: dict[tuple[Any, str, str], int] = {}
+        # Per-zone cooldown bookkeeping: maps (zone_id, class_name) to the
+        # wall-clock ns of the last visit told. A visit that begins inside
+        # `cooldown_s` of it is dropped whole, enter, dwell and exit —
+        # prevents flooding the timeline when multiple tracks enter the same
+        # area in quick succession (e.g. group of people crossing a doorway).
+        self._zone_event_last_ns: dict[tuple[Any, str], int] = {}
 
     async def run(self) -> None:
         # DB pool + initial camera map + zones
@@ -601,16 +599,16 @@ class EventManager:
         self,
         zone_id: Any,
         class_name: str,
-        kind: str,
         cooldown_s: int,
         now_ns: int,
     ) -> bool:
-        """Return True if the (zone, class, kind) event is outside its
-        cooldown window AND record `now_ns` as the new last-emit ns.
-        `cooldown_s == 0` short-circuits — no cooldown, always pass."""
+        """Return True if a visit of this class to the zone may be told now,
+        and record `now_ns` as the last one told. The cooldown is asked once
+        per visit, at its enter: the exit and the dwell follow what the enter
+        got. `cooldown_s == 0` short-circuits — no cooldown, always pass."""
         if cooldown_s <= 0:
             return True
-        key = (zone_id, class_name, kind)
+        key = (zone_id, class_name)
         last = self._zone_event_last_ns.get(key, 0)
         window_ns = cooldown_s * 1_000_000_000
         if now_ns - last < window_ns:
@@ -1072,51 +1070,49 @@ class EventManager:
     ) -> None:
         current, dwell_ms, cooldown_s = self._admitting_zones(msg, t)
 
-        def fire(kind: EventKind, zid: Any) -> None:
-            if self._zone_cooldown_ok(
-                zid, t.class_name, kind, cooldown_s.get(zid, 0), msg.timestamp_ns
-            ):
-                pending.append(
-                    TrackEvent(
-                        kind,
-                        t.track_id,
-                        rec.db_track_id,
-                        t.class_id,
-                        t.class_name,
-                        rec.last_bbox,
-                        zid,
-                    )
-                )
+        def told(kind: EventKind, zid: Any, cls: tuple[int, str]) -> None:
+            pending.append(
+                TrackEvent(kind, t.track_id, rec.db_track_id, cls[0], cls[1], rec.last_bbox, zid)
+            )
 
         previous = frozenset(rec.inside_zones)
         # An entry only records entry_ns; `zone_enter` waits for the dwell gate
-        # below. An exit fires only when the matching `zone_enter` did: a track
-        # that left before its dwell threshold never produced an enter, and
-        # suppressing the exit too keeps the pair self-consistent.
+        # below. An exit fires only when the matching `zone_enter` did, and
+        # under the class that enter carried: a track that left before its
+        # dwell threshold never produced an enter, one whose enter the cooldown
+        # held back produced none either, and a track the detector renamed
+        # mid-visit (person to cat) would otherwise file a cat leaving a zone
+        # no cat entered. Measured before this held: 1460 exits to 926 enters
+        # in a week.
         for entered in current - previous:
             rec.inside_zones[entered] = msg.timestamp_ns
             rec.touched_zone = True
         for exited in previous - current:
             rec.inside_zones.pop(exited, None)
             rec.dwell_emitted.discard(exited)
-            if exited in rec.enter_emitted:
-                rec.enter_emitted.discard(exited)
-                fire("zone_exit", exited)
+            rec.enter_muted.discard(exited)
+            entered_as = rec.enter_emitted.pop(exited, None)
+            if entered_as is not None:
+                told("zone_exit", exited, entered_as)
 
         # Deferred zone_enter: fires once the track has been inside the zone
         # continuously for its `min_dwell_ms`, which filters the typical CCTV
         # pollution of motorcycles / pedestrians zipping through a zone for
         # <1 s. Without a rule the gate is open and entry fires on the same
-        # observation.
+        # observation. The cooldown is asked here and nowhere else: a visit it
+        # holds back stays untold to its end.
         for zid, entry_ns in rec.inside_zones.items():
-            if zid in rec.enter_emitted:
+            if zid in rec.enter_emitted or zid in rec.enter_muted:
                 continue
             gate_ms = dwell_ms.get(zid, 0)
             if gate_ms > 0 and (msg.timestamp_ns - entry_ns) < gate_ms * 1_000_000:
                 continue
-            rec.enter_emitted.add(zid)
             rec.ever_enter_fired = True
-            fire("zone_enter", zid)
+            if self._zone_cooldown_ok(zid, t.class_name, cooldown_s.get(zid, 0), msg.timestamp_ns):
+                rec.enter_emitted[zid] = (t.class_id, t.class_name)
+                told("zone_enter", zid, rec.enter_emitted[zid])
+            else:
+                rec.enter_muted.add(zid)
 
         # Long-stay (zone_dwell): the track has been inside the zone for the
         # GLOBAL dwell threshold (default 30 s), the "loiter" indicator. Not
@@ -1125,14 +1121,14 @@ class EventManager:
         # global threshold is off.
         global_ms = self._config.dwell_threshold_ms
         for zid, entry_ns in rec.inside_zones.items():
-            if zid in rec.dwell_emitted:
+            if zid in rec.dwell_emitted or zid not in rec.enter_emitted:
                 continue
             if global_ms <= 0 or dwell_ms.get(zid, 0) >= global_ms:
                 continue
             if msg.timestamp_ns - entry_ns < global_ms * 1_000_000:
                 continue
             rec.dwell_emitted.add(zid)
-            fire("zone_dwell", zid)
+            told("zone_dwell", zid, rec.enter_emitted[zid])
 
     async def _publish_snapshot(self, msg: _TracksMessage, cam: dict[int, TrackState]) -> None:
         """The camera's authoritative state, built from the SAME picture the
@@ -1807,15 +1803,16 @@ class EventManager:
         if not rec.inside_zones:
             return
         for zid in list(rec.inside_zones.keys()):
-            if zid in rec.enter_emitted:
+            entered_as = rec.enter_emitted.get(zid)
+            if entered_as is not None:
                 await self._emit_track_event(
                     cam_slug,
                     TrackEvent(
                         "zone_exit",
                         local_tid,
                         rec.db_track_id,
-                        rec.class_id,
-                        rec.class_name,
+                        entered_as[0],
+                        entered_as[1],
                         rec.last_bbox,
                         zid,
                     ),
@@ -1824,6 +1821,7 @@ class EventManager:
         rec.inside_zones.clear()
         rec.dwell_emitted.clear()
         rec.enter_emitted.clear()
+        rec.enter_muted.clear()
 
     async def _classify(self, cam_slug: str, local_tid: int, rec: TrackState) -> _Closed | None:
         """Whether the track existed, what it was, and which gate, if any,

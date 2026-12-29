@@ -17,6 +17,11 @@
 #   * Input-starvation (all cameras offline, upstream outage) does NOT stop the
 #     beat — the services stay alive+idle+`healthy` — so a network outage does
 #     NOT trigger a restart storm. Only a genuine internal hang does.
+#   * A machine that has just come up starts every guest at once, and a
+#     service's `start_period` is sized for a cold start on a quiet machine: on
+#     28.12.2026, at load 133, eight services ran past theirs and each was
+#     restarted once while still rising. For BOOT_GRACE_S after boot nothing is
+#     restarted; a container still unhealthy after that is.
 #   * Circuit breaker: after MAX_RESTARTS within WINDOW_S, it stops restarting a
 #     still-unhealthy container and logs loudly — a hard, visible failure that
 #     needs a human, instead of an infinite restart loop.
@@ -33,6 +38,7 @@ set -euo pipefail
 DEBOUNCE_S=180       # min seconds between restarts of the same container
 WINDOW_S=1800        # circuit-breaker observation window (30 min)
 MAX_RESTARTS=3       # give up after this many restarts within WINDOW_S
+BOOT_GRACE_S=600     # after the machine comes up, leave the stack to rise
 STATE_DIR=/run/baba-healwatch
 
 # BABA_CHECKOUT_DIR: the systemd unit runs a root-owned copy outside the
@@ -44,6 +50,7 @@ REPORT="$STATE_HOST/api/healwatch.json"
 
 mkdir -p "$STATE_DIR"
 now=$(date +%s)
+uptime_s=$(cut -d. -f1 /proc/uptime)
 
 log() { logger -t baba-healwatch "$*"; }
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
@@ -72,6 +79,15 @@ while read -r name; do
     [ -n "$name" ] || continue
     status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$name" 2>/dev/null || echo none)
     [ "$status" = "unhealthy" ] || continue
+
+    if [ "$uptime_s" -lt "$BOOT_GRACE_S" ]; then
+        if [ ! -e "$STATE_DIR/rising/$name" ]; then
+            mkdir -p "$STATE_DIR/rising"
+            : > "$STATE_DIR/rising/$name"
+            log "$name unhealthy ${uptime_s}s after boot — left to rise until ${BOOT_GRACE_S}s"
+        fi
+        continue
+    fi
 
     state_file="$STATE_DIR/$name"
     # Load prior restart timestamps, keep only those inside the window.

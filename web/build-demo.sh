@@ -154,8 +154,20 @@ print(f"cropped {n} scene prototypes")
 PY
 fi
 
-# Cloudflare Pages: serve the still bytes as image/jpeg (the paths carry no ext).
-printf '/api/cameras/*\n  Content-Type: image/jpeg\n' > "$OUT/_headers"
+# Cloudflare Pages: the headers web/server.mjs puts on every production response
+# (the page's own policy is in its meta tag, which cannot forbid framing), and
+# the still bytes served as image/jpeg (the paths carry no ext).
+cat > "$OUT/_headers" <<'HEADERS'
+/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
+  Cross-Origin-Opener-Policy: same-origin
+/api/cameras/*
+  Content-Type: image/jpeg
+HEADERS
 
 # Media the app loads via <img>/<video> bypass the fetch shim -> resolve on the
 # static server. Person crops = close-ups of faces -> ONE neutral tile. Each

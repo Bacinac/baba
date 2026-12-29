@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, get_args
 from uuid import UUID
 
 from baba_core.classes import COCO_CLASSES
+from baba_core.event_kinds import EventKind
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -30,23 +31,9 @@ log = logging.getLogger(__name__)
 rules_router = APIRouter()
 
 
-# Kinds we accept on rule creation. Same set the events table actually
-# emits (see services/event-manager/__main__.py). New kinds get added
-# here when the pipeline starts emitting them — a rule referencing an
-# unknown kind is allowed (only logged), the dispatcher will simply
-# never match it until the pipeline catches up.
-_KNOWN_KINDS = {
-    "track_finalized",
-    "zone_enter",
-    "zone_exit",
-    "zone_dwell",
-    "lens_obstructed",
-    "lens_cleared",
-    "camera_offline",
-    "camera_online",
-    "camera_moved",
-    "camera_returned",
-}
+# A rule naming a kind outside the list is allowed (only logged): the
+# dispatcher will simply never match it until the pipeline emits it.
+_KNOWN_KINDS = frozenset(get_args(EventKind))
 
 
 class RuleOut(BaseModel):
@@ -114,6 +101,11 @@ def _row_to_rule(row: Any) -> RuleOut:
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
+
+
+@rules_router.get("/notifications/rule-kinds", response_model=list[str])
+async def list_rule_kinds(_: AuthUser = Depends(current_user)) -> list[str]:
+    return sorted(_KNOWN_KINDS)
 
 
 @rules_router.get("/notifications/rules", response_model=list[RuleOut])

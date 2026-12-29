@@ -77,10 +77,12 @@ async def write_audit(
         await pool_or_conn.execute(
             """
             INSERT INTO admin_audit
-                (user_id, resource_type, resource_id, op, payload)
-            VALUES ($1, $2, $3, $4, $5::jsonb)
+                (user_id, actor, resource_type, resource_id, op, payload)
+            VALUES ($1, $2, $3, $4, $5, $6::jsonb)
             """,
-            user.id if user is not None else None,
+            # A peer has no users row: it signs by name.
+            user.id if user is not None and not user.is_peer else None,
+            user.username if user is not None and user.is_peer else None,
             resource_type,
             UUID(str(resource_id)) if resource_id is not None else None,
             op,

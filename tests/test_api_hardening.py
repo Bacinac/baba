@@ -4,7 +4,7 @@ The schema and its two viewers are not served at all. A route that runs a model,
 calls a billed provider or re-encodes video has a budget per account, and the
 budget is in the request path, not merely defined. An oversized visual-search
 upload is refused without being read whole. A camera that does not answer says
-how it did not answer.
+how it did not answer. A body is bounded before it is read, whoever sends it.
 """
 
 import logging
@@ -15,6 +15,7 @@ import pytest
 from baba_api import auth, rate_limit
 from baba_api.__main__ import build_app
 from baba_api.auth import AuthUser, current_user
+from baba_api.body_limit import DEFAULT_LIMIT
 from baba_api.config import ApiConfig
 from baba_api.rate_limit import WorkBudget
 from baba_api.routes_camera_light import _light_error
@@ -149,3 +150,32 @@ def test_a_camera_error_with_text_keeps_both(caplog):
     with caplog.at_level(logging.WARNING, logger="baba_api.routes_camera_light"):
         err = _light_error("south", RuntimeError("GetWhiteLed: -6"), started=0.0)
     assert err.detail == "camera did not answer: RuntimeError: GetWhiteLed: -6"
+
+
+def test_a_stranger_cannot_make_the_api_read_a_large_body(app):
+    r = TestClient(app).post("/auth/login", content=b"x" * (DEFAULT_LIMIT + 1))
+    assert r.status_code == 413
+
+
+def test_a_body_sent_in_chunks_is_cut_at_the_same_bound(app):
+    def chunks():
+        for _ in range(DEFAULT_LIMIT // 65536 + 2):
+            yield b"x" * 65536
+
+    r = TestClient(app).post(
+        "/auth/login", content=chunks(), headers={"content-type": "application/json"}
+    )
+    assert r.status_code == 413
+
+
+def test_an_upload_route_gives_a_stranger_no_more_room(app):
+    r = TestClient(app).post(
+        "/search/visual", files={"file": ("q.jpg", b"x" * (DEFAULT_LIMIT + 1), "image/jpeg")}
+    )
+    assert r.status_code == 413
+
+
+def test_an_ordinary_body_passes_the_bound(app):
+    # A malformed body the route itself refuses: it got through the bound.
+    r = TestClient(app).post("/auth/login", content=b"x" * 1024)
+    assert r.status_code == 422

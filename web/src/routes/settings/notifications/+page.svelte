@@ -35,18 +35,7 @@
 
   let ruleName = $state("");
   let ruleEnabled = $state(true);
-  const RULE_KINDS = [
-    "track_finalized",
-    "zone_enter",
-    "zone_exit",
-    "zone_dwell",
-    "lens_obstructed",
-    "lens_cleared",
-    "camera_offline",
-    "camera_online",
-    "camera_moved",
-    "camera_returned",
-  ];
+  let ruleKinds = $state<string[]>([]);
   const eventKindLabel = (kind: string) => t(`events_kind_${kind}` as MessageKey);
   let ruleEventKind = $state<string>("track_finalized");
   let ruleCameraIds = $state<string[]>([]);
@@ -163,16 +152,18 @@
   async function load() {
     loading = true;
     try {
-      // Parallel fetch — three independent calls. Cameras list powers
+      // Parallel fetch of independent calls. Cameras list powers
       // the rule filter dropdown; errors there are non-fatal so the
       // channels/rules editor still works without it.
-      const [chs, rls, cams] = await Promise.all([
+      const [chs, rls, kinds, cams] = await Promise.all([
         api.listNotificationChannels(),
         api.listNotificationRules(),
+        api.listRuleKinds(),
         api.listCameras().catch(() => [] as Camera[]),
       ]);
       channels = chs;
       rules = rls;
+      ruleKinds = kinds;
       cameras = cams;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -793,7 +784,7 @@
                 bind:value={ruleEventKind}
                 class="rounded border border-baba-border bg-baba-bg px-2 py-1.5 text-m"
               >
-                {#each byLabel(RULE_KINDS, eventKindLabel) as kind (kind)}
+                {#each byLabel(ruleKinds, eventKindLabel) as kind (kind)}
                   <option value={kind}>{eventKindLabel(kind)}</option>
                 {/each}
                 <option value="">{t("rules_event_kind_all")}</option>

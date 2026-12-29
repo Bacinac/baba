@@ -11,7 +11,7 @@ def record():
     rec = TrackState(1, 10, 10, 2, "car", 0.9, 5, (0, 0, 50, 100), 0, 50, 0, 100)
     rec.class_counts = {2: 5}
     rec.inside_zones = {uuid4(): 1}
-    rec.enter_emitted = set(rec.inside_zones)
+    rec.enter_emitted = dict.fromkeys(rec.inside_zones, (2, "car"))
     rec.dwell_emitted = set(rec.inside_zones)
     return rec
 

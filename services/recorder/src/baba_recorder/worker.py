@@ -54,6 +54,9 @@ _SEGMENT_START_SANE_S = 300.0
 # ffmpeg tags each line with its level (`-loglevel level+verbose`); these are
 # the ones it would have printed at the `warning` level.
 _LOUD_LEVELS = ("[warning]", "[error]", "[fatal]", "[panic]")
+# How long ffprobe may take over a failed writer's last file. Five seconds was
+# passed by a healthy probe on a machine at load 90.
+_TAIL_PROBE_TIMEOUT_S = 30
 
 
 def _parse_segment_started_at(name: str) -> datetime | None:
@@ -442,7 +445,21 @@ class CameraRecorder:
                 stderr=asyncio.subprocess.PIPE,
             )
             try:
-                _stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
+                _stdout, stderr = await asyncio.wait_for(
+                    proc.communicate(), timeout=_TAIL_PROBE_TIMEOUT_S
+                )
+            except TimeoutError:
+                # A probe that did not answer has proved nothing about the
+                # file, and on a stalled disk it is the disk that is slow.
+                # Footage is deleted only on ffprobe's own word.
+                proc.kill()
+                await proc.wait()
+                log.error(
+                    "recording tail not validated within %d s after writer failure, kept: %s",
+                    _TAIL_PROBE_TIMEOUT_S,
+                    path,
+                )
+                return
             except BaseException:
                 if proc.returncode is None:
                     proc.kill()
