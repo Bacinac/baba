@@ -8,7 +8,7 @@ survive the boxes Norfair's own IoU cannot.
 import logging
 
 import numpy as np
-from baba_tracker.__main__ import _iou_distance, _norfair_tracker
+from baba_tracker.association import _iou_distance, _norfair_tracker
 
 
 def test_iou_distance_scores_every_detection_against_every_track():

@@ -75,12 +75,11 @@ from baba_core.detection_gate import size_pct as gate_size_pct
 from baba_core.pipeline_settings import Settings
 from baba_core.wire import TrackWire
 
+from baba_tracker.motion import MOTION_ACTIVE, MOTION_PARKED
+
 log = logging.getLogger("baba.tracker.anchor")
 
 CropEmbed = Callable[[tuple[float, float, float, float]], Awaitable[np.ndarray | None]]
-
-MOTION_ACTIVE = "active"
-MOTION_PARKED = "parked"
 
 _PERSON_CLASS_ID = 0
 

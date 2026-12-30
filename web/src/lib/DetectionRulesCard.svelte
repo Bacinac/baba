@@ -1,17 +1,28 @@
 <script lang="ts">
   import { byLabel } from "#lib/order.js";
-  import { formatNumber, Button, Card, Toggle } from "#lib/kit/index.js";
+  import {
+    formatNumber,
+    Card,
+    Hint,
+    Notice,
+    OpenForm,
+    Row,
+    Select,
+    Toggle,
+    toasts,
+  } from "#lib/kit/index.js";
   import { t } from "#lib/i18n/index.js";
   import { onMount } from "svelte";
   import { api, type DetectionClass, type GlobalDetectionRule } from "#lib/api/index.js";
   import { classLabel } from "#lib/classLabels.js";
+  import KnobRow from "#lib/KnobRow.svelte";
+  import { STRICTNESS_ADVANCED } from "#lib/pipelineSettings.svelte.js";
 
   let classes = $state<DetectionClass[]>([]);
   let rules = $state<GlobalDetectionRule[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
   let savingClass = $state<string | null>(null);
-  let pickerOpen = $state(false);
   let pickerValue = $state("");
 
   async function refresh() {
@@ -80,7 +91,7 @@
       });
       rules = rules.map((r) => (r.class_name === saved.class_name ? saved : r));
     } catch (e) {
-      error = (e as Error).message;
+      toasts.error((e as Error).message);
     } finally {
       savingClass = null;
     }
@@ -92,17 +103,24 @@
       await api.deleteGlobalDetectionRule(rule.class_name);
       rules = rules.filter((r) => r.class_name !== rule.class_name);
     } catch (e) {
-      error = (e as Error).message;
+      toasts.error((e as Error).message);
     } finally {
       savingClass = null;
     }
+  }
+
+  function draft(rule: GlobalDetectionRule, patch: Partial<GlobalDetectionRule>) {
+    rules = rules.map((x) => (x.class_name === rule.class_name ? { ...x, ...patch } : x));
+  }
+
+  function percent(v: number): string {
+    return `${formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
   }
 
   async function addClass() {
     if (!pickerValue) return;
     const name = pickerValue;
     pickerValue = "";
-    pickerOpen = false;
     try {
       // Sensible defaults: 0.25 for person-like, 0.30 for vehicles,
       // 0.40 for animals, 0.35 for others.
@@ -117,192 +135,136 @@
       });
       rules = [...rules, saved];
     } catch (e) {
-      error = (e as Error).message;
+      toasts.error((e as Error).message);
     }
   }
 </script>
 
 <Card title={t("detection_rules_title")}>
-  <p class="text-m text-baba-text-faint">{t("detection_rules_desc")}</p>
-
-  {#if loading}
-    <p class="text-baba-text-faint">{t("cameras_loading")}</p>
-  {:else if error}
-    <p class="text-red-400">{error}</p>
-  {:else}
-    <div class="space-y-5">
-      <div
-        class="flex flex-wrap gap-x-4 gap-y-1 md:grid md:grid-cols-[10rem_1fr_3.5rem_1fr_4.5rem_1fr_4.5rem_7.5rem_auto] items-center md:gap-3 px-3 text-2xs [&>span:empty]:max-md:hidden font-medium uppercase tracking-wide text-baba-text-faint"
-        aria-hidden="true"
-      >
-        <span></span>
-        <span class="flex items-center gap-1.5">
-          <span class="inline-block h-1.5 w-1.5 rounded-full bg-red-500/80"></span>
-          {t("detection_rules_min_conf")}
-        </span>
-        <span></span>
-        <span class="flex items-center gap-1.5" title={t("detection_rules_min_size_help")}>
-          <span class="inline-block h-1.5 w-1.5 rounded-full bg-sky-500/80"></span>
-          {t("detection_rules_min_size")}
-        </span>
-        <span></span>
-        <span class="flex items-center gap-1.5">
-          <span class="inline-block h-1.5 w-1.5 rounded-full bg-amber-500/80"></span>
-          {t("detection_rules_max_size")}
-        </span>
-        <span></span>
-        <span></span>
-        <span></span>
-      </div>
+  {#if error}
+    <Notice tone="err">{error}</Notice>
+  {/if}
+  {#if !loading}
+    <div class="space-y-4">
       {#each grouped as section (section.group)}
         <div>
-          <div class="mb-2 text-s font-semibold uppercase tracking-wide text-baba-text-faint">
+          <h4 class="mb-1 text-s uppercase tracking-wide text-baba-text-faint">
             {section.label}
-          </div>
-          <div class="space-y-2">
-            {#each section.items as r (r.class_name)}
-              <div
-                class="grid grid-cols-[1fr_auto_auto] md:grid-cols-[10rem_1fr_3.5rem_1fr_4.5rem_1fr_4.5rem_7.5rem_auto] items-center gap-x-3 gap-y-1 md:gap-3 rounded border border-baba-border bg-baba-bg/40 px-3 py-2"
-              >
-                <div class="text-m font-medium" class:opacity-50={!r.enabled}>
-                  {classLabel(r.class_name)}
-                </div>
+          </h4>
+          {#each section.items as r (r.class_name)}
+            {@const label = classLabel(r.class_name)}
+            <Row
+              name={label}
+              menu={[
+                {
+                  label: t("detection_rules_remove"),
+                  danger: true,
+                  disabled: savingClass === r.class_name,
+                  onpick: () => void removeRule(r),
+                },
+              ]}
+            >
+              {#snippet value()}
                 <input
                   type="range"
+                  class="w-16 md:w-48"
+                  aria-label="{label}: {t('detection_rules_min_conf')}"
+                  title={t("detection_rules_min_conf")}
                   min="0"
                   max="1"
                   step="0.05"
                   value={r.min_confidence}
                   oninput={(e) => {
-                    const v = parseFloat((e.target as HTMLInputElement).value);
-                    rules = rules.map((x) =>
-                      x.class_name === r.class_name ? { ...x, min_confidence: v } : x,
-                    );
+                    draft(r, { min_confidence: e.currentTarget.valueAsNumber });
                   }}
                   onchange={() => save(r, { min_confidence: r.min_confidence })}
-                  class="w-full max-md:row-start-2 max-md:col-span-2"
                 />
-                <div
-                  class="text-right font-mono text-s text-baba-text-faint max-md:row-start-2 max-md:col-start-3"
-                >
+                <span class="w-9 text-right tabular-nums text-baba-text-faint">
                   {formatNumber(r.min_confidence, {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="50"
-                  step="0.5"
-                  value={r.min_box_pct}
-                  title={t("detection_rules_min_size_help")}
-                  oninput={(e) => {
-                    const v = parseFloat((e.target as HTMLInputElement).value);
-                    rules = rules.map((x) =>
-                      x.class_name === r.class_name ? { ...x, min_box_pct: v } : x,
-                    );
-                  }}
-                  onchange={() => save(r, { min_box_pct: r.min_box_pct })}
-                  class="w-full accent-sky-500 max-md:row-start-3 max-md:col-span-2"
-                />
-                <div
-                  class="text-right font-mono text-s text-baba-text-faint max-md:row-start-3 max-md:col-start-3"
-                  title={t("detection_rules_min_size")}
-                >
-                  {formatNumber(r.min_box_pct, {
-                    minimumFractionDigits: 1,
-                    maximumFractionDigits: 1,
-                  })}%
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={r.max_box_pct}
-                  oninput={(e) => {
-                    const v = parseFloat((e.target as HTMLInputElement).value);
-                    rules = rules.map((x) =>
-                      x.class_name === r.class_name ? { ...x, max_box_pct: v } : x,
-                    );
-                  }}
-                  onchange={() => save(r, { max_box_pct: r.max_box_pct })}
-                  class="w-full accent-amber-500 max-md:row-start-4 max-md:col-span-2"
-                />
-                <div
-                  class="text-right font-mono text-s text-baba-text-faint max-md:row-start-4 max-md:col-start-3"
-                  title={t("detection_rules_max_size")}
-                >
-                  {formatNumber(r.max_box_pct, {
-                    minimumFractionDigits: 1,
-                    maximumFractionDigits: 1,
-                  })}%
-                </div>
-                <label
-                  class="inline-flex items-center gap-2 text-s max-md:row-start-1 max-md:col-start-2"
-                >
-                  <Toggle
-                    size="small"
-                    checked={r.enabled}
-                    onclick={() => save(r, { enabled: !r.enabled })}
-                  />
-                  {t("detection_rules_enabled")}
-                </label>
-                <span class="max-md:row-start-1 max-md:col-start-3">
-                  <Button
-                    tone="danger"
-                    size="small"
-                    square
-                    onclick={() => removeRule(r)}
-                    disabled={savingClass === r.class_name}
-                    title={t("detection_rules_remove")}
-                    label={t("detection_rules_remove")}
-                  >
-                    ✕
-                  </Button>
                 </span>
-              </div>
-            {/each}
-          </div>
+                <Toggle
+                  size="small"
+                  checked={r.enabled}
+                  label="{label}: {t('detection_rules_enabled')}"
+                  title={t("detection_rules_enabled")}
+                  onclick={() => save(r, { enabled: !r.enabled })}
+                />
+              {/snippet}
+              <Row name={t("detection_rules_min_size")}>
+                {#snippet value()}
+                  <input
+                    type="range"
+                    class="w-24 md:w-48"
+                    aria-label="{label}: {t('detection_rules_min_size')}"
+                    min="0"
+                    max="50"
+                    step="0.5"
+                    value={r.min_box_pct}
+                    oninput={(e) => {
+                      draft(r, { min_box_pct: e.currentTarget.valueAsNumber });
+                    }}
+                    onchange={() => save(r, { min_box_pct: r.min_box_pct })}
+                  />
+                  <span class="w-12 text-right tabular-nums text-baba-text-faint">
+                    {percent(r.min_box_pct)}
+                  </span>
+                  <Hint text={t("detection_rules_min_size_help")} />
+                {/snippet}
+              </Row>
+              <Row name={t("detection_rules_max_size")}>
+                {#snippet value()}
+                  <input
+                    type="range"
+                    class="w-24 md:w-48"
+                    aria-label="{label}: {t('detection_rules_max_size')}"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value={r.max_box_pct}
+                    oninput={(e) => {
+                      draft(r, { max_box_pct: e.currentTarget.valueAsNumber });
+                    }}
+                    onchange={() => save(r, { max_box_pct: r.max_box_pct })}
+                  />
+                  <span class="w-12 text-right tabular-nums text-baba-text-faint">
+                    {percent(r.max_box_pct)}
+                  </span>
+                {/snippet}
+              </Row>
+            </Row>
+          {/each}
         </div>
       {/each}
     </div>
 
-    <div class="mt-5 flex items-center gap-2">
-      {#if !pickerOpen}
-        <Button
-          onclick={() => {
-            pickerOpen = true;
-            pickerValue = "";
-          }}
-        >
-          + {t("detection_rules_add")}
-        </Button>
-      {:else}
-        <select
-          class="rounded border border-baba-border bg-baba-bg px-2 py-1.5 text-m"
+    <div class="mt-3">
+      <OpenForm
+        label={t("detection_rules_add")}
+        saveLabel={t("detection_rules_add")}
+        dirty={pickerValue !== ""}
+        onsave={addClass}
+        oncancel={() => (pickerValue = "")}
+      >
+        <Select
           bind:value={pickerValue}
-        >
-          <option value="">{t("detection_rules_pick_class")}</option>
-          {#each unconfigured as c (c.name)}
-            <option value={c.name}>{classLabel(c.name)} · {groupLabel(c.group)}</option>
-          {/each}
-        </select>
-        <Button tone="primary" onclick={addClass} disabled={!pickerValue}>
-          {t("detection_rules_add")}
-        </Button>
-        <Button
-          size="small"
-          label={t("common.close")}
-          onclick={() => {
-            pickerOpen = false;
-            pickerValue = "";
-          }}
-        >
-          ✕
-        </Button>
-      {/if}
+          label={t("detection_rules_pick_class")}
+          placeholder={t("detection_rules_pick_class")}
+          options={unconfigured.map((c) => ({
+            value: c.name,
+            label: classLabel(c.name),
+            group: groupLabel(c.group),
+          }))}
+        />
+      </OpenForm>
     </div>
+
+    <Row name={t("detection_advanced")}>
+      {#each STRICTNESS_ADVANCED as knob (knob.name)}
+        <KnobRow {knob} />
+      {/each}
+    </Row>
   {/if}
 </Card>

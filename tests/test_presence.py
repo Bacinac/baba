@@ -130,7 +130,7 @@ def test_a_car_parked_against_the_frame_edge_still_files_its_visit():
     cleared west's edge threshold by 4.4 px. The parked transition never fired,
     so no visit was written and the place registry had nothing to bind. It had
     worked the day before only because shed filed that arrival instead."""
-    from baba_event_manager.__main__ import came_to_rest
+    from baba_event_manager.motion import came_to_rest
 
     # Stopping at the edge is still not parking — that is a car on its way out.
     assert not came_to_rest("active", "stationary", at_frame_edge=True, already_emitted=False)
@@ -149,7 +149,7 @@ def test_a_car_that_stopped_is_not_a_drive_through():
     finalize dropped the track, leaving `claim_place` to report P1 occupied
     with no vehicle behind it. Ana's car on P2 and Nika's on P4 park far
     enough away to spend the five seconds, which is why only P1 kept failing."""
-    from baba_event_manager.__main__ import zone_gate_verdict
+    from baba_event_manager.zone_events import zone_gate_verdict
 
     # The arrival that was being deleted: zones touched, no enter, came to rest.
     assert zone_gate_verdict(True, False, True, False) is None
@@ -170,7 +170,7 @@ def test_no_zone_gate_hides_a_person():
     all. Both gates aim at vehicles and at traffic clipping a corner of the
     frame; between them they recorded one visitor in six. `ignore` zones, not
     these, are how a part of the frame stops being ours."""
-    from baba_event_manager.__main__ import zone_gate_verdict
+    from baba_event_manager.zone_events import zone_gate_verdict
 
     # Crossed a zone too briefly, and never touched one: both pass.
     assert zone_gate_verdict(True, False, False, True) is None

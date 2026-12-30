@@ -7,7 +7,8 @@ was reaching production, not a hypothetical.
 
 from baba_tracker import anchor_hold as ah
 from baba_tracker import phantom_spots as ps
-from baba_tracker.__main__ import MOTION_ACTIVE, MotionTracker, _advance
+from baba_tracker.association import _advance
+from baba_tracker.motion import MOTION_ACTIVE, MotionTracker
 
 # --- the anchor's context patch ------------------------------------------
 
@@ -149,13 +150,41 @@ def test_stationary_post_and_a_nearby_walker_do_not_share_births():
 
 
 def test_coasting_does_not_add_class_votes():
-    from baba_tracker.__main__ import ClassStabilizer
+    from baba_tracker.track_smoothing import ClassStabilizer
 
     classes = ClassStabilizer()
     classes.stable(1, 16, "dog", 0.6, 1)
     for i in range(2, 20):
         classes.stable(1, 16, "dog", 0.6, i, fresh=False)
     assert classes.stable(1, 15, "cat", 0.8, 20) == (15, "cat")
+
+
+def test_a_person_reading_is_reported_at_once_and_never_sticks():
+    from baba_tracker.track_smoothing import ClassStabilizer
+
+    classes = ClassStabilizer()
+    for i in range(1, 6):
+        assert classes.stable(1, 2, "car", 0.8, i) == (2, "car")
+    assert classes.stable(1, 7, "truck", 0.9, 6) == (2, "car")
+    assert classes.stable(1, 0, "person", 0.3, 7) == (0, "person")
+    assert classes.stable(1, 7, "truck", 0.9, 8) == (2, "car")
+
+
+def test_a_resting_box_holds_its_best_sighting_until_the_object_moves():
+    from baba_tracker.motion import MOTION_PARKED, MOTION_STATIONARY
+    from baba_tracker.track_smoothing import BoxHold
+
+    hold = BoxHold()
+    whole, corner = (10.0, 10.0, 200.0, 120.0), (150.0, 80.0, 200.0, 120.0)
+    assert hold.resolve(1, whole, 0.78, MOTION_ACTIVE, 1) == (whole, 0.78)
+    assert hold.resolve(1, corner, 0.36, MOTION_STATIONARY, 2) == (corner, 0.36)
+    assert hold.resolve(1, whole, 0.78, MOTION_PARKED, 3) == (whole, 0.78)
+    assert hold.resolve(1, corner, 0.36, MOTION_PARKED, 4) == (whole, 0.78)
+    assert hold.resolve(1, corner, 0.36, MOTION_ACTIVE, 5) == (corner, 0.36)
+    assert hold.resolve(1, corner, 0.36, MOTION_PARKED, 6) == (corner, 0.36)
+    later = 6 + 61_000 * 1_000_000
+    hold.gc(later)
+    assert hold.resolve(1, corner, 0.2, MOTION_PARKED, later) == (corner, 0.2)
 
 
 def test_the_spot_being_created_survives_the_cap():
@@ -243,7 +272,7 @@ def test_a_spot_nobody_ever_walked_carries_nothing():
 
 
 def _tracker_with_reid():
-    from baba_tracker.__main__ import _make_reid_distance, _norfair_tracker
+    from baba_tracker.association import _make_reid_distance, _norfair_tracker
 
     return _norfair_tracker(
         distance_threshold=0.7,
@@ -258,7 +287,7 @@ def _tracker_with_reid():
 
 def _standing_car(embedding):
     import numpy as np
-    from baba_tracker.__main__ import _DetData
+    from baba_tracker.norfair_wire import _DetData
     from norfair.tracker import Detection
 
     return Detection(

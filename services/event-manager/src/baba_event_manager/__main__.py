@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import asyncpg
 import msgspec
@@ -24,7 +24,6 @@ from baba_core import (
     drain_quietly,
     setup_logging,
 )
-from baba_core.event_kinds import EventKind
 from baba_core.events import TrackEvent
 from baba_core.face import set_canonical_face
 from baba_core.nats_conn import connect as nats_connect
@@ -41,12 +40,6 @@ from home_core.health import HealthMarker
 from home_core.tasks import spawn
 from nats.aio.client import Client as NATS
 
-from baba_event_manager._gating import (
-    _ZONE_CLASS_REJECTED,
-    _effective_motion_gate,
-    _motion_gate_allows,
-    _zone_class_rule,
-)
 from baba_event_manager._state import CameraInfo, CameraResolver, TrackState
 from baba_event_manager.config import EventManagerConfig
 from baba_event_manager.events import write_track_event
@@ -58,11 +51,26 @@ from baba_event_manager.identity_rules import (
     survives_rivals,
 )
 from baba_event_manager.live_identity import LiveIdentityMatcher
+from baba_event_manager.motion import note_motion
 from baba_event_manager.naming import Naming, name_track, reference_kind_for_class
+from baba_event_manager.observation import (
+    continued_record,
+    note_observation,
+    open_record,
+    travel_px,
+    travel_ratio,
+    votes_on_class,
+)
 from baba_event_manager.presence import PresenceRegistry
 from baba_event_manager.snapshot import SnapshotBaker
 from baba_event_manager.state_snapshot import Liveness, StateSnapshotPublisher
 from baba_event_manager.thumbs import ThumbnailCapture
+from baba_event_manager.zone_events import (
+    ZoneVisits,
+    leave_all_zones,
+    open_zone_exits,
+    zone_gate_verdict,
+)
 
 if TYPE_CHECKING:
     # Runtime import is deferred to start() (line ~318) so shapely isn't
@@ -78,131 +86,11 @@ SUBJECT_TRACKS_IN = "baba.tracks.*"
 # that closed the track — pad the claim window so the trailing few are kept.
 _CLAIM_WINDOW_SLACK = timedelta(seconds=2)
 
-# How far a track's start may be back-dated to the tracker's first sighting of
-# the underlying object (TrackWire.first_seen_ns). Covers a real entrance
-# (birth gate + idle-fps ramp-up: a few seconds) with room to spare, while
-# refusing to inherit the whole life of an object that lingered unqualified —
-# that would invent a visit that never happened.
-_FIRST_SEEN_BACKDATE_MAX_NS = 30 * 1_000_000_000
-
 # Only (re)bake the box-thumbnail when an ACTIVE detection beats the best-so-far
 # confidence by at least this margin — bounds the decode+encode to a handful of
 # times over a track's life (confidence climbs then plateaus) instead of every
 # frame that ties a new high.
 _THUMB_CONF_MARGIN = 0.03
-
-# A track whose bbox comes within this fraction of a frame edge is treated as
-# entering/leaving rather than parked-in-place — suppresses the misleading
-# object_parked a car emits while pausing at the gate on its way out.
-_EDGE_MARGIN_FRAC = 0.015
-
-
-def came_to_rest(
-    last_state: str, cur_state: str, at_frame_edge: bool, already_emitted: bool
-) -> bool:
-    """Whether this observation is the moment the object stopped.
-
-    A box on a frame edge is entering or leaving, so the edge suppresses the
-    report — but only while the tracker still says `stationary`. Reaching
-    `parked` takes sustained stillness, which a car on its way out never
-    spends, and without that deferral a car parked with its bumper in the last
-    few pixels of frame never files a visit at all.
-    """
-    if cur_state == "parked" and not already_emitted:
-        return True
-    return last_state == "active" and cur_state in ("stationary", "parked") and not at_frame_edge
-
-
-def _travel_px(rec: TrackState) -> float:
-    dx = rec.max_cx - rec.min_cx
-    dy = rec.max_cy - rec.min_cy
-    return (dx * dx + dy * dy) ** 0.5
-
-
-def _travel_ratio(rec: TrackState) -> float:
-    """How far the bbox centre travelled, in units of the object's own size."""
-    # Normalise by the object's bbox diagonal, NOT the frame edge. Frame-
-    # fraction is resolution-dependent the wrong way: on a 320px downscaled
-    # cam (shed/backyard) a parked car's ~25px bbox jitter is ~8% of the
-    # frame (> any sane frame threshold → never suppressed → endless clips),
-    # yet it's a small fraction of the car. Object-relative travel is
-    # resolution- AND distance-independent: parked car ≈ 0.1-0.3× its size,
-    # a car that drives through moves many car-lengths.
-    bw = rec.last_bbox[2] - rec.last_bbox[0]
-    bh = rec.last_bbox[3] - rec.last_bbox[1]
-    return _travel_px(rec) / max(1.0, (bw * bw + bh * bh) ** 0.5)
-
-
-def _left_rest(
-    rest: tuple[float, float, float, float] | None,
-    bbox: tuple[float, float, float, float],
-    ratio: float,
-) -> bool:
-    """Whether a box has moved off the one it rested in by `ratio` of its size."""
-    if rest is None:
-        return True
-    dx = (bbox[0] + bbox[2]) / 2.0 - (rest[0] + rest[2]) / 2.0
-    dy = (bbox[1] + bbox[3]) / 2.0 - (rest[1] + rest[3]) / 2.0
-    diag = ((rest[2] - rest[0]) ** 2 + (rest[3] - rest[1]) ** 2) ** 0.5
-    return (dx * dx + dy * dy) ** 0.5 >= ratio * max(1.0, diag)
-
-
-def _note_observation(rec: TrackState, msg: _TracksMessage, t: TrackWire) -> None:
-    # Liveness keeps advancing (finalize timeout); EVIDENCE only when the
-    # subject was actually seen — see TrackState.
-    rec.last_seen_ns = msg.timestamp_ns
-    rec.last_evidence_ns = max(rec.last_evidence_ns, t.last_matched_ns or msg.timestamp_ns)
-    if _votes_on_class(msg, t):
-        rec.n_observations += 1
-    rec.max_confidence = max(rec.max_confidence, t.confidence)
-    rec.last_bbox = (t.x1, t.y1, t.x2, t.y2)
-    cx = (t.x1 + t.x2) / 2.0
-    cy = (t.y1 + t.y2) / 2.0
-    rec.min_cx = min(rec.min_cx, cx)
-    rec.max_cx = max(rec.max_cx, cx)
-    rec.min_cy = min(rec.min_cy, cy)
-    rec.max_cy = max(rec.max_cy, cy)
-
-
-def _votes_on_class(msg: _TracksMessage, t: TrackWire) -> bool:
-    # Only a detection matched on THIS frame says what the subject is. A hold
-    # wire repeats the held class every tick, and a coasting track repeats its
-    # last label for up to the emission staleness cutoff; counted, either one
-    # outvotes the detector on exactly the long, seated visits where it flips.
-    return not t.held and (t.last_matched_ns or msg.timestamp_ns) == msg.timestamp_ns
-
-
-def zone_gate_verdict(
-    touched_zone: bool, enter_fired: bool, came_to_rest: bool, is_person: bool
-) -> str | None:
-    """Which zone gate hides this track — "off-zone", "sub-dwell", or neither.
-
-    Zones are how the operator declares what they care about, so a track that
-    touched none of them is theirs to keep out of the timeline. `min_dwell_ms`
-    is the narrower claim: it filters what PASSED THROUGH a zone, and a vehicle
-    that came to rest did not pass through. Without that exception a car cannot
-    park within sight of the camera it parks under — the zone rules that carry
-    a dwell are `moving_only`, so the clock runs only while the car is still
-    driving, and it stops seconds after entering.
-
-    A person passes BOTH gates, for the same reason they already passed the
-    motion gate: these thresholds are aimed at vehicles and at traffic clipping
-    a corner of the frame, and a person on the property is the event this
-    system exists for. Measured over thirty days on the gate camera, which
-    watches a gap nobody stands in: of 143 people it followed and never
-    recorded, 49 crossed a polygon too briefly for the five-second dwell and 94
-    never touched one at all — so gating people on zones recorded one visitor
-    in six. Letting both go costs 3.5 rows a day across all seven cameras, and
-    the tool for "this part of the frame is not mine" remains the `ignore`
-    zone, which the detector applies before any of this.
-    """
-    if is_person:
-        return None
-    if not touched_zone:
-        return "off-zone"
-    if not enter_fired and not came_to_rest:
-        return "sub-dwell"
-    return None
 
 
 @dataclass(slots=True, frozen=True)
@@ -283,12 +171,7 @@ class EventManager:
         # during the track — the primary thumbnail source (recording/live
         # snapshot are fallbacks). See snapshot.py.
         self._snapshot_baker = SnapshotBaker(config.thumbnail_max_width)
-        # Per-zone cooldown bookkeeping: maps (zone_id, class_name) to the
-        # wall-clock ns of the last visit told. A visit that begins inside
-        # `cooldown_s` of it is dropped whole, enter, dwell and exit —
-        # prevents flooding the timeline when multiple tracks enter the same
-        # area in quick succession (e.g. group of people crossing a doorway).
-        self._zone_event_last_ns: dict[tuple[Any, str], int] = {}
+        self._zone_visits = ZoneVisits()
 
     async def run(self) -> None:
         # DB pool + initial camera map + zones
@@ -595,27 +478,6 @@ class EventManager:
             self._config, reid_face_cosine_threshold=value, face_embedding_model=model_key
         )
 
-    def _zone_cooldown_ok(
-        self,
-        zone_id: Any,
-        class_name: str,
-        cooldown_s: int,
-        now_ns: int,
-    ) -> bool:
-        """Return True if a visit of this class to the zone may be told now,
-        and record `now_ns` as the last one told. The cooldown is asked once
-        per visit, at its enter: the exit and the dwell follow what the enter
-        got. `cooldown_s == 0` short-circuits — no cooldown, always pass."""
-        if cooldown_s <= 0:
-            return True
-        key = (zone_id, class_name)
-        last = self._zone_event_last_ns.get(key, 0)
-        window_ns = cooldown_s * 1_000_000_000
-        if now_ns - last < window_ns:
-            return False
-        self._zone_event_last_ns[key] = now_ns
-        return True
-
     async def _emit_track_event(
         self,
         camera_slug: str,
@@ -663,11 +525,13 @@ class EventManager:
             # dims: zone evaluation is skipped rather than dividing by zero
             # and calling every track "outside everything".
             has_dims = msg.frame_width > 0 and msg.frame_height > 0
-            zones_active = (
-                self._zones is not None and has_dims and bool(self._zones.zones_for(msg.camera_id))
+            zones = (
+                self._zones
+                if self._zones is not None and has_dims and self._zones.zones_for(msg.camera_id)
+                else None
             )
             for t in msg.tracks:
-                rec = self._continued_record(cam, msg, t)
+                rec = continued_record(cam, msg, t)
                 parked_closed = self._finalizations.parked_visit_closed(rec)
                 departed_motion = None
                 departed_from = None
@@ -686,18 +550,18 @@ class EventManager:
                 # brand-new record (no history to jump from).
                 prev_bbox = rec.last_bbox if rec is not None else None
                 if rec is None:
-                    rec = cam[t.track_id] = self._open_record(msg, t)
+                    rec = cam[t.track_id] = open_record(msg, t)
                     if departed_motion is not None:
                         rec.last_motion_state = departed_motion
                         rec.rest_bbox = departed_from
                 else:
-                    _note_observation(rec, msg, t)
+                    note_observation(rec, msg, t)
                 if has_dims:
                     self._bake_thumbnail(msg, t, rec, prev_bbox)
-                if _votes_on_class(msg, t):
+                if votes_on_class(msg, t):
                     rec.class_counts[t.class_id] = rec.class_counts.get(t.class_id, 0) + 1
                 rec.class_names.setdefault(t.class_id, t.class_name)
-                self._note_motion(msg, t, rec, pending)
+                note_motion(msg, t, rec, pending, self._config.static_move_ratio)
                 # Heatmap accumulator: every observation contributes one
                 # bottom-centre point. Same anchor as zone evaluation so the
                 # heatmap and zone counts line up. Independent of zones; the
@@ -715,8 +579,10 @@ class EventManager:
                 # entirely — see TrackState.ever_active. If one later moves,
                 # membership is evaluated from that tick and a legitimate
                 # zone_enter fires then.
-                if zones_active and rec.ever_active and not parked_closed:
-                    self._note_zones(msg, t, rec, pending)
+                if zones is not None and rec.ever_active and not parked_closed:
+                    self._zone_visits.note(
+                        zones, msg, t, rec, pending, self._config.dwell_threshold_ms
+                    )
 
         # Sequential await is fine — events are sparse (only on transitions);
         # the rules dispatcher fan-out happens asynchronously via Postgres
@@ -740,91 +606,6 @@ class EventManager:
                     retired = True
         if retired:
             await self._finalizations.drain(self._finalize)
-
-    def _continued_record(
-        self, cam: dict[int, TrackState], msg: _TracksMessage, t: TrackWire
-    ) -> TrackState | None:
-        """This track's record, with the visit it continues folded in.
-
-        The appearance hold watched this spot and matched the new arrival
-        against the subject it was holding: same person, new id. Everything
-        that makes a visit continuous rides along — the same db_track_id and
-        first_seen_ns (so it stays ONE visit rather than two touching ones),
-        the zone enter/dwell state (so a heating zone never sees an exit), the
-        observation count and the identity. Without this the join had to be
-        rediscovered downstream through global_id re-ID, which is precisely
-        what fails on someone sitting with their back to the camera.
-        """
-        rec = cam.get(t.track_id)
-        if not t.continues_track_id or t.continues_track_id == t.track_id:
-            return rec
-        prev = cam.pop(t.continues_track_id, None)
-        if prev is None or prev is rec:
-            return rec
-        if rec is None:
-            how = "one presence, visit carries on"
-        else:
-            # LATE handover: the successor had to live ~2 s before it could
-            # take the baton (mayfly filter), so by the time the continuation
-            # arrives it already opened a young record of its own.
-            prev.absorb(rec)
-            how = "young record folded into the visit"
-        cam[t.track_id] = prev
-        prev.previous_ids.add(t.continues_track_id)
-        log.info(
-            "track %s continues %s on %s — %s",
-            t.track_id,
-            t.continues_track_id,
-            msg.camera_id,
-            how,
-        )
-        return prev
-
-    def _open_record(self, msg: _TracksMessage, t: TrackWire) -> TrackState:
-        first_motion = t.motion_state or "active"
-        # A visit starts when the SUBJECT appeared, not when the tracker
-        # finally confirmed them: the birth gate needs consecutive confident
-        # frames while the camera ramps up from idle fps, so the confirmed
-        # moment is seconds into a real entrance. The tracker back-dates it to
-        # the earliest detection of this object (wire.first_seen_ns), which is
-        # what the Activity clip anchors on — no fixed pre-roll guess. Bounded:
-        # an object can sit UNQUALIFIED for a long time (a low-confidence
-        # phantom that only later earns a confident hit), and inheriting that
-        # whole span would invent a visit that never happened.
-        first_ns = msg.timestamp_ns
-        if (
-            t.first_seen_ns
-            and 0 < msg.timestamp_ns - t.first_seen_ns <= _FIRST_SEEN_BACKDATE_MAX_NS
-        ):
-            first_ns = t.first_seen_ns
-        cx = (t.x1 + t.x2) / 2.0
-        cy = (t.y1 + t.y2) / 2.0
-        return TrackState(
-            first_seen_ns=first_ns,
-            last_seen_ns=msg.timestamp_ns,
-            last_evidence_ns=t.last_matched_ns or msg.timestamp_ns,
-            class_id=t.class_id,
-            class_name=t.class_name,
-            max_confidence=t.confidence,
-            n_observations=int(_votes_on_class(msg, t)),
-            last_bbox=(t.x1, t.y1, t.x2, t.y2),
-            min_cx=cx,
-            max_cx=cx,
-            min_cy=cy,
-            max_cy=cy,
-            db_track_id=uuid4(),
-            # Diff baseline is the first OBSERVED state, not a hardcoded
-            # "active" — a track born parked (tracker birth-suppression on
-            # static-clutter phantoms) never transitioned, so it must not emit
-            # object_parked.
-            last_motion_state=first_motion,
-            # ever_moved carries provenance through the tracker's ghost chain:
-            # a seated person's flicker respawn is born parked yet still
-            # zone-eligible, so presence (DIDA radio-on-patio) survives track
-            # churn. A phantom respawn has ever_moved=False and stays silent.
-            ever_active=first_motion == "active" or t.ever_moved,
-            epoch=msg.epoch,
-        )
 
     def _bake_thumbnail(
         self,
@@ -864,271 +645,6 @@ class EventManager:
         if jpeg is not None:
             rec.best_thumb_jpeg = jpeg
             rec.best_thumb_conf = t.confidence
-
-    def _note_motion(
-        self, msg: _TracksMessage, t: TrackWire, rec: TrackState, pending: list[TrackEvent]
-    ) -> None:
-        """Motion-state transition events.
-
-        A single object_parked when the tracker promotes from active to either
-        stationary or parked, and a single object_unparked on the inverse
-        transition. The operator gets a one-line-per-arrival/departure timeline
-        instead of the per-frame zone_enter spam that would otherwise come from
-        a parked car (the tracker's centroid jitter eventually trips the zone
-        boundary on long-stay cars in any non-trivial zone).
-        """
-        # A hold wire is the appearance anchor repeating a spot, not a
-        # detection, and it always says `parked`. The anchor arms on anyone who
-        # walked in, so a person leaving through the door left a hold on their
-        # exit box for the ten seconds it takes to read the spot as empty, and
-        # each one filed an object_parked on an empty terrace: 136 of the
-        # patio's 503 in a week.
-        if t.held:
-            return
-        cur_motion = t.motion_state or "active"
-        if cur_motion == "active" or t.ever_moved:
-            rec.ever_active = True
-        # A track whose bbox touches a frame edge is entering or LEAVING, not
-        # parking in place — a car that pauses at the gate on its way out
-        # (bbox at the frame edge, shrinking) would otherwise be labelled
-        # object_parked right before the track is lost (live: West red car
-        # "parked" at [38,…] as it exited the Side Gate). Unpark is NOT gated —
-        # a real departure must fire.
-        fw, fh = float(msg.frame_width), float(msg.frame_height)
-        at_frame_edge = (
-            fw > 0
-            and fh > 0
-            and (
-                t.x1 <= fw * _EDGE_MARGIN_FRAC
-                or t.x2 >= fw * (1.0 - _EDGE_MARGIN_FRAC)
-                or t.y2 >= fh * (1.0 - _EDGE_MARGIN_FRAC)
-            )
-        )
-        # Only something that moved can come to rest. The edge deferral in
-        # came_to_rest reports any parked state not yet reported, and a track
-        # BORN parked (a static-clutter phantom, an IR re-birth) is one: without
-        # this gate each such birth filed an object_parked — 1.1k a week became
-        # 33k from 17.08.2026.
-        #
-        # And it has to be THIS record that moved, by the measure that calls a
-        # finished track static. Every newborn is `active` for its first
-        # seconds and a respawn inherits `ever_moved` from the car that drove
-        # in hours ago, so `ever_active` alone let each re-detection of a
-        # standing car file an arrival: 311 vehicle object_parked in a week
-        # against 9 real arrivals, 121 of them one neighbour's car behind the
-        # gate camera's fence whose box flips between two shapes.
-        rest = (
-            rec.ever_active
-            and _travel_ratio(rec) >= self._config.static_move_ratio
-            and came_to_rest(rec.last_motion_state, cur_motion, at_frame_edge, rec.parked_emitted)
-        )
-        bbox = (t.x1, t.y1, t.x2, t.y2)
-        if cur_motion in ("stationary", "parked"):
-            rec.came_to_rest = True
-            rec.rest_bbox = bbox
-            if rec.unpark_pending:
-                # Back at rest without having left the spot: a box that
-                # flipped, not a departure and not a second arrival.
-                rec.unpark_pending = False
-                rec.last_motion_state = cur_motion
-                return
-        elif rec.unpark_pending:
-            if _left_rest(rec.rest_bbox, bbox, self._config.static_move_ratio):
-                rec.unpark_pending = False
-                rec.parked_emitted = False
-                pending.append(
-                    TrackEvent(
-                        "object_unparked",
-                        t.track_id,
-                        rec.db_track_id,
-                        t.class_id,
-                        t.class_name,
-                        bbox,
-                    )
-                )
-            return
-        if cur_motion == rec.last_motion_state and not rest:
-            return
-        if rest:
-            rec.parked_emitted = True
-            pending.append(
-                TrackEvent(
-                    "object_parked", t.track_id, rec.db_track_id, t.class_id, t.class_name, bbox
-                )
-            )
-            # A vehicle that has come to rest has finished its arrival, so
-            # close the visit here rather than holding the row open for the
-            # hours it stands there. That delay was not cosmetic: `tracks` is
-            # written only at finalize, so a parked car existed nowhere the
-            # rest of the system could see it, and the plate sweep — which
-            # reads finished tracks — could not read its plate until it left.
-            # Measured 2026-07-29: an arrival at 16:41 whose plate was legible
-            # for 26 consecutive frames was still unread hours later.
-            #
-            # ever_active is what separates an arrival from a re-detection:
-            # under IR a standing car is repeatedly lost and re-born, and those
-            # respawns never moved. One night produced twenty of them; without
-            # this gate each would now file its own "arrival".
-            if rec.ever_active and t.class_id in VEHICLE_GROUP:
-                rec.park_finalize_due = True
-        elif rec.last_motion_state in ("stationary", "parked") and cur_motion == "active":
-            # Reported once the subject is out of the box it rested in, by the
-            # measure that let it park. The state alone flips with the box: one
-            # neighbour's car behind a fence filed 51 departures in a week, and
-            # the departure tile opens on the camera's last one.
-            if _left_rest(rec.rest_bbox, bbox, self._config.static_move_ratio):
-                rec.parked_emitted = False
-                pending.append(
-                    TrackEvent(
-                        "object_unparked",
-                        t.track_id,
-                        rec.db_track_id,
-                        t.class_id,
-                        t.class_name,
-                        bbox,
-                    )
-                )
-            else:
-                rec.unpark_pending = True
-        rec.last_motion_state = cur_motion
-
-    def _admitting_zones(
-        self, msg: _TracksMessage, t: TrackWire
-    ) -> tuple[frozenset[Any], dict[Any, int], dict[Any, int]]:
-        """The zones this track is inside and each one's rules let fire, with
-        the per-zone dwell and cooldown overrides of those that did.
-
-        Point-in-polygon on the bbox *bottom-centre* (y2) instead of the
-        geometric centre — for ground-plane zones like "parking" or "doorway"
-        the bottom edge is the foot position, which is what the operator
-        actually drew against in the snapshot. The midpoint would trigger
-        "entered the parking" while the person is just walking past with their
-        head crossing the line. Raw membership is then filtered by the
-        per-zone class allowlist, min_confidence and min_area_pct (layer 3 of
-        the detection-rules tower); zones with no class_rules pass every
-        class.
-        """
-        assert self._zones is not None
-        fw, fh = float(msg.frame_width), float(msg.frame_height)
-        raw = self._zones.inside(msg.camera_id, (t.x1 + t.x2) / 2.0 / fw, t.y2 / fh)
-        bbox_area_pct = ((t.x2 - t.x1) * (t.y2 - t.y1)) / (fw * fh)
-        admitted: set[Any] = set()
-        dwell_ms: dict[Any, int] = {}
-        cooldown_s: dict[Any, int] = {}
-        for zid in raw:
-            zmeta = self._zones.zone_meta(msg.camera_id, zid)
-            rule = _zone_class_rule(zmeta, t.class_name)
-            if rule is _ZONE_CLASS_REJECTED:
-                continue
-            # Motion gate: a Parking/Entry/Interest zone is not supposed to
-            # fire events for stationary objects (parked-car bbox jitter is the
-            # canonical case). Per-class rule beats the zone-kind default;
-            # "moving_only" suppresses while the tracker reports the subject as
-            # stationary or parked. Without gating, membership is purely a
-            # geometric containment check and a static bbox whose centre
-            # wobbles across the polygon edge generates an endless enter/exit
-            # stream.
-            gate = _effective_motion_gate(zmeta, rule)
-            if not _motion_gate_allows(gate, t.motion_state, t.class_name):
-                continue
-            if rule is not None:
-                # Say WHICH gate rejected and by how much. Twice now a whole
-                # class of subject has gone missing from Activity and the only
-                # clue was "off-zone" — the numbers were reachable but never
-                # written down, so both hunts were guesswork against live data.
-                if rule.min_confidence is not None and t.confidence < rule.min_confidence:
-                    log.debug(
-                        "zone reject cam=%s tid=%s class=%s zone=%s min_confidence %.3f < %.3f",
-                        msg.camera_id,
-                        t.track_id,
-                        t.class_name,
-                        zid,
-                        t.confidence,
-                        rule.min_confidence,
-                    )
-                    continue
-                if rule.min_area_pct is not None and bbox_area_pct < rule.min_area_pct:
-                    log.debug(
-                        "zone reject cam=%s tid=%s class=%s zone=%s min_area_pct %.5f < %.5f",
-                        msg.camera_id,
-                        t.track_id,
-                        t.class_name,
-                        zid,
-                        bbox_area_pct,
-                        rule.min_area_pct,
-                    )
-                    continue
-                if rule.min_dwell_ms is not None:
-                    dwell_ms[zid] = rule.min_dwell_ms
-                if rule.cooldown_s is not None:
-                    cooldown_s[zid] = rule.cooldown_s
-            admitted.add(zid)
-        return frozenset(admitted), dwell_ms, cooldown_s
-
-    def _note_zones(
-        self, msg: _TracksMessage, t: TrackWire, rec: TrackState, pending: list[TrackEvent]
-    ) -> None:
-        current, dwell_ms, cooldown_s = self._admitting_zones(msg, t)
-
-        def told(kind: EventKind, zid: Any, cls: tuple[int, str]) -> None:
-            pending.append(
-                TrackEvent(kind, t.track_id, rec.db_track_id, cls[0], cls[1], rec.last_bbox, zid)
-            )
-
-        previous = frozenset(rec.inside_zones)
-        # An entry only records entry_ns; `zone_enter` waits for the dwell gate
-        # below. An exit fires only when the matching `zone_enter` did, and
-        # under the class that enter carried: a track that left before its
-        # dwell threshold never produced an enter, one whose enter the cooldown
-        # held back produced none either, and a track the detector renamed
-        # mid-visit (person to cat) would otherwise file a cat leaving a zone
-        # no cat entered. Measured before this held: 1460 exits to 926 enters
-        # in a week.
-        for entered in current - previous:
-            rec.inside_zones[entered] = msg.timestamp_ns
-            rec.touched_zone = True
-        for exited in previous - current:
-            rec.inside_zones.pop(exited, None)
-            rec.dwell_emitted.discard(exited)
-            rec.enter_muted.discard(exited)
-            entered_as = rec.enter_emitted.pop(exited, None)
-            if entered_as is not None:
-                told("zone_exit", exited, entered_as)
-
-        # Deferred zone_enter: fires once the track has been inside the zone
-        # continuously for its `min_dwell_ms`, which filters the typical CCTV
-        # pollution of motorcycles / pedestrians zipping through a zone for
-        # <1 s. Without a rule the gate is open and entry fires on the same
-        # observation. The cooldown is asked here and nowhere else: a visit it
-        # holds back stays untold to its end.
-        for zid, entry_ns in rec.inside_zones.items():
-            if zid in rec.enter_emitted or zid in rec.enter_muted:
-                continue
-            gate_ms = dwell_ms.get(zid, 0)
-            if gate_ms > 0 and (msg.timestamp_ns - entry_ns) < gate_ms * 1_000_000:
-                continue
-            rec.ever_enter_fired = True
-            if self._zone_cooldown_ok(zid, t.class_name, cooldown_s.get(zid, 0), msg.timestamp_ns):
-                rec.enter_emitted[zid] = (t.class_id, t.class_name)
-                told("zone_enter", zid, rec.enter_emitted[zid])
-            else:
-                rec.enter_muted.add(zid)
-
-        # Long-stay (zone_dwell): the track has been inside the zone for the
-        # GLOBAL dwell threshold (default 30 s), the "loiter" indicator. Not
-        # when the zone's own min_dwell_ms already covers it — then zone_enter
-        # IS the long stay and a second event is redundant — nor when the
-        # global threshold is off.
-        global_ms = self._config.dwell_threshold_ms
-        for zid, entry_ns in rec.inside_zones.items():
-            if zid in rec.dwell_emitted or zid not in rec.enter_emitted:
-                continue
-            if global_ms <= 0 or dwell_ms.get(zid, 0) >= global_ms:
-                continue
-            if msg.timestamp_ns - entry_ns < global_ms * 1_000_000:
-                continue
-            rec.dwell_emitted.add(zid)
-            told("zone_dwell", zid, rec.enter_emitted[zid])
 
     async def _publish_snapshot(self, msg: _TracksMessage, cam: dict[int, TrackState]) -> None:
         """The camera's authoritative state, built from the SAME picture the
@@ -1796,32 +1312,11 @@ class EventManager:
             self._stats.incr("tracks_suppressed")
 
     async def _close_zones(self, cam_slug: str, local_tid: int, rec: TrackState) -> None:
-        """zone_exit for every zone the track was still inside when we lost
-        sight of it — but only where the matching zone_enter was emitted. A
-        track that never cleared a zone's min_dwell_ms produced no enter, and
-        an exit without one would be a phantom with nothing to anchor it."""
         if not rec.inside_zones:
             return
-        for zid in list(rec.inside_zones.keys()):
-            entered_as = rec.enter_emitted.get(zid)
-            if entered_as is not None:
-                await self._emit_track_event(
-                    cam_slug,
-                    TrackEvent(
-                        "zone_exit",
-                        local_tid,
-                        rec.db_track_id,
-                        entered_as[0],
-                        entered_as[1],
-                        rec.last_bbox,
-                        zid,
-                    ),
-                    rec.last_seen_ns,
-                )
-        rec.inside_zones.clear()
-        rec.dwell_emitted.clear()
-        rec.enter_emitted.clear()
-        rec.enter_muted.clear()
+        for event in open_zone_exits(local_tid, rec):
+            await self._emit_track_event(cam_slug, event, rec.last_seen_ns)
+        leave_all_zones(rec)
 
     async def _classify(self, cam_slug: str, local_tid: int, rec: TrackState) -> _Closed | None:
         """Whether the track existed, what it was, and which gate, if any,
@@ -1861,7 +1356,7 @@ class EventManager:
             rec.class_name = rec.class_names.get(best_id, rec.class_name)
         is_person = (rec.class_name or "").lower() == "person"
 
-        movement_px = _travel_px(rec)
+        movement_px = travel_px(rec)
         hidden_by = self._zone_verdict(
             cam_slug, local_tid, rec, is_person, lifetime_ms
         ) or self._static_verdict(cam_slug, local_tid, rec, is_person, lifetime_ms, movement_px)
@@ -1934,7 +1429,7 @@ class EventManager:
         """How far did the bbox centre travel relative to the OBJECT'S OWN
         size? A parked car has near-zero displacement and would otherwise spawn
         a track and a clip every time the tracker drops and reacquires it."""
-        movement_ratio = _travel_ratio(rec)
+        movement_ratio = travel_ratio(rec)
         # People are exempt. A person who sits down scores the same 0.1-0.3 as
         # a parked car (measured on the patio: ratio 0.12 over a 472px
         # diagonal), so applying this to `person` discards exactly the subject
